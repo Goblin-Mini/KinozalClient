@@ -784,7 +784,10 @@ export default {
       if (request.method === "POST" && url.pathname === "/admin/backup/manual") {
         return await adminManualBackup(request, env);
       }
-      if (request.method === "DELETE" && url.pathname === "/admin/devices/revoked") {\n        return await adminDeleteAllRevokedDevicesGlobal(request, env);\n      }\n      const purgeRevokedMatch = url.pathname.match(/^\/admin\/licenses\/([a-f0-9]{32})\/devices\/revoked$/);
+      if (request.method === "DELETE" && url.pathname === "/admin/devices/revoked") {
+        return await adminDeleteAllRevokedDevicesGlobal(request, env);
+      }
+      const purgeRevokedMatch = url.pathname.match(/^\/admin\/licenses\/([a-f0-9]{32})\/devices\/revoked$/);
       if (request.method === "DELETE" && purgeRevokedMatch) {
         return await adminDeleteAllRevokedDevices(request, env, purgeRevokedMatch[1]);
       }
