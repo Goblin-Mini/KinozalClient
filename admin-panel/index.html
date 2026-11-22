@@ -44,13 +44,18 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
  </section>
 
  <section id="dashboard" class="hidden">
-  <div class="page-title"><div><h1>Обзор лицензий</h1><p>Состояние подписок Plus, устройств и активаций</p></div><div class="toolbar"><button class="danger" id="deleteAllData">Очистить всю базу</button><button class="secondary" id="refresh">Обновить данные</button></div></div>
+  <div class="page-title"><div><h1>Обзор лицензий</h1><p>Состояние подписок Plus, устройств и активаций</p></div><div class="toolbar"><button class="danger" id="deleteAllData">Очистить всю базу</button><button class="secondary" id="purgeAllRevokedDevices">Очистить отключённые во всей базе</button><button class="secondary" id="refresh">Обновить данные</button></div></div>
   <div class="stats">
    <div class="stat"><div class="caption">Всего лицензий</div><strong id="statTotal">—</strong><div class="sub">Все выданные лицензии</div></div>
    <div class="stat"><div class="caption">Активировано</div><strong id="statActive">—</strong><div class="sub">Лицензии в рабочем статусе</div></div>
    <div class="stat"><div class="caption">Устройств</div><strong id="statDevices">—</strong><div class="sub">Активные установки</div></div>
    <div class="stat"><div class="caption">Свободно мест</div><strong id="statSlots">—</strong><div class="sub">Доступные слоты устройств</div></div>
   </div>
+
+  <section class="panel">
+   <div class="panel-head"><div><h2>Резервные копии</h2><div class="panel-desc">Ручное создание зашифрованной копии базы и скачивание на компьютер. Автоматическая отправка в Telegram работает отдельно.</div></div><span class="pill">AES-256-GCM</span></div>
+   <div class="toolbar"><button id="createBackup">Создать резервную копию</button><button id="downloadBackup" class="secondary" disabled>Скачать резервную копию</button><span id="backupStatus" class="message muted">Копия ещё не создана в этой сессии</span></div>
+  </section>
 
   <section class="panel">
    <div class="panel-head"><div><h2>Выдать лицензию Plus</h2><div class="panel-desc">Срок Plus начинается с первой активации кода</div></div><span class="pill">PLUS</span></div>
@@ -75,7 +80,7 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
   </section>
 
   <section class="panel device-panel hidden" id="devicePanel">
-   <div class="panel-head"><div><h2>Устройства лицензии</h2><div class="panel-desc" id="deviceTitle"></div></div><button class="secondary" id="closeDevices">Закрыть</button></div>
+   <div class="panel-head"><div><h2>Устройства лицензии</h2><div class="panel-desc" id="deviceTitle"></div></div><div class="toolbar"><button class="danger" id="purgeRevokedDevices">Очистить все отключённые</button><button class="secondary" id="closeDevices">Закрыть</button></div></div>
    <h3 style="font-size:14px;margin:12px 0">Устройства</h3>
    <div class="table-wrap"><table><thead><tr><th>Устройство</th><th>Добавлено</th><th>Последняя активность</th><th>Статус</th><th></th></tr></thead><tbody id="deviceRows"></tbody></table></div>
    <h3 style="font-size:14px;margin:20px 0 10px">Коды активации</h3>
@@ -95,7 +100,7 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
  "use strict";
  const DEFAULT_API="https://kinozal-tv-license.goblinmini-4pda.workers.dev";
  const $=id=>document.getElementById(id);
- let apiBase="",adminToken="",licenseRows=[],currentDeviceLicense="";
+ let apiBase="",adminToken="",licenseRows=[],currentDeviceLicense="",latestBackupBlob=null,latestBackupName="";
  const savedApi=localStorage.getItem("ktv_admin_api");
  $("apiUrl").value=savedApi||DEFAULT_API;
  function escapeHtml(value){return String(value==null?"":value).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
@@ -152,6 +157,20 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
  });
  $("logout").onclick=function(){showLogin("Сеанс завершён. Секрет удалён из памяти вкладки.");$("token").value=""};
  $("refresh").onclick=load;$("search").oninput=renderLicenses;$("statusFilter").onchange=renderLicenses;
+ $("purgeAllRevokedDevices").onclick=async function(){
+  if(!confirm("Удалить отключённые устройства во ВСЕХ лицензиях? Активные устройства не затрагиваются. Записи синхронизации будут переназначены на активные устройства, где это возможно."))return;
+  this.disabled=true;const oldText=this.textContent;this.textContent="Очищаем…";
+  try{
+   const result=await api("/admin/devices/revoked",{method:"DELETE"});
+   if(currentDeviceLicense)await showDevices(currentDeviceLicense);
+   await load();
+   $("listError").className="message success";
+   $("listError").textContent="Глобальная очистка завершена. Удалено отключённых устройств: "+Number(result.deleted||0)+". Сохранено из-за связанных данных синхронизации: "+Number(result.preserved||0)+".";
+  }catch(err){
+   $("listError").className="message error";
+   $("listError").textContent="Не удалось очистить отключённые устройства во всей базе: "+err.message;
+  }finally{this.disabled=false;this.textContent=oldText}
+ };
  $("deleteAllData").onclick=async function(){
   if(!confirm("ВНИМАНИЕ! Удалить ВСЕ записи из базы? Будут удалены все лицензии, коды активации, устройства и данные облачной синхронизации. Это действие необратимо."))return;
   const confirmation=prompt('Для подтверждения введи ТОЧНО: УДАЛИТЬ ВСЁ');
@@ -206,7 +225,7 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
    }).join("")||"<tr><td colspan=\"5\" class=\"empty\">Коды активации не найдены</td></tr>";
    $("deviceRows").innerHTML=(data.devices||[]).map(function(d){
     const active=!d.revoked_at;
-    return "<tr><td><div class=\"owner\">"+escapeHtml(d.device_label||"Устройство")+"</div><div class=\"id\">"+escapeHtml(d.id)+"</div></td><td>"+date(d.created_at)+"</td><td>"+date(d.last_seen_at)+"</td><td><span class=\"pill "+(active?"":"off")+"\">"+(active?"Активно":"Отключено")+"</span></td><td>"+(active?"<button class=\"danger\" data-device-revoke=\""+escapeHtml(d.id)+"\">Отключить</button>":"")+"</td></tr>";
+    return "<tr><td><div class=\"owner\">"+escapeHtml(d.device_label||"Устройство")+"</div><div class=\"id\">"+escapeHtml(d.id)+"</div></td><td>"+date(d.created_at)+"</td><td>"+date(d.last_seen_at)+"</td><td><span class=\"pill "+(active?"":"off")+"\">"+(active?"Активно":"Отключено")+"</span></td><td>"+(active?"<button class=\"danger\" data-device-revoke=\""+escapeHtml(d.id)+"\">Отключить</button>":"<button class=\"secondary\" data-device-delete=\""+escapeHtml(d.id)+"\">Удалить запись</button>")+"</td></tr>";
    }).join("")||"<tr><td colspan=\"5\" class=\"empty\">Устройства пока не активированы</td></tr>";
   }catch(err){$("deviceError").textContent="Не удалось получить устройства: "+err.message}
  }
@@ -228,11 +247,42 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
   finally{$("reissueCode").disabled=false}
  };
  $("deviceRows").addEventListener("click",async function(e){
-  const button=e.target.closest("[data-device-revoke]");if(!button)return;
+  const revoke=e.target.closest("[data-device-revoke]"),remove=e.target.closest("[data-device-delete]");
+  if(remove){if(!confirm("Удалить запись об отключённом устройстве?"))return;try{await api("/admin/devices/"+remove.dataset.deviceDelete+"/record",{method:"DELETE"});await showDevices(currentDeviceLicense);await load()}catch(err){$("deviceError").textContent="Не удалось удалить запись: "+err.message}return}
+  if(!revoke)return;
   if(!confirm("Отключить это устройство? Один слот освободится для новой установки."))return;
-  try{await api("/admin/devices/"+button.dataset.deviceRevoke,{method:"DELETE"});await showDevices(currentDeviceLicense);await load()}
+  try{await api("/admin/devices/"+revoke.dataset.deviceRevoke,{method:"DELETE"});await showDevices(currentDeviceLicense);await load()}
   catch(err){$("deviceError").textContent="Не удалось отключить устройство: "+err.message}
  });
+
+ $("purgeRevokedDevices").onclick=async function(){
+  const rows=Array.from($("deviceRows").querySelectorAll("tr"));
+  const count=rows.filter(r=>r.querySelector("[data-device-delete]")).length;
+  if(!count){$("deviceError").textContent="Отключённых записей для удаления нет.";return}
+  if(!confirm("Удалить все "+count+" отключённых записей этой лицензии? Активные устройства не затрагиваются."))return;
+  this.disabled=true;
+  try{const result=await api("/admin/licenses/"+currentDeviceLicense+"/devices/revoked",{method:"DELETE"});await showDevices(currentDeviceLicense);await load();$("deviceError").className="message success";$("deviceError").textContent="Удалено отключённых записей: "+Number(result.deleted||0)+(Number(result.preserved||0)?". Сохранено записей для защиты синхронизации: "+Number(result.preserved):"")}
+  catch(err){$("deviceError").textContent="Не удалось очистить отключённые устройства: "+err.message}
+  finally{this.disabled=false}
+ };
+ $("createBackup").onclick=async function(){
+  this.disabled=true;$("backupStatus").className="message muted";$("backupStatus").textContent="Создаём зашифрованную копию…";
+  try{
+   const response=await fetch(apiBase+"/admin/backup/manual",{method:"POST",headers:{"Authorization":"Bearer "+adminToken}});
+   if(!response.ok){const err=await response.json().catch(()=>({error:"HTTP "+response.status}));throw new Error(err.error||("HTTP "+response.status))}
+   latestBackupBlob=await response.blob();
+   latestBackupName="kinozal-tv-backup-"+new Date().toISOString().replace(/[:.]/g,"-")+".ktvbackup";
+   $("downloadBackup").disabled=false;
+   $("backupStatus").className="message success";
+   $("backupStatus").textContent="Копия создана: "+date(new Date().toISOString())+" · "+(latestBackupBlob.size/1024).toFixed(1)+" КБ. Отправка в Telegram выполняется отдельно по расписанию.";
+  }catch(err){latestBackupBlob=null;$("downloadBackup").disabled=true;$("backupStatus").className="message error";$("backupStatus").textContent="Не удалось создать копию: "+err.message}
+  finally{this.disabled=false}
+ };
+ $("downloadBackup").onclick=function(){
+  if(!latestBackupBlob)return;
+  const url=URL.createObjectURL(latestBackupBlob),a=document.createElement("a");a.href=url;a.download=latestBackupName;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ };
+
  $("closeDevices").onclick=function(){$("devicePanel").classList.add("hidden")};
 })();
 </script>
