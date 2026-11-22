@@ -5575,6 +5575,23 @@ public class MainActivity extends Activity {
         browserHandler.postDelayed(poll[0], 500);
     }
 
+    private void enqueueSessionRestoreRequest(String path, String postBody,
+            java.util.function.Consumer<String> callback) {
+        sessionRestoreWaiters.add(() -> {
+            if (sessionRestoreFailed) {
+                callback.accept(null);
+                runNextSessionRestoreWaiter();
+            } else {
+                fetchBrowserPage(path, postBody, html -> {
+                    callback.accept(html);
+                    runNextSessionRestoreWaiter();
+                });
+            }
+        });
+        AuthDiagnostics.log(this, "WEB_REQUEST_QUEUED_DURING_RESTORE",
+                "path=" + path + ", queuedRequests=" + sessionRestoreWaiters.size());
+    }
+
     private void runNextSessionRestoreWaiter() {
         if (autoSessionRestoreInProgress) return;
         if (sessionRestoreWaiters.isEmpty()) {
@@ -5918,6 +5935,10 @@ public class MainActivity extends Activity {
             java.util.function.Consumer<String> callback) {
         WebView web = sessionWebView;
         if (web == null) { callback.accept(null); return; }
+        if (autoSessionRestoreInProgress) {
+            enqueueSessionRestoreRequest(path, postBody, callback);
+            return;
+        }
         // Complete any previous request before starting another one. A stale
         // WebView callback must never leave the UI waiting indefinitely.
         if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
@@ -5925,6 +5946,12 @@ public class MainActivity extends Activity {
             BrowserPageCallback previous = pendingBrowserCallback;
             pendingBrowserCallback = null;
             previous.onPage(null, "Предыдущий запрос отменён");
+            // The cancelled request may have started automatic session restore.
+            // Do not let this navigation replace the login flow in the shared WebView.
+            if (autoSessionRestoreInProgress) {
+                enqueueSessionRestoreRequest(path, postBody, callback);
+                return;
+            }
         }
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
         web.setVisibility(View.INVISIBLE);
