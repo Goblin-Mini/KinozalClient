@@ -4471,7 +4471,11 @@ public class MainActivity extends Activity {
         panel.addView(info);
 
         Button feedsButton = settingsPillButton("Диагностика лент");
+        Button authDiagButton = settingsPillButton("Диагностика авторизации");
         Button channelsDiagButton = settingsPillButton("Диагностика каналов Android TV");
+        LinearLayout.LayoutParams authDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
+        authDiagParams.topMargin = dp(8);
+        panel.addView(authDiagButton, authDiagParams);
         LinearLayout.LayoutParams channelsDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
         channelsDiagParams.topMargin = dp(8);
         panel.addView(channelsDiagButton, channelsDiagParams);
@@ -4486,6 +4490,10 @@ public class MainActivity extends Activity {
                 .setNeutralButton("Сохранить", null)
                 .create();
         dialog.setOnShowListener(d -> {
+            authDiagButton.setOnClickListener(v -> {
+                dialog.dismiss();
+                showAuthDiagnostics();
+            });
             channelsDiagButton.setOnClickListener(v -> {
                 dialog.dismiss();
                 showTvChannelDiagnostics();
@@ -4507,6 +4515,38 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(Math.min(dp(520),
                     getResources().getDisplayMetrics().widthPixels - dp(48)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void showAuthDiagnostics() {
+        String report = AuthDiagnostics.read(this);
+        ScrollView scroll = new ScrollView(this);
+        TextView content = text(report.isEmpty()
+                ? "Событий авторизации пока нет. Используйте приложение, дождитесь сбоя входа или вернитесь в него после простоя."
+                : report, 12, Color.WHITE, false);
+        content.setTextIsSelectable(true);
+        content.setTypeface(android.graphics.Typeface.MONOSPACE);
+        content.setPadding(dp(12), dp(10), dp(12), dp(10));
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Диагностика авторизации")
+                .setView(scroll)
+                .setPositiveButton("Закрыть", null)
+                .setNeutralButton("Сохранить в файл", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            save.setEnabled(!report.isEmpty());
+            save.setTextColor(GOLD);
+            save.setOnClickListener(v -> saveDiagnosticFile("kinozal_auth_diagnostics.txt", report));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(Math.min(dp(760),
+                    getResources().getDisplayMetrics().widthPixels - dp(48)),
+                    Math.min(dp(620), getResources().getDisplayMetrics().heightPixels - dp(100)));
         }
     }
 
@@ -5354,6 +5394,7 @@ public class MainActivity extends Activity {
      */
     private void restoreExpiredSessionAndRetry(String path, String postBody,
             java.util.function.Consumer<String> callback) {
+        AuthDiagnostics.log(this, "RESTORE_REQUEST", "path=" + path + ", restoreInProgress=" + autoSessionRestoreInProgress);
         if (autoSessionRestoreInProgress) {
             // Do not fail concurrent catalog/feed requests just because another
             // request is already restoring the shared WebView session. Retry each
@@ -5368,12 +5409,14 @@ public class MainActivity extends Activity {
                 || credentials[0] == null || credentials[0].trim().isEmpty()
                 || credentials[1] == null || credentials[1].isEmpty()) {
             lastBrowserError = "Сессия Kinozal истекла. Откройте Настройки → Авторизация.";
+            AuthDiagnostics.log(this, "RESTORE_NO_CREDENTIALS", "savedCredentials=false");
             callback.accept(null);
             return;
         }
         final WebView web = sessionWebView;
         if (web == null) {
             lastBrowserError = "Браузерная сессия недоступна. Откройте Настройки → Авторизация.";
+            AuthDiagnostics.log(this, "RESTORE_NO_WEBVIEW", "sessionWebView=null");
             callback.accept(null);
             return;
         }
@@ -5381,6 +5424,7 @@ public class MainActivity extends Activity {
         status.setText("Сессия истекла. Повторный вход через браузер…");
         FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_START",
                 "transport=WebView, mirror=" + client.getMirror());
+        AuthDiagnostics.log(this, "RESTORE_START", "transport=WebView, mirror=" + client.getMirror());
 
         if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
         if (pendingBrowserCallback != null) {
@@ -5405,6 +5449,9 @@ public class MainActivity extends Activity {
             FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_FAILED",
                     "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
                     + ", queuedRequests=" + sessionRestoreWaiters.size());
+            AuthDiagnostics.log(this, "RESTORE_FAILED", "durationMs="
+                    + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                    + ", queuedRequests=" + sessionRestoreWaiters.size() + ", reason=login_not_completed_or_challenge");
             callback.accept(null);
             while (!sessionRestoreWaiters.isEmpty()) sessionRestoreWaiters.remove(0).run();
         };
@@ -5438,9 +5485,14 @@ public class MainActivity extends Activity {
                         + "}catch(e){return 'ERROR';}})()";
                 web.evaluateJavascript(script, value -> {
                     String result = value == null ? "" : value.replace("\"", "");
-                    if (result.contains("SUBMITTED")) submitted[0] = true;
-                    else if (result.contains("NO_USER_FIELD") || result.contains("NO_SUBMIT")
-                            || result.contains("ERROR")) finishFailure.run();
+                    if (result.contains("SUBMITTED")) {
+                        submitted[0] = true;
+                        AuthDiagnostics.log(MainActivity.this, "LOGIN_FORM_SUBMITTED", "automatic browser form submit");
+                    } else if (result.contains("NO_USER_FIELD") || result.contains("NO_SUBMIT")
+                            || result.contains("ERROR")) {
+                        AuthDiagnostics.log(MainActivity.this, "LOGIN_FORM_ERROR", "result=" + result);
+                        finishFailure.run();
+                    }
                     else browserHandler.postDelayed(poll[0], 350);
                 });
                 return;
@@ -5450,9 +5502,12 @@ public class MainActivity extends Activity {
                     + "return p||u.indexOf('login.php')>=0||u.indexOf('takelogin.php')>=0?'LOGIN':(challenge?'CHALLENGE':'OK');})()", value -> {
                 String result = value == null ? "" : value.replace("\"", "");
                 if (result.contains("OK")) {
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PAGE_VERIFIED", "login form absent; challenge absent");
                     CookieManager manager = CookieManager.getInstance();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
+                    AuthDiagnostics.log(MainActivity.this, "COOKIE_SNAPSHOT", "present=" + (cookies != null && !cookies.trim().isEmpty())
+                            + ", cookieCount=" + (cookies == null || cookies.trim().isEmpty() ? 0 : cookies.split(";").length));
                     if (cookies != null && !cookies.trim().isEmpty()) {
                         try {
                             client.saveBrowserCookies(cookies);
@@ -5465,6 +5520,9 @@ public class MainActivity extends Activity {
                     finished[0] = true;
                     FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_OK",
                             "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                            + ", queuedRequests=" + sessionRestoreWaiters.size());
+                    AuthDiagnostics.log(this, "RESTORE_OK", "durationMs="
+                            + (android.os.SystemClock.elapsedRealtime() - startedAt)
                             + ", queuedRequests=" + sessionRestoreWaiters.size());
                     while (!sessionRestoreWaiters.isEmpty()) sessionRestoreWaiters.remove(0).run();
                     fetchBrowserPage(path, postBody, html -> {
@@ -5480,6 +5538,8 @@ public class MainActivity extends Activity {
                         callback.accept(html);
                     });
                 } else {
+                    if (result.contains("CHALLENGE")) AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CHALLENGE", "waiting for browser challenge");
+                    else if (result.contains("LOGIN")) AuthDiagnostics.log(MainActivity.this, "LOGIN_STILL_REQUIRED", "login form remains after submit");
                     browserHandler.postDelayed(poll[0], result.contains("CHALLENGE") ? 1200 : 500);
                 }
             });
@@ -5838,10 +5898,12 @@ public class MainActivity extends Activity {
             pendingBrowserCallback = null;
             browserRequestTimeout = null;
             web.stopLoading();
+            AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT", "path=" + path + ", timeoutMs=90000");
             timedOut.onPage(null, "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
         };
         // Cloudflare may need extra time to run its browser challenge scripts.
         browserHandler.postDelayed(browserRequestTimeout, 90000);
+        AuthDiagnostics.log(this, "WEB_REQUEST_START", "path=" + path + ", method=" + (postBody == null ? "GET" : "POST"));
         if (postBody == null) {
             web.loadUrl(target);
         } else {
@@ -9489,8 +9551,19 @@ public class MainActivity extends Activity {
     private String safe(String s) { return s == null ? "Ошибка сети" : s; }
 
     @Override public void onBackPressed() { finish(); }
+    private long authLastPauseAtMs;
+    @Override protected void onPause() {
+        authLastPauseAtMs = android.os.SystemClock.elapsedRealtime();
+        AuthDiagnostics.log(this, "APP_PAUSE", "app moved to background");
+        super.onPause();
+    }
     @Override protected void onResume() {
         super.onResume();
+        long awayMs = authLastPauseAtMs == 0L ? 0L
+                : android.os.SystemClock.elapsedRealtime() - authLastPauseAtMs;
+        AuthDiagnostics.log(this, "APP_RESUME", "backgroundDurationMs=" + awayMs
+                + ", webViewAvailable=" + (sessionWebView != null)
+                + ", restoreInProgress=" + autoSessionRestoreInProgress);
         if (!BuildConfig.DEBUG && !NativeSignatureGuard.isOfficial(this)) {
             finish();
             android.os.Process.killProcess(android.os.Process.myPid());
