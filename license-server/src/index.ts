@@ -669,7 +669,7 @@ async function adminDeleteAllRevokedDevices(request: Request, env: Env, licenseI
     return response(request, env, { success: true, deleted: Number(result.meta.changes || 0), preserved: 0, license_id: licenseId });
   }
   const result = await env.DB.prepare(
-    "DELETE FROM devices WHERE license_id=? AND revoked_at IS NOT NULL AND id NOT IN (SELECT updated_by FROM sync_items)"
+    "DELETE FROM devices WHERE license_id=? AND revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_items s WHERE s.updated_by=devices.id)"
   ).bind(licenseId).run();
   const preserved = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE license_id=? AND revoked_at IS NOT NULL").bind(licenseId).first<any>();
   return response(request, env, { success: true, deleted: Number(result.meta.changes || 0), preserved: Number(preserved?.n || 0), license_id: licenseId });
