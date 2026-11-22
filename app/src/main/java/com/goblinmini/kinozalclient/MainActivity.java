@@ -5810,8 +5810,18 @@ public class MainActivity extends Activity {
             final boolean redirectedToLogin = loginForm
                     || loadedUrl.contains("login.php")
                     || loadedUrl.contains("takelogin.php");
+            final boolean profileSessionPage = loadedUrl.matches(".*?/my\\.php(?:[?#].*)?$");
+            final boolean authenticatedProfile = profileSessionPage
+                    && containsAuthenticatedLogoutLink(loadedHtml);
             runOnUiThread(() -> {
-                updateSidebarLoginStatus(!redirectedToLogin);
+                // my.php is the authoritative session probe: an arbitrary
+                // non-login page is not sufficient evidence of authentication.
+                if (profileSessionPage) {
+                    if (authenticatedProfile) updateSidebarLoginStatus(true);
+                    else if (redirectedToLogin) updateSidebarLoginStatus(false);
+                } else {
+                    updateSidebarLoginStatus(!redirectedToLogin);
+                }
                 if (redirectedToLogin) {
                     lastBrowserError = "Сайт перенаправил на авторизацию. URL: " + view.getUrl();
                     callback.onPage(null, lastBrowserError);
@@ -5822,6 +5832,18 @@ public class MainActivity extends Activity {
                 callback.onPage(loadedHtml, null);
             });
         });
+    }
+
+    private boolean containsAuthenticatedLogoutLink(String html) {
+        if (html == null || html.isEmpty()) return false;
+        try {
+            Document document = Jsoup.parse(html);
+            for (Element link : document.select("a[href]")) {
+                String href = link.attr("href").toLowerCase(java.util.Locale.ROOT);
+                if (href.contains("logout.php?hash4u=")) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
     }
 
     // Fast equivalent of form:has(input[type=password]) for login detection.
@@ -9601,22 +9623,26 @@ public class MainActivity extends Activity {
             return;
         }
         sessionValidationInProgress = true;
-        AuthDiagnostics.log(this, "SESSION_VALIDATION_START", "path=browse.php");
-        fetchBrowserPage("browse.php", null, html -> {
+        AuthDiagnostics.log(this, "SESSION_VALIDATION_START", "path=my.php");
+        fetchBrowserPage("my.php", null, html -> {
             sessionValidationInProgress = false;
-            if (html != null && !html.isEmpty()) {
+            if (html != null && containsAuthenticatedLogoutLink(html)) {
                 AuthDiagnostics.log(this, "SESSION_VALID",
-                        "authenticated_page_received=true");
+                        "profile_logout_link_present=true");
                 lastKinozalConnectionStatus = "установлено";
                 updateSidebarConnectionInfo();
                 updateSidebarLoginStatus(true);
             } else {
-                AuthDiagnostics.log(this, "SESSION_VALIDATION_FAILED",
-                        "reason=" + (lastBrowserError == null ? "unknown" :
-                                lastBrowserError.replaceAll("[\\r\\n]+", " ")));
-                // Do not claim logout on network or Cloudflare errors. The next
-                // user-initiated authenticated request can retry through the
-                // existing recovery path.
+                boolean explicitLogin = lastBrowserError != null
+                        && lastBrowserError.contains("перенаправил на авторизацию");
+                if (explicitLogin) updateSidebarLoginStatus(false);
+                AuthDiagnostics.log(this, explicitLogin ? "SESSION_EXPIRED" : "SESSION_VALIDATION_UNKNOWN",
+                        "reason=" + (explicitLogin ? "login_redirect"
+                                : html != null && !html.isEmpty() ? "logout_marker_missing"
+                                : lastBrowserError == null ? "unknown"
+                                : lastBrowserError.replaceAll("[\\r\\n]+", " ")));
+                // A missing marker alone is not enough to log out: mirrors,
+                // markup changes, network errors and Cloudflare can be ambiguous.
             }
         });
     }
