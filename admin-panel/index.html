@@ -247,7 +247,7 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
   if(!count){$("deviceError").textContent="Отключённых записей для удаления нет.";return}
   if(!confirm("Удалить все "+count+" отключённых записей этой лицензии? Активные устройства не затрагиваются."))return;
   this.disabled=true;
-  try{const result=await api("/admin/licenses/"+currentDeviceLicense+"/devices/revoked",{method:"DELETE"});await showDevices(currentDeviceLicense);await load();$("deviceError").className="message success";$("deviceError").textContent="Удалено отключённых записей: "+Number(result.deleted||0)}
+  try{const result=await api("/admin/licenses/"+currentDeviceLicense+"/devices/revoked",{method:"DELETE"});await showDevices(currentDeviceLicense);await load();$("deviceError").className="message success";$("deviceError").textContent="Удалено отключённых записей: "+Number(result.deleted||0)+(Number(result.preserved||0)?". Сохранено записей для защиты синхронизации: "+Number(result.preserved):"")}
   catch(err){$("deviceError").textContent="Не удалось очистить отключённые устройства: "+err.message}
   finally{this.disabled=false}
  };
