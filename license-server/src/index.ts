@@ -651,7 +651,7 @@ async function adminDeleteAllRevokedDevicesGlobal(request: Request, env: Env): P
       "WHERE updated_by IN (SELECT id FROM devices WHERE revoked_at IS NOT NULL) " +
       "AND EXISTS (SELECT 1 FROM devices d WHERE d.license_id=sync_items.license_id AND d.revoked_at IS NULL)"
     ),
-    env.DB.prepare("DELETE FROM devices WHERE revoked_at IS NOT NULL AND id NOT IN (SELECT updated_by FROM sync_items)")
+    env.DB.prepare("DELETE FROM devices WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_items s WHERE s.updated_by=devices.id)")
   ]);
   const remaining = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE revoked_at IS NOT NULL").first<any>();
   const total = Number(before?.n || 0), preserved = Number(remaining?.n || 0);
