@@ -54,7 +54,7 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
 
   <section class="panel">
    <div class="panel-head"><div><h2>Резервные копии</h2><div class="panel-desc">Ручное создание зашифрованной копии базы и скачивание на компьютер. Автоматическая отправка в Telegram работает отдельно.</div></div><span class="pill">AES-256-GCM</span></div>
-   <div class="toolbar"><button id="createBackup">Создать резервную копию</button><button id="downloadBackup" class="secondary" disabled>Скачать резервную копию</button><span id="backupStatus" class="message muted">Копия ещё не создана в этой сессии</span></div>
+   <div class="toolbar"><button id="createBackup">Создать резервную копию</button><button id="downloadBackup" class="secondary" disabled>Скачать резервную копию</button><button id="sendTelegramBackup" class="secondary">Отправить копию в Telegram сейчас</button><span id="backupStatus" class="message muted">Копия ещё не создана в этой сессии</span></div>
   </section>
 
   <section class="panel">
@@ -277,6 +277,19 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
    $("backupStatus").textContent="Копия создана: "+date(new Date().toISOString())+" · "+(latestBackupBlob.size/1024).toFixed(1)+" КБ. Отправка в Telegram выполняется отдельно по расписанию.";
   }catch(err){latestBackupBlob=null;$("downloadBackup").disabled=true;$("backupStatus").className="message error";$("backupStatus").textContent="Не удалось создать копию: "+err.message}
   finally{this.disabled=false}
+ };
+ $("sendTelegramBackup").onclick=async function(){
+  this.disabled=true;
+  $("backupStatus").className="message muted";
+  $("backupStatus").textContent="Создаём копию и отправляем её в Telegram…";
+  try{
+   const result=await api("/admin/backup/telegram",{method:"POST"});
+   $("backupStatus").className="message success";
+   $("backupStatus").textContent="Резервная копия отправлена в Telegram · "+(Number(result.bytes||0)/1024).toFixed(1)+" КБ · "+date(result.created_at||new Date().toISOString());
+  }catch(err){
+   $("backupStatus").className="message error";
+   $("backupStatus").textContent="Не удалось отправить копию в Telegram: "+err.message;
+  }finally{this.disabled=false}
  };
  $("downloadBackup").onclick=function(){
   if(!latestBackupBlob)return;
