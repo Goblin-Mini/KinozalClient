@@ -3,6 +3,9 @@ export interface Env {
   ADMIN_TOKEN: string;
   PLUS_SIGNING_PRIVATE_KEY?: string;
   ALLOWED_ORIGIN?: string;
+  BACKUP_ENCRYPTION_KEY?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
 }
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -565,6 +568,64 @@ async function adminRevokeDevice(request: Request, env: Env, deviceId: string): 
   return response(request, env, { success: true, device_id: deviceId });
 }
 
+
+function backupBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+async function createEncryptedBackup(env: Env): Promise<Uint8Array> {
+  const hex = env.BACKUP_ENCRYPTION_KEY || "";
+  if (!/^[a-f0-9]{64}$/i.test(hex)) throw new Error("backup_encryption_key_not_configured");
+  const rawKey = new Uint8Array(hex.match(/.{2}/g)!.map((part) => parseInt(part, 16)));
+  const key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
+  const [licenses, activationCodes, devices, syncItems] = await Promise.all([
+    env.DB.prepare("SELECT * FROM licenses ORDER BY id").all<any>(),
+    env.DB.prepare("SELECT * FROM activation_codes ORDER BY id").all<any>(),
+    env.DB.prepare("SELECT * FROM devices ORDER BY id").all<any>(),
+    env.DB.prepare("SELECT * FROM sync_items ORDER BY license_id, item_type, item_key").all<any>(),
+  ]);
+  const createdAt = new Date().toISOString();
+  const payload = { format: "KINOZAL_TV_D1_BACKUP", version: 1, created_at: createdAt,
+    tables: { licenses: licenses.results || [], activation_codes: activationCodes.results || [],
+      devices: devices.results || [], sync_items: syncItems.results || [] } };
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(payload)));
+  const envelope = { format: "KINOZAL_TV_ENCRYPTED_BACKUP", version: 1, algorithm: "AES-256-GCM",
+    created_at: createdAt, iv: backupBase64(iv), ciphertext: backupBase64(new Uint8Array(ciphertext)) };
+  return new TextEncoder().encode(JSON.stringify(envelope));
+}
+async function sendBackupToTelegram(env: Env, bytes: Uint8Array): Promise<void> {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) throw new Error("telegram_not_configured");
+  const form = new FormData(); form.set("chat_id", env.TELEGRAM_CHAT_ID);
+  form.set("caption", "Кинозал ТВ: ежедневная резервная копия " + new Date().toISOString());
+  form.set("document", new Blob([bytes], { type: "application/octet-stream" }),
+    "kinozal-tv-backup-" + new Date().toISOString().replace(/[:.]/g, "-") + ".ktvbackup");
+  const res = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendDocument", { method: "POST", body: form });
+  const result = await res.json().catch(() => ({})) as { ok?: boolean };
+  if (!res.ok || !result.ok) throw new Error("telegram_send_failed");
+}
+async function adminManualBackup(request: Request, env: Env): Promise<Response> {
+  if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
+  const bytes = await createEncryptedBackup(env);
+  const headers = cors(request, env);
+  headers.set("content-type", "application/octet-stream");
+  headers.set("content-disposition", 'attachment; filename="kinozal-tv-backup-' + new Date().toISOString().replace(/[:.]/g, "-") + '.ktvbackup"');
+  headers.set("cache-control", "no-store");
+  return new Response(bytes, { status: 200, headers });
+}
+async function adminDeleteRevokedDevice(request: Request, env: Env, deviceId: string): Promise<Response> {
+  if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
+  const result = await env.DB.prepare("DELETE FROM devices WHERE id=? AND revoked_at IS NOT NULL").bind(deviceId).run();
+  if (!result.meta.changes) return response(request, env, { error: "revoked_device_not_found" }, 404);
+  return response(request, env, { success: true, deleted: Number(result.meta.changes), device_id: deviceId });
+}
+async function adminDeleteAllRevokedDevices(request: Request, env: Env, licenseId: string): Promise<Response> {
+  if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
+  const result = await env.DB.prepare("DELETE FROM devices WHERE license_id=? AND revoked_at IS NOT NULL").bind(licenseId).run();
+  return response(request, env, { success: true, deleted: Number(result.meta.changes || 0), license_id: licenseId });
+}
+
 async function adminDeleteLicense(request: Request, env: Env, licenseId: string): Promise<Response> {
   if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
   const exists = await env.DB.prepare("SELECT id FROM licenses WHERE id=?").bind(licenseId).first<any>();
@@ -610,6 +671,12 @@ async function adminRevokeLicense(request: Request, env: Env, licenseId: string)
 }
 
 export default {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil((async () => {
+      const backup = await createEncryptedBackup(env);
+      await sendBackupToTelegram(env, backup);
+    })());
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request, env) });
@@ -658,6 +725,17 @@ export default {
       const devicesMatch = url.pathname.match(/^\/admin\/licenses\/([a-f0-9]{32})\/devices$/);
       if (request.method === "GET" && devicesMatch) {
         return await adminListDevices(request, env, devicesMatch[1]);
+      }
+      if (request.method === "POST" && url.pathname === "/admin/backup/manual") {
+        return await adminManualBackup(request, env);
+      }
+      const purgeRevokedMatch = url.pathname.match(/^\\/admin\\/licenses\\/([a-f0-9]{32})\\/devices\\/revoked$/);
+      if (request.method === "DELETE" && purgeRevokedMatch) {
+        return await adminDeleteAllRevokedDevices(request, env, purgeRevokedMatch[1]);
+      }
+      const deleteRevokedMatch = url.pathname.match(/^\\/admin\\/devices\\/([a-f0-9]{32})\\/record$/);
+      if (request.method === "DELETE" && deleteRevokedMatch) {
+        return await adminDeleteRevokedDevice(request, env, deleteRevokedMatch[1]);
       }
       const revokeDeviceMatch = url.pathname.match(/^\/admin\/devices\/([a-f0-9]{32})$/);
       if (request.method === "DELETE" && revokeDeviceMatch) {
