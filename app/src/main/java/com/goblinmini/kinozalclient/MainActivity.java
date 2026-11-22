@@ -9551,18 +9551,32 @@ public class MainActivity extends Activity {
     private String safe(String s) { return s == null ? "Ошибка сети" : s; }
 
     @Override public void onBackPressed() { finish(); }
-    private long authLastPauseAtMs;
+    private static final String AUTH_PAUSE_ELAPSED_KEY = "auth_last_pause_elapsed_realtime";
     @Override protected void onPause() {
-        authLastPauseAtMs = android.os.SystemClock.elapsedRealtime();
-        AuthDiagnostics.log(this, "APP_PAUSE", "app moved to background");
+        long pausedAt = android.os.SystemClock.elapsedRealtime();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(AUTH_PAUSE_ELAPSED_KEY, pausedAt).commit();
+        AuthDiagnostics.log(this, "APP_PAUSE", "elapsedRealtimeMs=" + pausedAt
+                + ", webViewAvailable=" + (sessionWebView != null)
+                + ", restoreInProgress=" + autoSessionRestoreInProgress);
         super.onPause();
     }
     @Override protected void onResume() {
         super.onResume();
-        long awayMs = authLastPauseAtMs == 0L ? 0L
-                : android.os.SystemClock.elapsedRealtime() - authLastPauseAtMs;
-        AuthDiagnostics.log(this, "APP_RESUME", "backgroundDurationMs=" + awayMs
+        android.content.SharedPreferences authPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        long pausedAt = authPrefs.getLong(AUTH_PAUSE_ELAPSED_KEY, 0L);
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean durationKnown = pausedAt > 0L && now >= pausedAt;
+        long awayMs = durationKnown ? now - pausedAt : -1L;
+        authPrefs.edit().remove(AUTH_PAUSE_ELAPSED_KEY).apply();
+        CookieManager cookieManager = CookieManager.getInstance();
+        String cookieSnapshot = cookieManager.getCookie(client == null ? "" : client.getMirror());
+        AuthDiagnostics.log(this, "APP_RESUME", "backgroundDurationKnown=" + durationKnown
+                + ", backgroundDurationMs=" + (durationKnown ? awayMs : "unknown")
                 + ", webViewAvailable=" + (sessionWebView != null)
+                + ", cookiesPresent=" + (cookieSnapshot != null && !cookieSnapshot.trim().isEmpty())
+                + ", cookieCount=" + (cookieSnapshot == null || cookieSnapshot.trim().isEmpty()
+                    ? 0 : cookieSnapshot.split(";").length)
                 + ", restoreInProgress=" + autoSessionRestoreInProgress);
         if (!BuildConfig.DEBUG && !NativeSignatureGuard.isOfficial(this)) {
             finish();
