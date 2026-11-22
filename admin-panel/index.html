@@ -211,7 +211,7 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
    }).join("")||"<tr><td colspan=\"5\" class=\"empty\">Коды активации не найдены</td></tr>";
    $("deviceRows").innerHTML=(data.devices||[]).map(function(d){
     const active=!d.revoked_at;
-    return "<tr><td><div class=\"owner\">"+escapeHtml(d.device_label||"Устройство")+"</div><div class=\"id\">"+escapeHtml(d.id)+"</div></td><td>"+date(d.created_at)+"</td><td>"+date(d.last_seen_at)+"</td><td><span class=\"pill "+(active?"":"off")+"\">"+(active?"Активно":"Отключено")+"</span></td><td>"+(active?"<button class=\"danger\" data-device-revoke=\""+escapeHtml(d.id)+"\">Отключить</button>":"")+"</td></tr>";
+    return "<tr><td><div class=\"owner\">"+escapeHtml(d.device_label||"Устройство")+"</div><div class=\"id\">"+escapeHtml(d.id)+"</div></td><td>"+date(d.created_at)+"</td><td>"+date(d.last_seen_at)+"</td><td><span class=\"pill "+(active?"":"off")+"\">"+(active?"Активно":"Отключено")+"</span></td><td>"+(active?"<button class=\"danger\" data-device-revoke=\""+escapeHtml(d.id)+"\">Отключить</button>":"<button class=\"secondary\" data-device-delete=\""+escapeHtml(d.id)+"\">Удалить запись</button>")+"</td></tr>";
    }).join("")||"<tr><td colspan=\"5\" class=\"empty\">Устройства пока не активированы</td></tr>";
   }catch(err){$("deviceError").textContent="Не удалось получить устройства: "+err.message}
  }
