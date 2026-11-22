@@ -187,7 +187,7 @@ main{max-width:1260px;margin:30px auto;padding:0 22px 60px}.page-title{display:f
   if(deleteButton){
    const id=deleteButton.dataset.deleteLicense;
    if(!confirm("Удалить лицензию безвозвратно? Вместе с ней будут удалены все её коды активации, устройства и данные синхронизации."))return;
-   try{await api("/admin/licenses/"+id,{method:"DELETE"});await load();$("devicePanel").classList.add("hidden")}
+   try{await api("/admin/licenses/"+id+"/delete",{method:"DELETE"});await load();$("devicePanel").classList.add("hidden")}
    catch(err){$("listError").textContent="Не удалось удалить лицензию: "+err.message}
    return;
   }
