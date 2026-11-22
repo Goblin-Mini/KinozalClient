@@ -640,6 +640,24 @@ async function adminDeleteRevokedDevice(request: Request, env: Env, deviceId: st
   if (!result.meta.changes) return response(request, env, { error: "revoked_device_not_found" }, 404);
   return response(request, env, { success: true, deleted: Number(result.meta.changes), device_id: deviceId });
 }
+async function adminDeleteAllRevokedDevicesGlobal(request: Request, env: Env): Promise<Response> {
+  if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
+  const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE revoked_at IS NOT NULL").first<any>();
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE sync_items SET updated_by=(" +
+      "SELECT d.id FROM devices d WHERE d.license_id=sync_items.license_id " +
+      "AND d.revoked_at IS NULL ORDER BY d.created_at LIMIT 1) " +
+      "WHERE updated_by IN (SELECT id FROM devices WHERE revoked_at IS NOT NULL) " +
+      "AND EXISTS (SELECT 1 FROM devices d WHERE d.license_id=sync_items.license_id AND d.revoked_at IS NULL)"
+    ),
+    env.DB.prepare("DELETE FROM devices WHERE revoked_at IS NOT NULL AND id NOT IN (SELECT updated_by FROM sync_items)")
+  ]);
+  const remaining = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE revoked_at IS NOT NULL").first<any>();
+  const total = Number(before?.n || 0), preserved = Number(remaining?.n || 0);
+  return response(request, env, { success: true, deleted: Math.max(0, total - preserved), preserved, scope: "all_licenses" });
+}
+
 async function adminDeleteAllRevokedDevices(request: Request, env: Env, licenseId: string): Promise<Response> {
   if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
   const active = await env.DB.prepare("SELECT id FROM devices WHERE license_id=? AND revoked_at IS NULL ORDER BY created_at LIMIT 1").bind(licenseId).first<any>();
@@ -766,7 +784,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/admin/backup/manual") {
         return await adminManualBackup(request, env);
       }
-      const purgeRevokedMatch = url.pathname.match(/^\/admin\/licenses\/([a-f0-9]{32})\/devices\/revoked$/);
+      if (request.method === "DELETE" && url.pathname === "/admin/devices/revoked") {\n        return await adminDeleteAllRevokedDevicesGlobal(request, env);\n      }\n      const purgeRevokedMatch = url.pathname.match(/^\/admin\/licenses\/([a-f0-9]{32})\/devices\/revoked$/);
       if (request.method === "DELETE" && purgeRevokedMatch) {
         return await adminDeleteAllRevokedDevices(request, env, purgeRevokedMatch[1]);
       }
