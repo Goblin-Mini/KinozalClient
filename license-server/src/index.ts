@@ -616,14 +616,37 @@ async function adminManualBackup(request: Request, env: Env): Promise<Response> 
 }
 async function adminDeleteRevokedDevice(request: Request, env: Env, deviceId: string): Promise<Response> {
   if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
+  const device = await env.DB.prepare("SELECT id, license_id FROM devices WHERE id=? AND revoked_at IS NOT NULL").bind(deviceId).first<any>();
+  if (!device) return response(request, env, { error: "revoked_device_not_found" }, 404);
+  const active = await env.DB.prepare("SELECT id FROM devices WHERE license_id=? AND revoked_at IS NULL ORDER BY created_at LIMIT 1").bind(device.license_id).first<any>();
+  if (active) {
+    await env.DB.prepare("UPDATE sync_items SET updated_by=? WHERE license_id=? AND updated_by=?")
+      .bind(active.id, device.license_id, deviceId).run();
+  } else {
+    const references = await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_items WHERE updated_by=?").bind(deviceId).first<any>();
+    if (Number(references?.n || 0) > 0) {
+      return response(request, env, { error: "device_has_sync_data_no_active_device", preserved_sync_items: Number(references.n) }, 409);
+    }
+  }
   const result = await env.DB.prepare("DELETE FROM devices WHERE id=? AND revoked_at IS NOT NULL").bind(deviceId).run();
   if (!result.meta.changes) return response(request, env, { error: "revoked_device_not_found" }, 404);
   return response(request, env, { success: true, deleted: Number(result.meta.changes), device_id: deviceId });
 }
 async function adminDeleteAllRevokedDevices(request: Request, env: Env, licenseId: string): Promise<Response> {
   if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
-  const result = await env.DB.prepare("DELETE FROM devices WHERE license_id=? AND revoked_at IS NOT NULL").bind(licenseId).run();
-  return response(request, env, { success: true, deleted: Number(result.meta.changes || 0), license_id: licenseId });
+  const active = await env.DB.prepare("SELECT id FROM devices WHERE license_id=? AND revoked_at IS NULL ORDER BY created_at LIMIT 1").bind(licenseId).first<any>();
+  if (active) {
+    await env.DB.prepare(
+      "UPDATE sync_items SET updated_by=? WHERE license_id=? AND updated_by IN (SELECT id FROM devices WHERE license_id=? AND revoked_at IS NOT NULL)"
+    ).bind(active.id, licenseId, licenseId).run();
+    const result = await env.DB.prepare("DELETE FROM devices WHERE license_id=? AND revoked_at IS NOT NULL").bind(licenseId).run();
+    return response(request, env, { success: true, deleted: Number(result.meta.changes || 0), preserved: 0, license_id: licenseId });
+  }
+  const result = await env.DB.prepare(
+    "DELETE FROM devices WHERE license_id=? AND revoked_at IS NOT NULL AND id NOT IN (SELECT updated_by FROM sync_items)"
+  ).bind(licenseId).run();
+  const preserved = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE license_id=? AND revoked_at IS NOT NULL").bind(licenseId).first<any>();
+  return response(request, env, { success: true, deleted: Number(result.meta.changes || 0), preserved: Number(preserved?.n || 0), license_id: licenseId });
 }
 
 async function adminDeleteLicense(request: Request, env: Env, licenseId: string): Promise<Response> {
@@ -671,7 +694,7 @@ async function adminRevokeLicense(request: Request, env: Env, licenseId: string)
 }
 
 export default {
-  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(controller: unknown, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
     ctx.waitUntil((async () => {
       const backup = await createEncryptedBackup(env);
       await sendBackupToTelegram(env, backup);
