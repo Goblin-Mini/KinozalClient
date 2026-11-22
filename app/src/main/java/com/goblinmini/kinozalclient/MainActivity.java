@@ -165,6 +165,7 @@ public class MainActivity extends Activity {
     private String pendingExternalSearchQuery = "";
     private boolean startupCatalogStarted = false;
     private boolean autoSessionRestoreInProgress = false;
+    private final List<Runnable> sessionRestoreWaiters = new ArrayList<>();
     private boolean automaticUpdateCheckScheduled = false;
     private boolean homeCacheDisplayed = false;
     private boolean homeCacheLoadFinished = false;
@@ -5354,7 +5355,12 @@ public class MainActivity extends Activity {
     private void restoreExpiredSessionAndRetry(String path, String postBody,
             java.util.function.Consumer<String> callback) {
         if (autoSessionRestoreInProgress) {
-            callback.accept(null);
+            // Do not fail concurrent catalog/feed requests just because another
+            // request is already restoring the shared WebView session. Retry each
+            // queued URL after the single login attempt has completed.
+            sessionRestoreWaiters.add(() -> fetchBrowserPage(path, postBody, callback));
+            FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_QUEUED",
+                    "queuedRequests=" + sessionRestoreWaiters.size());
             return;
         }
         final String[] credentials = client.getSavedCredentials();
@@ -5397,8 +5403,10 @@ public class MainActivity extends Activity {
             status.setText(message);
             updateSidebarLoginStatus(false);
             FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_FAILED",
-                    "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                    "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                    + ", queuedRequests=" + sessionRestoreWaiters.size());
             callback.accept(null);
+            while (!sessionRestoreWaiters.isEmpty()) sessionRestoreWaiters.remove(0).run();
         };
 
         poll[0] = () -> {
@@ -5456,7 +5464,9 @@ public class MainActivity extends Activity {
                     }
                     finished[0] = true;
                     FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_OK",
-                            "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                            "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                            + ", queuedRequests=" + sessionRestoreWaiters.size());
+                    while (!sessionRestoreWaiters.isEmpty()) sessionRestoreWaiters.remove(0).run();
                     fetchBrowserPage(path, postBody, html -> {
                         autoSessionRestoreInProgress = false;
                         if (html == null || html.isEmpty()) {
