@@ -5399,20 +5399,7 @@ public class MainActivity extends Activity {
             java.util.function.Consumer<String> callback) {
         AuthDiagnostics.log(this, "RESTORE_REQUEST", "path=" + path + ", restoreInProgress=" + autoSessionRestoreInProgress);
         if (autoSessionRestoreInProgress) {
-            // Do not fail concurrent catalog/feed requests just because another
-            // request is already restoring the shared WebView session. Retry each
-            // queued URL after the single login attempt has completed.
-            sessionRestoreWaiters.add(() -> {
-                if (sessionRestoreFailed) {
-                    callback.accept(null);
-                    runNextSessionRestoreWaiter();
-                } else {
-                    fetchBrowserPage(path, postBody, html -> {
-                        callback.accept(html);
-                        runNextSessionRestoreWaiter();
-                    });
-                }
-            });
+            enqueueSessionRestoreRequest(path, postBody, callback);
             FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_QUEUED",
                     "queuedRequests=" + sessionRestoreWaiters.size());
             return;
