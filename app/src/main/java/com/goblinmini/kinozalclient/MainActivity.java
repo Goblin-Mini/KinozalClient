@@ -165,6 +165,7 @@ public class MainActivity extends Activity {
     private String pendingExternalSearchQuery = "";
     private boolean startupCatalogStarted = false;
     private boolean autoSessionRestoreInProgress = false;
+    private boolean sessionValidationInProgress = false;
     private final List<Runnable> sessionRestoreWaiters = new ArrayList<>();
     private boolean automaticUpdateCheckScheduled = false;
     private boolean homeCacheDisplayed = false;
@@ -9581,7 +9582,43 @@ public class MainActivity extends Activity {
         if (!BuildConfig.DEBUG && !NativeSignatureGuard.isOfficial(this)) {
             finish();
             android.os.Process.killProcess(android.os.Process.myPid());
+            return;
         }
+        // Validate the server-side session after a meaningful absence. Cookie
+        // presence alone is not proof that Kinozal still accepts the session.
+        if (durationKnown && awayMs >= 5L * 60L * 1000L) {
+            browserHandler.postDelayed(this::validateSessionAfterResume, 1200L);
+        }
+    }
+
+    private void validateSessionAfterResume() {
+        if (isFinishing() || isDestroyed() || !startupCatalogReady
+                || sessionWebView == null || sessionValidationInProgress
+                || autoSessionRestoreInProgress || pendingBrowserCallback != null
+                || browserFeedLoading) {
+            AuthDiagnostics.log(this, "SESSION_VALIDATION_SKIPPED",
+                    "reason=browser_busy_or_not_ready");
+            return;
+        }
+        sessionValidationInProgress = true;
+        AuthDiagnostics.log(this, "SESSION_VALIDATION_START", "path=browse.php");
+        fetchBrowserPage("browse.php", null, html -> {
+            sessionValidationInProgress = false;
+            if (html != null && !html.isEmpty()) {
+                AuthDiagnostics.log(this, "SESSION_VALID",
+                        "authenticated_page_received=true");
+                lastKinozalConnectionStatus = "установлено";
+                updateSidebarConnectionInfo();
+                updateSidebarLoginStatus(true);
+            } else {
+                AuthDiagnostics.log(this, "SESSION_VALIDATION_FAILED",
+                        "reason=" + (lastBrowserError == null ? "unknown" :
+                                lastBrowserError.replaceAll("[\\r\\n]+", " ")));
+                // Do not claim logout on network or Cloudflare errors. The next
+                // user-initiated authenticated request can retry through the
+                // existing recovery path.
+            }
+        });
     }
 
     @Override protected void onStart() {
