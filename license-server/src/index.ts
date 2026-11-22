@@ -605,6 +605,14 @@ async function sendBackupToTelegram(env: Env, bytes: Uint8Array): Promise<void> 
   const result = await res.json().catch(() => ({})) as { ok?: boolean };
   if (!res.ok || !result.ok) throw new Error("telegram_send_failed");
 }
+async function notifyTelegramBackupFailure(env: Env, message: string): Promise<void> {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
+  await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: "Кинозал ТВ: ошибка резервного копирования. " + message }),
+  });
+}
 async function adminManualBackup(request: Request, env: Env): Promise<Response> {
   if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
   const bytes = await createEncryptedBackup(env);
@@ -696,8 +704,14 @@ async function adminRevokeLicense(request: Request, env: Env, licenseId: string)
 export default {
   async scheduled(controller: unknown, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
     ctx.waitUntil((async () => {
-      const backup = await createEncryptedBackup(env);
-      await sendBackupToTelegram(env, backup);
+      try {
+        const backup = await createEncryptedBackup(env);
+        await sendBackupToTelegram(env, backup);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "unknown_error";
+        await notifyTelegramBackupFailure(env, reason);
+        console.error("scheduled_backup_failed", reason);
+      }
     })());
   },
   async fetch(request: Request, env: Env): Promise<Response> {
