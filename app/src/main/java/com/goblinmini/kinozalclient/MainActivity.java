@@ -167,6 +167,8 @@ public class MainActivity extends Activity {
     private boolean autoSessionRestoreInProgress = false;
     private boolean sessionValidationInProgress = false;
     private final List<Runnable> sessionRestoreWaiters = new ArrayList<>();
+    private boolean sessionRestoreFailed = false;
+    private int sessionValidationRetryCount = 0;
     private boolean automaticUpdateCheckScheduled = false;
     private boolean homeCacheDisplayed = false;
     private boolean homeCacheLoadFinished = false;
@@ -5400,7 +5402,17 @@ public class MainActivity extends Activity {
             // Do not fail concurrent catalog/feed requests just because another
             // request is already restoring the shared WebView session. Retry each
             // queued URL after the single login attempt has completed.
-            sessionRestoreWaiters.add(() -> fetchBrowserPage(path, postBody, callback));
+            sessionRestoreWaiters.add(() -> {
+                if (sessionRestoreFailed) {
+                    callback.accept(null);
+                    runNextSessionRestoreWaiter();
+                } else {
+                    fetchBrowserPage(path, postBody, html -> {
+                        callback.accept(html);
+                        runNextSessionRestoreWaiter();
+                    });
+                }
+            });
             FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_QUEUED",
                     "queuedRequests=" + sessionRestoreWaiters.size());
             return;
@@ -5422,6 +5434,7 @@ public class MainActivity extends Activity {
             return;
         }
         autoSessionRestoreInProgress = true;
+        sessionRestoreFailed = false;
         status.setText("Сессия истекла. Повторный вход через браузер…");
         FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_START",
                 "transport=WebView, mirror=" + client.getMirror());
@@ -5435,6 +5448,7 @@ public class MainActivity extends Activity {
 
         final long startedAt = android.os.SystemClock.elapsedRealtime();
         final boolean[] submitted = {false};
+        final boolean[] verifyingProfile = {false};
         final boolean[] finished = {false};
         final Runnable[] poll = new Runnable[1];
 
@@ -5442,6 +5456,7 @@ public class MainActivity extends Activity {
             if (finished[0]) return;
             finished[0] = true;
             autoSessionRestoreInProgress = false;
+            sessionRestoreFailed = true;
             String message = "Не удалось автоматически восстановить авторизацию. "
                     + "Проверьте логин и пароль в Настройки → Авторизация.";
             lastBrowserError = message;
@@ -5454,7 +5469,7 @@ public class MainActivity extends Activity {
                     + (android.os.SystemClock.elapsedRealtime() - startedAt)
                     + ", queuedRequests=" + sessionRestoreWaiters.size() + ", reason=login_not_completed_or_challenge");
             callback.accept(null);
-            while (!sessionRestoreWaiters.isEmpty()) sessionRestoreWaiters.remove(0).run();
+            runNextSessionRestoreWaiter();
         };
 
         poll[0] = () -> {
@@ -5500,10 +5515,18 @@ public class MainActivity extends Activity {
             }
             web.evaluateJavascript("(function(){var p=document.querySelector('input[type=password]');"
                     + "var u=(location.href||'').toLowerCase();var challenge=document.querySelector('#challenge-form,.cf-challenge,iframe[src*=challenge],input[name=cf-turnstile-response]');"
-                    + "return p||u.indexOf('login.php')>=0||u.indexOf('takelogin.php')>=0?'LOGIN':(challenge?'CHALLENGE':'OK');})()", value -> {
+                    + "var a=[].some.call(document.querySelectorAll('a[href]'),function(e){return (e.getAttribute('href')||'').toLowerCase().indexOf('logout.php?hash4u=')>=0;});"
+                    + "return p||u.indexOf('login.php')>=0||u.indexOf('takelogin.php')>=0?'LOGIN':(challenge?'CHALLENGE':(a?'AUTHENTICATED':'OK'));})()", value -> {
                 String result = value == null ? "" : value.replace("\"", "");
-                if (result.contains("OK")) {
-                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PAGE_VERIFIED", "login form absent; challenge absent");
+                if (result.contains("OK") && !verifyingProfile[0]) {
+                    verifyingProfile[0] = true;
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PROFILE_CHECK_START", "requesting /my.php for authoritative session verification");
+                    web.loadUrl(client.getMirror() + "/my.php");
+                    browserHandler.postDelayed(poll[0], 700);
+                    return;
+                }
+                if (result.contains("AUTHENTICATED")) {
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PAGE_VERIFIED", "my.php contains authenticated logout link");
                     CookieManager manager = CookieManager.getInstance();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
@@ -5519,15 +5542,15 @@ public class MainActivity extends Activity {
                         }
                     }
                     finished[0] = true;
+                    autoSessionRestoreInProgress = false;
+                    sessionRestoreFailed = false;
                     FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_OK",
                             "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
                             + ", queuedRequests=" + sessionRestoreWaiters.size());
                     AuthDiagnostics.log(this, "RESTORE_OK", "durationMs="
                             + (android.os.SystemClock.elapsedRealtime() - startedAt)
                             + ", queuedRequests=" + sessionRestoreWaiters.size());
-                    while (!sessionRestoreWaiters.isEmpty()) sessionRestoreWaiters.remove(0).run();
                     fetchBrowserPage(path, postBody, html -> {
-                        autoSessionRestoreInProgress = false;
                         if (html == null || html.isEmpty()) {
                             lastBrowserError = "Вход выполнен, но запрошенная страница не загрузилась.";
                             updateSidebarLoginStatus(false);
@@ -5537,6 +5560,7 @@ public class MainActivity extends Activity {
                             updateSidebarLoginStatus(true);
                         }
                         callback.accept(html);
+                        runNextSessionRestoreWaiter();
                     });
                 } else {
                     if (result.contains("CHALLENGE")) AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CHALLENGE", "waiting for browser challenge");
@@ -5549,6 +5573,16 @@ public class MainActivity extends Activity {
         web.stopLoading();
         web.loadUrl(client.getMirror() + "/login.php?m=5");
         browserHandler.postDelayed(poll[0], 500);
+    }
+
+    private void runNextSessionRestoreWaiter() {
+        if (autoSessionRestoreInProgress) return;
+        if (sessionRestoreWaiters.isEmpty()) {
+            sessionRestoreFailed = false;
+            return;
+        }
+        Runnable next = sessionRestoreWaiters.remove(0);
+        browserHandler.post(next);
     }
 
     private void load(String path, String title, String postBody) {
@@ -5902,8 +5936,8 @@ public class MainActivity extends Activity {
             browserRequestTimeout = null;
             runOnUiThread(() -> {
                 String result = error == null ? html : null;
-                boolean loginRedirect = result == null && lastBrowserError != null
-                        && lastBrowserError.contains("перенаправил на авторизацию");
+                boolean loginRedirect = result == null && error != null
+                        && error.contains("перенаправил на авторизацию");
                 // Feed requests and catalogue navigation must recover an expired
                 // session in the same way. Previously only load() did this, so
                 // a long-idle session could leave Home/Collections empty.
@@ -9614,14 +9648,22 @@ public class MainActivity extends Activity {
     }
 
     private void validateSessionAfterResume() {
-        if (isFinishing() || isDestroyed() || !startupCatalogReady
-                || sessionWebView == null || sessionValidationInProgress
-                || autoSessionRestoreInProgress || pendingBrowserCallback != null
-                || browserFeedLoading) {
+        if (isFinishing() || isDestroyed() || !startupCatalogReady || sessionWebView == null) {
             AuthDiagnostics.log(this, "SESSION_VALIDATION_SKIPPED",
-                    "reason=browser_busy_or_not_ready");
+                    "reason=browser_not_ready");
             return;
         }
+        if (sessionValidationInProgress || autoSessionRestoreInProgress
+                || pendingBrowserCallback != null || browserFeedLoading) {
+            AuthDiagnostics.log(this, "SESSION_VALIDATION_SKIPPED",
+                    "reason=browser_busy; retry=" + sessionValidationRetryCount);
+            if (sessionValidationRetryCount < 5) {
+                sessionValidationRetryCount++;
+                browserHandler.postDelayed(this::validateSessionAfterResume, 3000L);
+            }
+            return;
+        }
+        sessionValidationRetryCount = 0;
         sessionValidationInProgress = true;
         AuthDiagnostics.log(this, "SESSION_VALIDATION_START", "path=my.php");
         fetchBrowserPage("my.php", null, html -> {
