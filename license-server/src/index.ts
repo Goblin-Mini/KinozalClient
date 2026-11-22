@@ -613,6 +613,26 @@ async function notifyTelegramBackupFailure(env: Env, message: string): Promise<v
     body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: "Кинозал ТВ: ошибка резервного копирования. " + message }),
   });
 }
+async function adminSendBackupToTelegram(request: Request, env: Env): Promise<Response> {
+  if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
+    return response(request, env, { error: "telegram_not_configured" }, 503);
+  }
+  try {
+    const bytes = await createEncryptedBackup(env);
+    await sendBackupToTelegram(env, bytes);
+    return response(request, env, {
+      success: true,
+      sent: true,
+      bytes: bytes.length,
+      created_at: new Date().toISOString(),
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "telegram_send_failed";
+    console.error("manual_telegram_backup_failed", reason);
+    return response(request, env, { error: reason }, 502);
+  }
+}
 async function adminManualBackup(request: Request, env: Env): Promise<Response> {
   if (!await requireAdmin(request, env)) return response(request, env, { error: "unauthorized" }, 401);
   const bytes = await createEncryptedBackup(env);
@@ -780,6 +800,9 @@ export default {
       const devicesMatch = url.pathname.match(/^\/admin\/licenses\/([a-f0-9]{32})\/devices$/);
       if (request.method === "GET" && devicesMatch) {
         return await adminListDevices(request, env, devicesMatch[1]);
+      }
+      if (request.method === "POST" && url.pathname === "/admin/backup/telegram") {
+        return await adminSendBackupToTelegram(request, env);
       }
       if (request.method === "POST" && url.pathname === "/admin/backup/manual") {
         return await adminManualBackup(request, env);
