@@ -5691,6 +5691,14 @@ public class MainActivity extends Activity {
                 manager.setCookie(client.getMirror(), item + "; Path=/; Secure; SameSite=Lax", callback);
             }
         }
+        configureSessionWebViewClient(web, manager);
+        web.setWebChromeClient(new WebChromeClient());
+        if (noCookies) markStartupCatalogReady();
+    }
+
+
+    /** Restore the normal request-aware client after the interactive login window. */
+    private void configureSessionWebViewClient(WebView web, CookieManager manager) {
         web.setWebViewClient(new WebViewClient() {
             private boolean isMirror(Uri uri) {
                 return uri != null && uri.getHost() != null
@@ -5779,8 +5787,6 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        web.setWebChromeClient(new WebChromeClient());
-        if (noCookies) markStartupCatalogReady();
     }
 
     private void waitForCloudflarePage(WebView view, String requestedUrl,
@@ -7473,6 +7479,7 @@ public class MainActivity extends Activity {
                 boolean wasFirstLaunchAuthorization = firstLaunchAuthorizationShown;
                 firstLaunchAuthorizationShown = false;
                 detachWeb.run();
+                configureSessionWebViewClient(web, browserCookies);
                 dialog.dismiss();
                 showMessage("Вход в Kinozal подтверждён. Загружаю каталог.");
                 status.setText("Вход в Kinozal выполнен");
@@ -7485,6 +7492,9 @@ public class MainActivity extends Activity {
             });
         });
         dialog.setOnDismissListener(d -> {
+            // The login dialog temporarily installs its own WebViewClient. Always
+            // restore the normal session client before any later catalogue request.
+            configureSessionWebViewClient(web, browserCookies);
             if (web.getParent() == panel) {
                 panel.removeView(web);
                 web.setVisibility(View.INVISIBLE);
