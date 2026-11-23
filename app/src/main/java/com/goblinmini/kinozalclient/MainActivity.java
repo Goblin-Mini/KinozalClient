@@ -5516,7 +5516,9 @@ public class MainActivity extends Activity {
                     verifyingProfile[0] = true;
                     AuthDiagnostics.log(MainActivity.this, "LOGIN_PROFILE_CHECK_START", "requesting /my.php, elapsedMs="
                             + (android.os.SystemClock.elapsedRealtime() - startedAt));
-                    web.loadUrl(client.getMirror() + "/my.php");
+                    activeBrowserRequestUrl = client.getMirror() + "/my.php";
+                    activeBrowserRequestStartedAtMs = android.os.SystemClock.elapsedRealtime();
+                    web.loadUrl(activeBrowserRequestUrl);
                     browserHandler.postDelayed(poll[0], 700);
                     return;
                 }
@@ -5569,7 +5571,10 @@ public class MainActivity extends Activity {
         };
 
         web.stopLoading();
-        web.loadUrl(client.getMirror() + "/login.php?m=5");
+        activeBrowserRequestUrl = client.getMirror() + "/login.php?m=5";
+        activeBrowserRequestStartedAtMs = android.os.SystemClock.elapsedRealtime();
+        AuthDiagnostics.log(this, "RESTORE_NAVIGATION_START", "path=login.php");
+        web.loadUrl(activeBrowserRequestUrl);
         browserHandler.postDelayed(poll[0], 500);
     }
 
