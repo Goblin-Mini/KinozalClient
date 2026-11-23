@@ -5718,7 +5718,6 @@ public class MainActivity extends Activity {
                     lastBrowserError = "Ошибка WebView: " + error.getErrorCode() + " "
                             + error.getDescription() + "; URL: " + request.getUrl();
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     cb.onPage(null, lastBrowserError);
                 }
             }
@@ -5738,7 +5737,6 @@ public class MainActivity extends Activity {
                     lastBrowserError = "HTTP " + response.getStatusCode() + " "
                             + response.getReasonPhrase() + "; URL: " + request.getUrl();
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     cb.onPage(null, lastBrowserError);
                 }
             }
@@ -5748,7 +5746,6 @@ public class MainActivity extends Activity {
                 if (pendingBrowserCallback != null && isCurrentBrowserResponse(view, view.getUrl())) {
                     lastBrowserError = "Ошибка SSL: " + error.toString();
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     cb.onPage(null, lastBrowserError);
                 }
             }
@@ -5994,8 +5991,19 @@ public class MainActivity extends Activity {
         activeBrowserRequestUrl = target;
         browserRequestInFlight = true;
         browserResponseProcessing = false;
-        pendingBrowserCallback = (html, error) -> {
-            if (pendingBrowserCallback != null) pendingBrowserCallback = null;
+        // Each navigation owns exactly one completion callback. WebView can deliver
+        // delayed evaluateJavascript / Cloudflare callbacks after timeout or after a
+        // newer request has started; those callbacks must never complete the newer request.
+        final boolean[] requestCompleted = {false};
+        final BrowserPageCallback[] requestCallback = new BrowserPageCallback[1];
+        requestCallback[0] = (html, error) -> {
+            if (requestCompleted[0] || pendingBrowserCallback != requestCallback[0]) {
+                AuthDiagnostics.log(MainActivity.this, "WEB_CALLBACK_IGNORED",
+                        "path=" + path + ", reason=already_completed_or_superseded");
+                return;
+            }
+            requestCompleted[0] = true;
+            pendingBrowserCallback = null;
             browserResponseProcessing = false;
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
             browserRequestTimeout = null;
@@ -6050,13 +6058,14 @@ public class MainActivity extends Activity {
                 }
             });
         };
+        pendingBrowserCallback = requestCallback[0];
         browserRequestTimeout = () -> {
             if (pendingBrowserCallback == null) return;
             BrowserPageCallback timedOut = pendingBrowserCallback;
-            pendingBrowserCallback = null;
-            browserRequestTimeout = null;
             web.stopLoading();
             AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT", "path=" + path + ", timeoutMs=90000");
+            // Let the request-owned callback clear its own state. Any late WebView
+            // callback will then be rejected by the identity/completion guard above.
             timedOut.onPage(null, "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
         };
         // Cloudflare may need extra time to run its browser challenge scripts.
