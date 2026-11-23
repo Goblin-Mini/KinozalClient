@@ -155,6 +155,9 @@ public class MainActivity extends Activity {
     private volatile String lastHtml = "";
     private WebView sessionWebView;
     private BrowserPageCallback pendingBrowserCallback;
+    private String activeBrowserRequestUrl = "";
+    private boolean browserRequestInFlight = false;
+    private final List<Runnable> browserRequestQueue = new ArrayList<>();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable browserRequestTimeout;
     private boolean startupCatalogReady = false;
@@ -5583,6 +5586,7 @@ public class MainActivity extends Activity {
         if (autoSessionRestoreInProgress) return;
         if (sessionRestoreWaiters.isEmpty()) {
             sessionRestoreFailed = false;
+            runNextBrowserRequest();
             return;
         }
         Runnable next = sessionRestoreWaiters.remove(0);
@@ -5697,7 +5701,8 @@ public class MainActivity extends Activity {
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (request.isForMainFrame() && pendingBrowserCallback != null) {
+                if (request.isForMainFrame() && pendingBrowserCallback != null
+                        && isCurrentBrowserResponse(view, request.getUrl().toString())) {
                     lastBrowserError = "Ошибка WebView: " + error.getErrorCode() + " "
                             + error.getDescription() + "; URL: " + request.getUrl();
                     BrowserPageCallback cb = pendingBrowserCallback;
@@ -5708,7 +5713,8 @@ public class MainActivity extends Activity {
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceResponse response) {
                 super.onReceivedHttpError(view, request, response);
-                if (request.isForMainFrame() && pendingBrowserCallback != null) {
+                if (request.isForMainFrame() && pendingBrowserCallback != null
+                        && isCurrentBrowserResponse(view, request.getUrl().toString())) {
                     // Cloudflare commonly serves its JavaScript challenge with HTTP 403.
                     // Do not discard that document: onPageFinished must inspect it and
                     // give the existing WebView time to complete the browser challenge.
@@ -5727,7 +5733,7 @@ public class MainActivity extends Activity {
             @Override public void onReceivedSslError(WebView view,
                     android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
                 handler.cancel();
-                if (pendingBrowserCallback != null) {
+                if (pendingBrowserCallback != null && isCurrentBrowserResponse(view, view.getUrl())) {
                     lastBrowserError = "Ошибка SSL: " + error.toString();
                     BrowserPageCallback cb = pendingBrowserCallback;
                     pendingBrowserCallback = null;
@@ -5736,7 +5742,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (pendingBrowserCallback != null) {
+                if (pendingBrowserCallback != null && isCurrentBrowserResponse(view, url)) {
                     long pageFinishedAt = android.os.SystemClock.elapsedRealtime();
                     logBrowsePerf("webview-page-finished",
                             browsePerfStartedAtMs > 0 ? pageFinishedAt - browsePerfStartedAtMs : -1,
@@ -5926,25 +5932,21 @@ public class MainActivity extends Activity {
             enqueueSessionRestoreRequest(path, postBody, callback);
             return;
         }
-        // Complete any previous request before starting another one. A stale
-        // WebView callback must never leave the UI waiting indefinitely.
-        if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
-        if (pendingBrowserCallback != null) {
-            BrowserPageCallback previous = pendingBrowserCallback;
-            pendingBrowserCallback = null;
-            previous.onPage(null, "Предыдущий запрос отменён");
-            // The cancelled request may have started automatic session restore.
-            // Do not let this navigation replace the login flow in the shared WebView.
-            if (autoSessionRestoreInProgress) {
-                enqueueSessionRestoreRequest(path, postBody, callback);
-                return;
-            }
+        // The hidden WebView is a single navigation lane. Never cancel an active
+        // request just because another screen/feed asks for a page.
+        if (browserRequestInFlight || pendingBrowserCallback != null) {
+            browserRequestQueue.add(() -> fetchBrowserPage(path, postBody, callback));
+            AuthDiagnostics.log(this, "WEB_REQUEST_QUEUED",
+                    "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
+            return;
         }
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
         web.setVisibility(View.INVISIBLE);
         if (web.getParent() == null) root.addView(web, new LinearLayout.LayoutParams(1, 1));
         String target = path.startsWith("http") ? path
                 : client.getMirror() + "/" + path.replaceFirst("^/+", "");
+        activeBrowserRequestUrl = target;
+        browserRequestInFlight = true;
         pendingBrowserCallback = (html, error) -> {
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
             browserRequestTimeout = null;
@@ -5955,11 +5957,14 @@ public class MainActivity extends Activity {
                 // Feed requests and catalogue navigation must recover an expired
                 // session in the same way. Previously only load() did this, so
                 // a long-idle session could leave Home/Collections empty.
+                browserRequestInFlight = false;
+                activeBrowserRequestUrl = "";
                 if (loginRedirect && !autoSessionRestoreInProgress
                         && client.getSavedCredentials() != null) {
                     restoreExpiredSessionAndRetry(path, postBody, callback);
                 } else {
                     callback.accept(result);
+                    runNextBrowserRequest();
                 }
             });
         };
@@ -5980,6 +5985,32 @@ public class MainActivity extends Activity {
         } else {
             web.postUrl(target, postBody.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    private void runNextBrowserRequest() {
+        if (browserRequestInFlight || autoSessionRestoreInProgress || browserRequestQueue.isEmpty()) return;
+        Runnable next = browserRequestQueue.remove(0);
+        browserHandler.post(next);
+    }
+
+    private boolean isCurrentBrowserResponse(WebView view, String url) {
+        if (view == null || url == null || activeBrowserRequestUrl == null
+                || activeBrowserRequestUrl.isEmpty()) return false;
+        String current = view.getUrl();
+        if (current == null || !url.equals(current)) return false;
+        Uri actual = Uri.parse(url);
+        Uri expected = Uri.parse(activeBrowserRequestUrl);
+        String actualHost = actual.getHost();
+        String expectedHost = expected.getHost();
+        if (actualHost == null || expectedHost == null
+                || !actualHost.equalsIgnoreCase(expectedHost)) return false;
+        String actualPath = actual.getPath() == null ? "/" : actual.getPath();
+        String expectedPath = expected.getPath() == null ? "/" : expected.getPath();
+        if (actualPath.equals(expectedPath)
+                && java.util.Objects.equals(actual.getQuery(), expected.getQuery())) return true;
+        // The only accepted navigation away from the requested endpoint is an
+        // explicit site login redirect. Other pages belong to stale navigations.
+        return actualPath.toLowerCase(java.util.Locale.ROOT).matches(".*/(login|takelogin)\\.php");
     }
 
     private void showLoadedPage(String html) {
