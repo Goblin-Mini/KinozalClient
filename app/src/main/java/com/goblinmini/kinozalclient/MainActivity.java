@@ -160,6 +160,8 @@ public class MainActivity extends Activity {
     private final List<Runnable> browserRequestQueue = new ArrayList<>();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable browserRequestTimeout;
+    // Diagnostic-only timing for the single WebView navigation lane.
+    private long activeBrowserRequestStartedAtMs = 0L;
     private boolean startupCatalogReady = false;
     private boolean firstLaunchAuthorizationPending = false;
     private boolean firstLaunchAuthorizationShown = false;
@@ -5429,6 +5431,7 @@ public class MainActivity extends Activity {
         FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_START",
                 "transport=WebView, mirror=" + client.getMirror());
         AuthDiagnostics.log(this, "RESTORE_START", "transport=WebView, mirror=" + client.getMirror());
+        AuthDiagnostics.log(this, "RESTORE_STAGE", "stage=login_navigation_start");
 
         if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
         if (pendingBrowserCallback != null) {
@@ -5493,7 +5496,8 @@ public class MainActivity extends Activity {
                     String result = value == null ? "" : value.replace("\"", "");
                     if (result.contains("SUBMITTED")) {
                         submitted[0] = true;
-                        AuthDiagnostics.log(MainActivity.this, "LOGIN_FORM_SUBMITTED", "automatic browser form submit");
+                        AuthDiagnostics.log(MainActivity.this, "LOGIN_FORM_SUBMITTED", "automatic browser form submit, elapsedMs="
+                                + (android.os.SystemClock.elapsedRealtime() - startedAt));
                     } else if (result.contains("NO_USER_FIELD") || result.contains("NO_SUBMIT")
                             || result.contains("ERROR")) {
                         AuthDiagnostics.log(MainActivity.this, "LOGIN_FORM_ERROR", "result=" + result);
@@ -5510,13 +5514,17 @@ public class MainActivity extends Activity {
                 String result = value == null ? "" : value.replace("\"", "");
                 if (result.contains("OK") && !verifyingProfile[0]) {
                     verifyingProfile[0] = true;
-                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PROFILE_CHECK_START", "requesting /my.php for authoritative session verification");
-                    web.loadUrl(client.getMirror() + "/my.php");
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PROFILE_CHECK_START", "requesting /my.php, elapsedMs="
+                            + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                    activeBrowserRequestUrl = client.getMirror() + "/my.php";
+                    activeBrowserRequestStartedAtMs = android.os.SystemClock.elapsedRealtime();
+                    web.loadUrl(activeBrowserRequestUrl);
                     browserHandler.postDelayed(poll[0], 700);
                     return;
                 }
                 if (result.contains("AUTHENTICATED")) {
-                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PAGE_VERIFIED", "my.php contains authenticated logout link");
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PAGE_VERIFIED", "my.php contains authenticated logout link, elapsedMs="
+                            + (android.os.SystemClock.elapsedRealtime() - startedAt));
                     CookieManager manager = CookieManager.getInstance();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
@@ -5553,15 +5561,20 @@ public class MainActivity extends Activity {
                         runNextSessionRestoreWaiter();
                     });
                 } else {
-                    if (result.contains("CHALLENGE")) AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CHALLENGE", "waiting for browser challenge");
-                    else if (result.contains("LOGIN")) AuthDiagnostics.log(MainActivity.this, "LOGIN_STILL_REQUIRED", "login form remains after submit");
+                    if (result.contains("CHALLENGE")) AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CHALLENGE", "waiting for browser challenge, elapsedMs="
+                            + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                    else if (result.contains("LOGIN")) AuthDiagnostics.log(MainActivity.this, "LOGIN_STILL_REQUIRED", "login form remains after submit, elapsedMs="
+                            + (android.os.SystemClock.elapsedRealtime() - startedAt));
                     browserHandler.postDelayed(poll[0], result.contains("CHALLENGE") ? 1200 : 500);
                 }
             });
         };
 
         web.stopLoading();
-        web.loadUrl(client.getMirror() + "/login.php?m=5");
+        activeBrowserRequestUrl = client.getMirror() + "/login.php?m=5";
+        activeBrowserRequestStartedAtMs = android.os.SystemClock.elapsedRealtime();
+        AuthDiagnostics.log(this, "RESTORE_NAVIGATION_START", "path=login.php");
+        web.loadUrl(activeBrowserRequestUrl);
         browserHandler.postDelayed(poll[0], 500);
     }
 
@@ -5698,6 +5711,15 @@ public class MainActivity extends Activity {
 
 
     /** Restore the normal request-aware client after the interactive login window. */
+    private String authDiagnosticUrl(String rawUrl) {
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String host = uri.getHost() == null ? "" : uri.getHost();
+            String path = uri.getPath() == null ? "/" : uri.getPath();
+            return host + path; // Deliberately omit query, fragment, and all parameter values.
+        } catch (Exception ignored) { return "[invalid-url]"; }
+    }
+
     private void configureSessionWebViewClient(WebView web, CookieManager manager) {
         web.setWebViewClient(new WebViewClient() {
             private boolean isMirror(Uri uri) {
@@ -5706,9 +5728,23 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return request.isForMainFrame() && !isMirror(request.getUrl());
             }
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (activeBrowserRequestStartedAtMs > 0L && isCurrentBrowserResponse(view, url)) {
+                    AuthDiagnostics.log(MainActivity.this, "WEB_PAGE_STARTED",
+                            "url=" + authDiagnosticUrl(url) + ", elapsedMs="
+                            + (android.os.SystemClock.elapsedRealtime() - activeBrowserRequestStartedAtMs));
+                }
+            }
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) {
+                    AuthDiagnostics.log(MainActivity.this, "WEB_RESOURCE_ERROR",
+                            "code=" + error.getErrorCode() + ", description="
+                            + String.valueOf(error.getDescription()) + ", url="
+                            + authDiagnosticUrl(request.getUrl().toString()));
+                }
                 if (request.isForMainFrame() && pendingBrowserCallback != null
                         && isCurrentBrowserResponse(view, request.getUrl().toString())) {
                     lastBrowserError = "Ошибка WebView: " + error.getErrorCode() + " "
@@ -5721,6 +5757,17 @@ public class MainActivity extends Activity {
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceResponse response) {
                 super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame()) {
+                    int statusCode = response.getStatusCode();
+                    AuthDiagnostics.log(MainActivity.this, "HTTP_MAIN_FRAME",
+                            "status=" + statusCode + ", reason=" + response.getReasonPhrase()
+                            + ", url=" + authDiagnosticUrl(request.getUrl().toString()));
+                    if (statusCode == 403 || statusCode == 429 || statusCode == 503) {
+                        AuthDiagnostics.log(MainActivity.this, "POSSIBLE_PROTECTION_RESPONSE",
+                                "status=" + statusCode + ", url="
+                                + authDiagnosticUrl(request.getUrl().toString()));
+                    }
+                }
                 if (request.isForMainFrame() && pendingBrowserCallback != null
                         && isCurrentBrowserResponse(view, request.getUrl().toString())) {
                     // Cloudflare commonly serves its JavaScript challenge with HTTP 403.
@@ -5750,6 +5797,11 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (activeBrowserRequestStartedAtMs > 0L && isCurrentBrowserResponse(view, url)) {
+                    AuthDiagnostics.log(MainActivity.this, "WEB_PAGE_FINISHED",
+                            "url=" + authDiagnosticUrl(url) + ", elapsedMs="
+                            + (android.os.SystemClock.elapsedRealtime() - activeBrowserRequestStartedAtMs));
+                }
                 if (pendingBrowserCallback != null && isCurrentBrowserResponse(view, url)) {
                     long pageFinishedAt = android.os.SystemClock.elapsedRealtime();
                     logBrowsePerf("webview-page-finished",
@@ -5763,6 +5815,14 @@ public class MainActivity extends Activity {
                         String html = "";
                         try { html = new org.json.JSONArray("[" + value + "]").getString(0); }
                         catch (Exception ignored) { }
+                        boolean cfPage = isCloudflareChallengeHtml(html);
+                        boolean loginPage = containsLoginPasswordInput(html);
+                        boolean authenticatedMarker = containsAuthenticatedLogoutLink(html);
+                        AuthDiagnostics.log(MainActivity.this, "WEB_DOM_CAPTURED",
+                                "url=" + authDiagnosticUrl(url) + ", htmlChars=" + html.length()
+                                + ", cloudflareChallenge=" + cfPage + ", loginForm=" + loginPage
+                                + ", authenticatedMarker=" + authenticatedMarker
+                                + ", evaluateMs=" + evaluateDuration);
                         if (html.isEmpty()) {
                             lastBrowserError = "WebView завершил загрузку, но DOM пустой. URL: " + url;
                             cb.onPage(null, lastBrowserError);
@@ -5795,7 +5855,14 @@ public class MainActivity extends Activity {
             callback.onPage(null, "Проверка Cloudflare прервана: браузерная сессия закрыта.");
             return;
         }
+        if (attempt == 0) {
+            AuthDiagnostics.log(this, "CLOUDFLARE_WAIT_START",
+                    "url=" + authDiagnosticUrl(requestedUrl));
+        }
         if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
+            AuthDiagnostics.log(this, "CLOUDFLARE_WAIT_TIMEOUT",
+                    "waitMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                    + ", attempts=" + attempt + ", url=" + authDiagnosticUrl(requestedUrl));
             lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Kinozal в браузере и завершите проверку.";
             appendFeedDiagnostic("CLOUDFLARE_WAIT_TIMEOUT", "url=" + requestedUrl);
             callback.onPage(null, lastBrowserError);
@@ -5828,8 +5895,11 @@ public class MainActivity extends Activity {
                                             cookieError.getClass().getSimpleName());
                                 }
                             }
+                            AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RESOLVED",
+                                    "waitMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                                    + ", attempts=" + attempt + ", htmlChars=" + html.length());
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
-                                    "url=" + view.getUrl() + ", waitMs="
+                                    "url=" + authDiagnosticUrl(view.getUrl()) + ", waitMs="
                                     + (android.os.SystemClock.elapsedRealtime() - startedAt));
                             deliverBrowserPage(view, view.getUrl(), html, callback, 0L);
                             return;
@@ -5941,7 +6011,13 @@ public class MainActivity extends Activity {
         // The hidden WebView is a single navigation lane. Never cancel an active
         // request just because another screen/feed asks for a page.
         if (browserRequestInFlight || pendingBrowserCallback != null) {
-            browserRequestQueue.add(() -> fetchBrowserPage(path, postBody, callback));
+            final long queuedAt = android.os.SystemClock.elapsedRealtime();
+            browserRequestQueue.add(() -> {
+                AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_DEQUEUED",
+                        "path=" + authDiagnosticUrl(path.startsWith("http") ? path : client.getMirror() + "/" + path)
+                        + ", waitMs=" + (android.os.SystemClock.elapsedRealtime() - queuedAt));
+                fetchBrowserPage(path, postBody, callback);
+            });
             AuthDiagnostics.log(this, "WEB_REQUEST_QUEUED",
                     "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
             return;
@@ -5952,6 +6028,7 @@ public class MainActivity extends Activity {
         String target = path.startsWith("http") ? path
                 : client.getMirror() + "/" + path.replaceFirst("^/+", "");
         activeBrowserRequestUrl = target;
+        activeBrowserRequestStartedAtMs = android.os.SystemClock.elapsedRealtime();
         browserRequestInFlight = true;
         pendingBrowserCallback = (html, error) -> {
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
@@ -5980,12 +6057,16 @@ public class MainActivity extends Activity {
             pendingBrowserCallback = null;
             browserRequestTimeout = null;
             web.stopLoading();
-            AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT", "path=" + path + ", timeoutMs=90000");
+            AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT", "path=" + authDiagnosticUrl(target)
+                    + ", timeoutMs=90000, elapsedMs="
+                    + (android.os.SystemClock.elapsedRealtime() - activeBrowserRequestStartedAtMs));
             timedOut.onPage(null, "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
         };
         // Cloudflare may need extra time to run its browser challenge scripts.
         browserHandler.postDelayed(browserRequestTimeout, 90000);
-        AuthDiagnostics.log(this, "WEB_REQUEST_START", "path=" + path + ", method=" + (postBody == null ? "GET" : "POST"));
+        AuthDiagnostics.log(this, "WEB_REQUEST_START", "path=" + authDiagnosticUrl(target)
+                + ", method=" + (postBody == null ? "GET" : "POST")
+                + ", queueRemaining=" + browserRequestQueue.size());
         if (postBody == null) {
             web.loadUrl(target);
         } else {
