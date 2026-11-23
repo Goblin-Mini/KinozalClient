@@ -169,6 +169,8 @@ public class MainActivity extends Activity {
     private boolean startupCatalogStarted = false;
     private boolean autoSessionRestoreInProgress = false;
     private boolean sessionValidationInProgress = false;
+    // Re-check the authoritative profile page before treating a catalogue redirect as an expired session.
+    private boolean sessionRecheckInProgress = false;
     private final List<Runnable> sessionRestoreWaiters = new ArrayList<>();
     private boolean sessionRestoreFailed = false;
     private int sessionValidationRetryCount = 0;
@@ -5967,7 +5969,40 @@ public class MainActivity extends Activity {
                 activeBrowserRequestUrl = "";
                 if (loginRedirect && !autoSessionRestoreInProgress
                         && client.getSavedCredentials() != null) {
-                    restoreExpiredSessionAndRetry(path, postBody, callback);
+                    if (sessionRecheckInProgress) {
+                        callback.accept(result);
+                        runNextBrowserRequest();
+                        return;
+                    }
+                    // A Cloudflare challenge can look like a login redirect. Confirm the
+                    // server-side session on my.php before starting an automatic login.
+                    sessionRecheckInProgress = true;
+                    AuthDiagnostics.log(MainActivity.this, "SESSION_RECHECK_START",
+                            "reason=catalogue_login_redirect, path=my.php");
+                    fetchBrowserPage("my.php", null, profileHtml -> {
+                        sessionRecheckInProgress = false;
+                        if (profileHtml != null && containsAuthenticatedLogoutLink(profileHtml)) {
+                            AuthDiagnostics.log(MainActivity.this, "SESSION_RECHECK_VALID",
+                                    "profile_logout_link_present=true; retrying=" + path);
+                            updateSidebarLoginStatus(true);
+                            fetchBrowserPage(path, postBody, callback);
+                            return;
+                        }
+                        boolean confirmedLogin = lastBrowserError != null
+                                && lastBrowserError.contains("перенаправил на авторизацию");
+                        AuthDiagnostics.log(MainActivity.this,
+                                confirmedLogin ? "SESSION_RECHECK_EXPIRED" : "SESSION_RECHECK_UNKNOWN",
+                                "profilePageLoaded=" + (profileHtml != null)
+                                + "; automaticLogin=" + confirmedLogin);
+                        if (confirmedLogin) {
+                            restoreExpiredSessionAndRetry(path, postBody, callback);
+                        } else {
+                            // A challenge, timeout, or missing marker is not proof that the
+                            // credentials expired. Preserve the session and report the request error.
+                            callback.accept(null);
+                            runNextBrowserRequest();
+                        }
+                    });
                 } else {
                     callback.accept(result);
                     runNextBrowserRequest();
