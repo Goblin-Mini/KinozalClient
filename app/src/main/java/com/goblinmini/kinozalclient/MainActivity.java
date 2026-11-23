@@ -157,6 +157,8 @@ public class MainActivity extends Activity {
     private BrowserPageCallback pendingBrowserCallback;
     private String activeBrowserRequestUrl = "";
     private boolean browserRequestInFlight = false;
+    // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
+    private boolean browserResponseProcessing = false;
     private final List<Runnable> browserRequestQueue = new ArrayList<>();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable browserRequestTimeout;
@@ -5752,13 +5754,17 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (pendingBrowserCallback != null && isCurrentBrowserResponse(view, url)) {
+                if (pendingBrowserCallback != null && !browserResponseProcessing
+                        && isCurrentBrowserResponse(view, url)) {
+                    browserResponseProcessing = true;
                     long pageFinishedAt = android.os.SystemClock.elapsedRealtime();
                     logBrowsePerf("webview-page-finished",
                             browsePerfStartedAtMs > 0 ? pageFinishedAt - browsePerfStartedAtMs : -1,
                             "url=" + url);
+                    // Do not clear pendingBrowserCallback here: evaluateJavascript and
+                    // Cloudflare polling may still be running. The request timeout must
+                    // remain armed until the final callback is delivered.
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     final long evaluateStartedAt = android.os.SystemClock.elapsedRealtime();
                     view.evaluateJavascript("(document.documentElement ? document.documentElement.outerHTML : '')", value -> {
                         long evaluateDuration = android.os.SystemClock.elapsedRealtime() - evaluateStartedAt;
@@ -5955,7 +5961,10 @@ public class MainActivity extends Activity {
                 : client.getMirror() + "/" + path.replaceFirst("^/+", "");
         activeBrowserRequestUrl = target;
         browserRequestInFlight = true;
+        browserResponseProcessing = false;
         pendingBrowserCallback = (html, error) -> {
+            if (pendingBrowserCallback != null) pendingBrowserCallback = null;
+            browserResponseProcessing = false;
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
             browserRequestTimeout = null;
             runOnUiThread(() -> {
