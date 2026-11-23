@@ -5897,7 +5897,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 // The I/O-thread login check may finish after another navigation
                 // has started. Do not let its stale result update auth state.
-                if (!isCurrentBrowserResponse(view, loadedUrl)) {
+                if (!isCurrentBrowserResponse(view, url)) {
                     lastBrowserError = "Получен устаревший ответ WebView; результат запроса отброшен.";
                     AuthDiagnostics.log(MainActivity.this, "WEB_RESPONSE_STALE",
                             "stage=login_check, expected=" + loadedUrl + ", actual=" + view.getUrl());
