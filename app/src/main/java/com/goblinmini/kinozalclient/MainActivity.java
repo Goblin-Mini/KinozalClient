@@ -5803,6 +5803,15 @@ public class MainActivity extends Activity {
             callback.onPage(null, "Проверка Cloudflare прервана: браузерная сессия закрыта.");
             return;
         }
+        // A single WebView can be navigated by login/restore flows outside this
+        // polling callback. Never inspect or deliver the DOM of a newer request.
+        if (!isCurrentBrowserResponse(view, requestedUrl)) {
+            lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
+            AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
+                    "stage=cloudflare_poll, expected=" + requestedUrl + ", actual=" + view.getUrl());
+            callback.onPage(null, lastBrowserError);
+            return;
+        }
         if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
             lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Kinozal в браузере и завершите проверку.";
             appendFeedDiagnostic("CLOUDFLARE_WAIT_TIMEOUT", "url=" + requestedUrl);
@@ -5818,6 +5827,13 @@ public class MainActivity extends Activity {
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
                 + "return JSON.stringify({html:h,url:l,challenge:c,login:login});})()",
                 value -> {
+                    if (!isCurrentBrowserResponse(view, requestedUrl)) {
+                        lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
+                        AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
+                                "stage=cloudflare_result, expected=" + requestedUrl + ", actual=" + view.getUrl());
+                        callback.onPage(null, lastBrowserError);
+                        return;
+                    }
                     try {
                         String json = new org.json.JSONArray("[" + value + "]").getString(0);
                         org.json.JSONObject state = new org.json.JSONObject(json);
@@ -5854,7 +5870,14 @@ public class MainActivity extends Activity {
 
     private void deliverBrowserPage(WebView view, String url, String html,
             BrowserPageCallback callback, long evaluateDuration) {
-        String pageUrl = view.getUrl() == null ? "" : view.getUrl().toLowerCase(java.util.Locale.ROOT);
+        if (!isCurrentBrowserResponse(view, url)) {
+            lastBrowserError = "Получен устаревший ответ WebView; результат запроса отброшен.";
+            AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
+                    "stage=deliver, expected=" + url + ", actual=" + view.getUrl());
+            callback.onPage(null, lastBrowserError);
+            return;
+        }
+        String pageUrl = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
         final String loadedHtml = html;
         final String loadedUrl = pageUrl;
         logBrowsePerf("dom-extract", evaluateDuration, "htmlChars=" + loadedHtml.length());
@@ -5872,6 +5895,15 @@ public class MainActivity extends Activity {
             final boolean authenticatedProfile = profileSessionPage
                     && containsAuthenticatedLogoutLink(loadedHtml);
             runOnUiThread(() -> {
+                // The I/O-thread login check may finish after another navigation
+                // has started. Do not let its stale result update auth state.
+                if (!isCurrentBrowserResponse(view, loadedUrl)) {
+                    lastBrowserError = "Получен устаревший ответ WebView; результат запроса отброшен.";
+                    AuthDiagnostics.log(MainActivity.this, "WEB_RESPONSE_STALE",
+                            "stage=login_check, expected=" + loadedUrl + ", actual=" + view.getUrl());
+                    callback.onPage(null, lastBrowserError);
+                    return;
+                }
                 // my.php is the authoritative session probe: an arbitrary
                 // non-login page is not sufficient evidence of authentication.
                 if (profileSessionPage) {
