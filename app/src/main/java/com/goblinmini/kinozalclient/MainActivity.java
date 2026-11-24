@@ -5970,7 +5970,11 @@ public class MainActivity extends Activity {
     private void fetchBrowserPage(String path, String postBody,
             java.util.function.Consumer<String> callback) {
         WebView web = sessionWebView;
-        if (web == null) { callback.accept(null); return; }
+        if (web == null) {
+            lastBrowserError = "Браузерная сессия недоступна.";
+            callback.accept(null);
+            return;
+        }
         if (autoSessionRestoreInProgress) {
             enqueueSessionRestoreRequest(path, postBody, callback);
             return;
@@ -5991,6 +5995,9 @@ public class MainActivity extends Activity {
         activeBrowserRequestUrl = target;
         browserRequestInFlight = true;
         browserResponseProcessing = false;
+        // The diagnostic belongs to this request only. Clear the previous
+        // request's error before navigation so it cannot trigger a false relogin.
+        lastBrowserError = null;
         // Each navigation owns exactly one completion callback. WebView can deliver
         // delayed evaluateJavascript / Cloudflare callbacks after timeout or after a
         // newer request has started; those callbacks must never complete the newer request.
@@ -6003,6 +6010,7 @@ public class MainActivity extends Activity {
                 return;
             }
             requestCompleted[0] = true;
+            if (error != null) lastBrowserError = error;
             pendingBrowserCallback = null;
             browserResponseProcessing = false;
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
@@ -6037,11 +6045,17 @@ public class MainActivity extends Activity {
                             fetchBrowserPage(path, postBody, callback);
                             return;
                         }
-                        boolean confirmedLogin = lastBrowserError != null
-                                && lastBrowserError.contains("перенаправил на авторизацию");
+                        // fetchBrowserPage clears lastBrowserError when my.php starts
+                        // and stores only that request's completion error. Never use the
+                        // original catalogue request's redirect as evidence of expiry.
+                        String profileError = lastBrowserError;
+                        boolean confirmedLogin = profileHtml == null && profileError != null
+                                && profileError.contains("перенаправил на авторизацию");
                         AuthDiagnostics.log(MainActivity.this,
                                 confirmedLogin ? "SESSION_RECHECK_EXPIRED" : "SESSION_RECHECK_UNKNOWN",
                                 "profilePageLoaded=" + (profileHtml != null)
+                                + "; profileError=" + (profileError == null ? "none"
+                                    : profileError.replaceAll("[\\r\\n]+", " "))
                                 + "; automaticLogin=" + confirmedLogin);
                         if (confirmedLogin) {
                             restoreExpiredSessionAndRetry(path, postBody, callback);
@@ -9815,14 +9829,17 @@ public class MainActivity extends Activity {
                 updateSidebarConnectionInfo();
                 updateSidebarLoginStatus(true);
             } else {
-                boolean explicitLogin = lastBrowserError != null
-                        && lastBrowserError.contains("перенаправил на авторизацию");
+                // Capture the error produced by this my.php request before any
+                // subsequent WebView request can replace the shared diagnostic.
+                String validationError = lastBrowserError;
+                boolean explicitLogin = html == null && validationError != null
+                        && validationError.contains("перенаправил на авторизацию");
                 if (explicitLogin) updateSidebarLoginStatus(false);
                 AuthDiagnostics.log(this, explicitLogin ? "SESSION_EXPIRED" : "SESSION_VALIDATION_UNKNOWN",
                         "reason=" + (explicitLogin ? "login_redirect"
                                 : html != null && !html.isEmpty() ? "logout_marker_missing"
-                                : lastBrowserError == null ? "unknown"
-                                : lastBrowserError.replaceAll("[\\r\\n]+", " ")));
+                                : validationError == null ? "unknown"
+                                : validationError.replaceAll("[\\r\\n]+", " ")));
                 // A missing marker alone is not enough to log out: mirrors,
                 // markup changes, network errors and Cloudflare can be ambiguous.
             }
