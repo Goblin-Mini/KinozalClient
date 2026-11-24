@@ -13,6 +13,8 @@ public final class KinozalApplication extends Application {
         }
         // Restore periodic cloud sync after process/app restart for Plus devices.
         CloudSyncScheduler.ensureScheduled(this);
+        // Silent hourly browser request keeps the Kinozal session warm without UI updates.
+        HomeFeedScheduler.ensureSessionKeepAliveScheduled(this);
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             try {
