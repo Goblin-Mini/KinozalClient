@@ -6038,6 +6038,18 @@ public class MainActivity extends Activity {
         // The hidden WebView is a single navigation lane. Never cancel an active
         // request just because another screen/feed asks for a page.
         if (browserRequestInFlight || pendingBrowserCallback != null) {
+            // A stalled site must not let background refreshes build an unlimited
+            // backlog behind the single WebView navigation lane. Keep a small,
+            // bounded queue; reject excess work explicitly so callers can stop
+            // their refresh sequence instead of replaying stale catalogue loads.
+            final int maxQueuedBrowserRequests = 6;
+            if (browserRequestQueue.size() >= maxQueuedBrowserRequests) {
+                AuthDiagnostics.log(this, "WEB_REQUEST_REJECTED",
+                        "path=" + path + ", reason=queue_limit, queuedRequests="
+                                + browserRequestQueue.size());
+                callback.accept(null);
+                return;
+            }
             browserRequestQueue.add(() -> fetchBrowserPage(path, postBody, callback));
             AuthDiagnostics.log(this, "WEB_REQUEST_QUEUED",
                     "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
