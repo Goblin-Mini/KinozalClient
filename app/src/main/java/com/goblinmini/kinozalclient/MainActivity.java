@@ -162,6 +162,14 @@ public class MainActivity extends Activity {
     private final List<Runnable> browserRequestQueue = new ArrayList<>();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable browserRequestTimeout;
+    // Independent watchdog: the main-looper Handler can be delayed by a stalled WebView renderer.
+    private final java.util.concurrent.ScheduledExecutorService browserWatchdog =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread thread = new Thread(r, "KinozalBrowserWatchdog");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private java.util.concurrent.ScheduledFuture<?> browserWatchdogFuture;
     private boolean startupCatalogReady = false;
     private boolean firstLaunchAuthorizationPending = false;
     private boolean firstLaunchAuthorizationShown = false;
@@ -5435,9 +5443,11 @@ public class MainActivity extends Activity {
         AuthDiagnostics.log(this, "RESTORE_START", "transport=WebView, mirror=" + client.getMirror());
 
         if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
+        browserRequestTimeout = null;
+        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+        browserWatchdogFuture = null;
         if (pendingBrowserCallback != null) {
             pendingBrowserCallback = null;
-            browserRequestTimeout = null;
         }
 
         final long startedAt = android.os.SystemClock.elapsedRealtime();
@@ -6061,6 +6071,8 @@ public class MainActivity extends Activity {
             browserResponseProcessing = false;
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
             browserRequestTimeout = null;
+            if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+            browserWatchdogFuture = null;
             runOnUiThread(() -> {
                 String result = error == null ? html : null;
                 boolean loginRedirect = result == null && error != null
@@ -6134,8 +6146,23 @@ public class MainActivity extends Activity {
             requestCallback[0].onPage(null,
                     "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
         };
-        // Cloudflare may need extra time to run its browser challenge scripts.
+        // Keep the UI-thread timeout, plus an independent watchdog in case WebView stalls
+        // the main looper and prevents Handler callbacks from running.
         browserHandler.postDelayed(browserRequestTimeout, 90000);
+        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+        browserWatchdogFuture = browserWatchdog.schedule(() -> {
+            AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_FIRED",
+                    "path=" + path + ", timeoutMs=90000");
+            runOnUiThread(() -> {
+                if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]
+                        || isFinishing() || isDestroyed()) return;
+                web.stopLoading();
+                AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_RECOVERY",
+                        "path=" + path + ", action=stop_loading_and_fail_request");
+                requestCallback[0].onPage(null,
+                        "Загрузка Kinozal зависла более чем на 90 секунд. Повторите запрос.");
+            });
+        }, 90, java.util.concurrent.TimeUnit.SECONDS);
         AuthDiagnostics.log(this, "WEB_REQUEST_START", "path=" + path + ", method=" + (postBody == null ? "GET" : "POST"));
         if (postBody == null) {
             web.loadUrl(target);
@@ -9971,5 +9998,12 @@ public class MainActivity extends Activity {
         super.onStop();
     }
 
-    @Override protected void onDestroy() { io.shutdownNow(); imageIo.shutdownNow(); homeRefreshIo.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+        browserWatchdog.shutdownNow();
+        io.shutdownNow();
+        imageIo.shutdownNow();
+        homeRefreshIo.shutdownNow();
+        super.onDestroy();
+    }
 }
