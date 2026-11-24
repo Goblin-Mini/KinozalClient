@@ -6119,14 +6119,20 @@ public class MainActivity extends Activity {
             });
         };
         pendingBrowserCallback = requestCallback[0];
+        // Bind the timeout to THIS request. Never read pendingBrowserCallback here:
+        // an already-dispatched timeout from an older request could otherwise time out
+        // whichever newer request happens to be pending when it runs.
         browserRequestTimeout = () -> {
-            if (pendingBrowserCallback == null) return;
-            BrowserPageCallback timedOut = pendingBrowserCallback;
+            if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]) {
+                AuthDiagnostics.log(MainActivity.this, "WEB_TIMEOUT_IGNORED",
+                        "path=" + path + ", reason=request_no_longer_active");
+                return;
+            }
             web.stopLoading();
-            AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT", "path=" + path + ", timeoutMs=90000");
-            // Let the request-owned callback clear its own state. Any late WebView
-            // callback will then be rejected by the identity/completion guard above.
-            timedOut.onPage(null, "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
+            AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT",
+                    "path=" + path + ", timeoutMs=90000");
+            requestCallback[0].onPage(null,
+                    "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
         };
         // Cloudflare may need extra time to run its browser challenge scripts.
         browserHandler.postDelayed(browserRequestTimeout, 90000);
