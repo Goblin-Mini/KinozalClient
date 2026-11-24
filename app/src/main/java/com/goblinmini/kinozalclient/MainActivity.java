@@ -5597,6 +5597,52 @@ public class MainActivity extends Activity {
         browserHandler.post(next);
     }
 
+    /**
+     * Recover a transient catalogue failure without confusing Cloudflare/403 with
+     * an expired login. Verify the profile in the same WebView, then retry the
+     * original catalogue navigation once if the authenticated marker is present.
+     */
+    private void fetchCatalogPageWithRecovery(String path, String postBody, int retry,
+            java.util.function.Consumer<String> callback) {
+        fetchBrowserPage(path, postBody, html -> {
+            if (html != null && !html.trim().isEmpty()) {
+                callback.accept(html);
+                return;
+            }
+            final String requestError = lastBrowserError;
+            if (retry >= 1 || autoSessionRestoreInProgress || sessionRecheckInProgress) {
+                callback.accept(null);
+                return;
+            }
+            AuthDiagnostics.log(this, "CATALOGUE_RETRY_PROFILE_CHECK",
+                    "path=" + path + ", error=" + (requestError == null ? "unknown"
+                            : requestError.replaceAll("[\\r\\n]+", " ")));
+            fetchBrowserPage("my.php", null, profileHtml -> {
+                boolean authenticated = profileHtml != null
+                        && containsAuthenticatedLogoutLink(profileHtml);
+                if (!authenticated) {
+                    AuthDiagnostics.log(this, "CATALOGUE_RETRY_SKIPPED",
+                            "path=" + path + ", profileAuthenticated=false");
+                    callback.accept(null);
+                    return;
+                }
+                AuthDiagnostics.log(this, "CATALOGUE_RETRY_AFTER_PROFILE_CHECK",
+                        "path=" + path + ", profileAuthenticated=true");
+                browserHandler.postDelayed(() -> fetchBrowserPage(path, postBody, retryHtml -> {
+                    if (retryHtml == null || retryHtml.trim().isEmpty()) {
+                        AuthDiagnostics.log(this, "CATALOGUE_RETRY_FAILED",
+                                "path=" + path + ", error=" + (lastBrowserError == null ? "unknown"
+                                        : lastBrowserError.replaceAll("[\\r\\n]+", " ")));
+                    } else {
+                        AuthDiagnostics.log(this, "CATALOGUE_RETRY_OK",
+                                "path=" + path + ", htmlChars=" + retryHtml.length());
+                    }
+                    callback.accept(retryHtml);
+                }), 900L);
+            });
+        });
+    }
+
     private void load(String path, String title, String postBody) {
         if (deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) return;
         activateBrowseScreen();
@@ -5611,7 +5657,7 @@ public class MainActivity extends Activity {
         // their dedicated caches.
         showPageLoading("Загрузка каталога…");
         if (sessionWebView != null) {
-            fetchBrowserPage(path, postBody, html -> {
+            fetchCatalogPageWithRecovery(path, postBody, 0, html -> {
                 if (html != null && !html.isEmpty()) {
                     lastKinozalConnectionStatus = "установлено";
                     updateSidebarConnectionInfo();
