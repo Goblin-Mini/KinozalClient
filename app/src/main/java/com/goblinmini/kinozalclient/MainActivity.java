@@ -7583,11 +7583,18 @@ public class MainActivity extends Activity {
                 showMessage("Вход в Kinozal подтверждён. Загружаю каталог.");
                 status.setText("Вход в Kinozal выполнен");
                 updateSidebarLoginStatus(true);
-                if (wasFirstLaunchAuthorization) {
-                    markStartupCatalogReady();
-                } else {
-                    load("browse.php", "Все раздачи");
-                }
+                // Wait until the login dialog has fully dismissed and its
+                // onDismiss handler has restored the WebView to the activity
+                // before starting catalogue navigation. Starting it here can
+                // race the dialog's WebView reparenting/client restoration.
+                browserHandler.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (wasFirstLaunchAuthorization) {
+                        markStartupCatalogReady();
+                    } else {
+                        load("browse.php", "Все раздачи");
+                    }
+                }, 200L);
             });
         });
         dialog.setOnDismissListener(d -> {
