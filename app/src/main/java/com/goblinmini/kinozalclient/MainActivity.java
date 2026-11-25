@@ -5839,13 +5839,7 @@ public class MainActivity extends Activity {
                         deliverBrowserPage(view, url, html, cb, evaluateDuration);
                     });
                 }
-                String currentCookies = manager.getCookie(client.getMirror());
-                if (currentCookies != null && !currentCookies.isEmpty()) {
-                    try {
-                        client.saveBrowserCookies(currentCookies);
-                        client.importBrowserCookies(currentCookies);
-                    } catch (Exception ignored) { }
-                }
+                persistBrowserSessionSnapshot("page_finished");
             }
         });
     }
@@ -9860,8 +9854,31 @@ public class MainActivity extends Activity {
     private String safe(String s) { return s == null ? "Ошибка сети" : s; }
 
     @Override public void onBackPressed() { finish(); }
+    /**
+     * Flush the WebView cookie store before persisting its current first-party
+     * cookie header. This snapshot is restored before the next catalogue load,
+     * including after Android kills the app process.
+     */
+    private void persistBrowserSessionSnapshot(String reason) {
+        if (client == null) return;
+        try {
+            CookieManager manager = CookieManager.getInstance();
+            manager.flush();
+            String cookies = manager.getCookie(client.getMirror());
+            if (cookies == null || cookies.trim().isEmpty()) return;
+            client.saveBrowserCookies(cookies);
+            client.importBrowserCookies(cookies);
+            AuthDiagnostics.log(this, "COOKIE_SNAPSHOT_PERSISTED",
+                    "reason=" + reason + ", cookieCount=" + cookies.split(";").length);
+        } catch (Exception e) {
+            AuthDiagnostics.log(this, "COOKIE_SNAPSHOT_FAILED",
+                    "reason=" + reason + ", error=" + e.getClass().getSimpleName());
+        }
+    }
+
     private static final String AUTH_PAUSE_ELAPSED_KEY = "auth_last_pause_elapsed_realtime";
     @Override protected void onPause() {
+        persistBrowserSessionSnapshot("app_pause");
         long pausedAt = android.os.SystemClock.elapsedRealtime();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putLong(AUTH_PAUSE_ELAPSED_KEY, pausedAt).commit();
