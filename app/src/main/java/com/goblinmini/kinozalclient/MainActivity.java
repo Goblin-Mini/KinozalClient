@@ -1324,61 +1324,70 @@ public class MainActivity extends Activity {
                     org.json.JSONObject.quote(currentHtml));
             long batchStarted = android.os.SystemClock.elapsedRealtime();
             evaluateHomeParallelBatch(web, script, value -> {
-                try {
-                    String json = new org.json.JSONArray("[" + value + "]").getString(0);
-                    org.json.JSONArray results = new org.json.JSONArray(json);
-                    boolean batchOk = results.length() == batchEnd - feedIndex;
-                    for (int i = 0; i < results.length(); i++) {
-                        org.json.JSONObject result = results.optJSONObject(i);
-                        if (result == null || !result.optBoolean("ok", false)) {
-                            batchOk = false;
-                            continue;
+                // evaluateJavascript callbacks run on the main thread. Decoding the
+                // returned JSON, building feed models and DiskCache.put() (fsync +
+                // LRU trim) must stay off the UI thread, especially on TV-box storage.
+                executeSafely(io, () -> {
+                    boolean batchOk = false;
+                    String failure = "parallel batch incomplete";
+                    try {
+                        String json = new org.json.JSONArray("[" + value + "]").getString(0);
+                        org.json.JSONArray results = new org.json.JSONArray(json);
+                        batchOk = results.length() == batchEnd - feedIndex;
+                        for (int i = 0; i < results.length(); i++) {
+                            org.json.JSONObject result = results.optJSONObject(i);
+                            if (result == null || !result.optBoolean("ok", false)) {
+                                batchOk = false;
+                                continue;
+                            }
+                            int resultIndex = result.optInt("index", -1);
+                            if (resultIndex < feedIndex || resultIndex >= batchEnd) {
+                                batchOk = false;
+                                continue;
+                            }
+                            String resultPath = paths[resultIndex];
+                            String resultHtml = result.optString("html", "");
+                            if (isCloudflareChallengeHtml(resultHtml)) {
+                                batchOk = false;
+                                failure = "Cloudflare challenge";
+                                appendFeedDiagnostic("CLOUDFLARE_BATCH_BLOCKED",
+                                        resultPath + " response is a Cloudflare challenge; switching to real WebView navigation");
+                                continue;
+                            }
+                            org.json.JSONArray extractedItems = result.optJSONArray("items");
+                            appendHomeExtractorDiagnostics(extractedItems, resultPath);
+                            HomeSection section = new HomeSection(titles[resultIndex], resultPath);
+                            section.items.addAll(parseHomePostersFromJsonArray(extractedItems));
+                            if (!section.items.isEmpty()) {
+                                loaded.add(section);
+                                diskCache.put("home|" + client.getMirror() + "|" + resultPath,
+                                        resultHtml.getBytes(StandardCharsets.UTF_8));
+                            }
+                            appendFeedDiagnostic(resultIndex == feedIndex ? "PARSE_JS" : "PARSE_JS_PARALLEL",
+                                    resultPath + " durationMs="
+                                    + (android.os.SystemClock.elapsedRealtime() - batchStarted)
+                                    + ", cards=" + section.items.size()
+                                    + ", htmlChars=" + resultHtml.length());
                         }
-                        int resultIndex = result.optInt("index", -1);
-                        if (resultIndex < feedIndex || resultIndex >= batchEnd) {
-                            batchOk = false;
-                            continue;
-                        }
-                        String resultPath = paths[resultIndex];
-                        String resultHtml = result.optString("html", "");
-                        if (isCloudflareChallengeHtml(resultHtml)) {
-                            batchOk = false;
-                            appendFeedDiagnostic("CLOUDFLARE_BATCH_BLOCKED",
-                                    resultPath + " response is a Cloudflare challenge; switching to real WebView navigation");
-                            continue;
-                        }
-                        org.json.JSONArray extractedItems = result.optJSONArray("items");
-                        appendHomeExtractorDiagnostics(extractedItems, resultPath);
-                        HomeSection section = new HomeSection(titles[resultIndex], resultPath);
-                        section.items.addAll(parseHomePostersFromJsonArray(extractedItems));
-                        if (!section.items.isEmpty()) {
-                            loaded.add(section);
-                            diskCache.put("home|" + client.getMirror() + "|" + resultPath,
-                                    resultHtml.getBytes(StandardCharsets.UTF_8));
-                        }
-                        appendFeedDiagnostic(resultIndex == feedIndex ? "PARSE_JS" : "PARSE_JS_PARALLEL",
-                                resultPath + " durationMs="
-                                + (android.os.SystemClock.elapsedRealtime() - batchStarted)
-                                + ", cards=" + section.items.size()
-                                + ", htmlChars=" + resultHtml.length());
+                    } catch (Exception e) {
+                        batchOk = false;
+                        failure = "JS batch error: " + safe(e.getMessage());
                     }
-                    if (batchOk) {
-                        appendFeedDiagnostic("PARALLEL_BATCH", "feeds=" + (batchEnd - feedIndex - 1)
-                                + ", durationMs=" + (android.os.SystemClock.elapsedRealtime() - batchStarted));
-                        fetchAndParseHomeFeedsSequentially(paths, titles, batchEnd, loaded,
-                                fetchStarted, parseStarted, callback);
-                    } else {
-                        appendFeedDiagnostic("PARALLEL_FALLBACK", "batch incomplete; continue sequentially from "
-                                + (feedIndex + 1));
-                        fetchAndParseHomeFeedsSequentialFallback(paths, titles, feedIndex + 1, loaded,
-                                fetchStarted, parseStarted, callback, "parallel batch incomplete");
-                    }
-                } catch (Exception e) {
-                    appendFeedDiagnostic("PARALLEL_FALLBACK", path + " " + safe(e.getMessage()));
-                    // The current navigated page is retained; remaining feeds use the proven path.
-                    fetchAndParseHomeFeedsSequentialFallback(paths, titles, feedIndex + 1, loaded,
-                            fetchStarted, parseStarted, callback, "JS batch error");
-                }
+                    final boolean completed = batchOk;
+                    final String fallbackReason = failure;
+                    runOnUiThread(() -> {
+                        if (completed) {
+                            appendFeedDiagnostic("PARALLEL_BATCH", "feeds=" + (batchEnd - feedIndex - 1)
+                                    + ", durationMs=" + (android.os.SystemClock.elapsedRealtime() - batchStarted));
+                            fetchAndParseHomeFeedsSequentially(paths, titles, batchEnd, loaded,
+                                    fetchStarted, parseStarted, callback);
+                        } else {
+                            appendFeedDiagnostic("PARALLEL_FALLBACK", path + " " + fallbackReason);
+                            fetchAndParseHomeFeedsSequentialFallback(paths, titles, feedIndex + 1, loaded,
+                                    fetchStarted, parseStarted, callback, fallbackReason);
+                        }
+                    });
+                });
             });
         });
     }
@@ -1537,16 +1546,23 @@ public class MainActivity extends Activity {
                     + "function cell(k){return c.length>k?t(c[k]):'—';}out.push({title:n,href:u,image:q,size:cell(3),seeds:cell(4),leeches:cell(5),uploaded:cell(6)});}"
                     + "return JSON.stringify(out);}catch(e){return '[]';}})()";
             web.evaluateJavascript(currentScript, value -> {
-                List<HomePoster> posters = parseHomePostersJson(value);
-                HomeSection section = new HomeSection(titles[feedIndex], path);                section.items.addAll(posters);
-                if (!section.items.isEmpty()) {
-                    loaded.add(section);
-                    diskCache.put("home|" + client.getMirror() + "|" + path,
-                            html.getBytes(StandardCharsets.UTF_8));
-                }
-                appendFeedDiagnostic("PARSE_JS_FALLBACK", path + " cards=" + posters.size());
-                fetchAndParseHomeFeedsSequentiallyLegacy(paths, titles, feedIndex + 1, loaded,
-                        fetchStarted, parseStarted, callback);
+                // WebView result callbacks execute on the UI thread. Parse the
+                // JSON and persist its HTML on the I/O executor.
+                executeSafely(io, () -> {
+                    List<HomePoster> posters = parseHomePostersJson(value);
+                    HomeSection section = new HomeSection(titles[feedIndex], path);
+                    section.items.addAll(posters);
+                    if (!section.items.isEmpty()) {
+                        loaded.add(section);
+                        diskCache.put("home|" + client.getMirror() + "|" + path,
+                                html.getBytes(StandardCharsets.UTF_8));
+                    }
+                    runOnUiThread(() -> {
+                        appendFeedDiagnostic("PARSE_JS_FALLBACK", path + " cards=" + posters.size());
+                        fetchAndParseHomeFeedsSequentiallyLegacy(paths, titles, feedIndex + 1, loaded,
+                                fetchStarted, parseStarted, callback);
+                    });
+                });
             });
         });
     }
