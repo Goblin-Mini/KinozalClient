@@ -1597,12 +1597,12 @@ public class MainActivity extends Activity {
                 appendFeedDiagnostic("PARSE_ERROR", path + " " + safe(e.getMessage()));
             }
             long fallbackDuration = android.os.SystemClock.elapsedRealtime() - fallbackStarted;
+            if (!section.items.isEmpty()) {
+                diskCache.put("home|" + client.getMirror() + "|" + path,
+                        html.getBytes(StandardCharsets.UTF_8));
+            }
             runOnUiThread(() -> {
-                if (!section.items.isEmpty()) {
-                    loaded.add(section);
-                    diskCache.put("home|" + client.getMirror() + "|" + path,
-                            html.getBytes(StandardCharsets.UTF_8));
-                }
+                if (!section.items.isEmpty()) loaded.add(section);
                 appendFeedDiagnostic("PARSE_JS_FALLBACK_DONE", path + " durationMs="
                         + fallbackDuration + ", cards=" + section.items.size());
                 fetchAndParseHomeFeedsSequentially(paths, titles, feedIndex + 1, loaded,
@@ -8320,11 +8320,32 @@ public class MainActivity extends Activity {
         if (cachedDetails == null) {
             synchronized (pageCache) { cachedHtml = pageCache.get(cacheKey); }
             if (cachedHtml == null) {
-                byte[] saved = diskCache.get(cacheKey, 30L * 60L * 1000L);
-                if (saved != null) {
-                    cachedHtml = new String(saved, StandardCharsets.UTF_8);
-                    synchronized (pageCache) { pageCache.put(cacheKey, cachedHtml); }
-                }
+                // DiskCache is synchronized with writes/eviction. Never wait for
+                // its monitor or read release HTML on the Android UI thread.
+                executeSafely(io, () -> {
+                    byte[] saved = diskCache.get(cacheKey, 30L * 60L * 1000L);
+                    if (saved == null || saved.length == 0) return;
+                    String diskHtml = new String(saved, StandardCharsets.UTF_8);
+                    try {
+                        Document diskDoc = Jsoup.parse(diskHtml, href);
+                        TorrentDetails parsed = parseTorrentDetails(diskDoc, t);
+                        boolean valid = !parsed.title.trim().isEmpty()
+                                && (diskDoc.selectFirst("#main .content") != null
+                                || diskDoc.selectFirst("a[href*=download.php]") != null);
+                        if (!valid) return;
+                        putCachedDetailData(cacheKey, parsed);
+                        synchronized (pageCache) { pageCache.put(cacheKey, diskHtml); }
+                        runOnUiThread(() -> {
+                            if (href.equals(activeTorrentDetailsHref)
+                                    && activeTorrentDetailsDialog == null) {
+                                t.poster = parsed.poster;
+                                showTorrentDetails(t, parsed);
+                            }
+                        });
+                    } catch (Exception e) {
+                        Log.w("KinozalDetails", "Disk cache parse failed", e);
+                    }
+                });
             }
             if (cachedHtml != null) {
                 final String htmlFromCache = cachedHtml;
@@ -8395,6 +8416,11 @@ public class MainActivity extends Activity {
                 final TorrentDetails details = parsedDetails;
                 final boolean validDetails = parsedValid;
                 final String parseError = parsedError;
+                // File fsync and LRU trimming can take seconds on TV-box storage.
+                // Persist on the I/O executor, never inside the UI callback.
+                if (validDetails && details != null) {
+                    diskCache.put(cacheKey, html.getBytes(StandardCharsets.UTF_8));
+                }
 
                 runOnUiThread(() -> {
                     if (parseError != null) {
@@ -8414,7 +8440,6 @@ public class MainActivity extends Activity {
                     }
                     synchronized (pageCache) { pageCache.put(cacheKey, html); }
                     putCachedDetailData(cacheKey, details);
-                    diskCache.put(cacheKey, html.getBytes(StandardCharsets.UTF_8));
                     t.poster = details.poster;
                     // Do not wait for secondary screenshot/hash requests before
                     // presenting the already parsed release details.
@@ -8797,7 +8822,8 @@ public class MainActivity extends Activity {
         synchronized (pageCache) {
             if (pageCache.containsKey(key)) return;
         }
-        if (diskCache.get(key, 30L * 60L * 1000L) != null) return;
+        // Do not touch the synchronized disk cache from the focus/UI callback.
+        // showTorrent() performs its disk lookup asynchronously when the card opens.
         pendingDetailPrefetchHref = href;
         fetchBrowserPage(href, null, html -> {
             if (href.equals(pendingDetailPrefetchHref)) pendingDetailPrefetchHref = "";
