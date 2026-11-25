@@ -5623,12 +5623,17 @@ public class MainActivity extends Activity {
                 return;
             }
             final String requestError = lastBrowserError;
-            // A DNS lookup failure is a transport problem, not an expired login.
-            // Do not issue a profile check/re-login against a hostname that cannot resolve.
-            if (requestError != null && (requestError.contains("ERROR_HOST_LOOKUP")
-                    || requestError.contains("ERR_NAME_NOT_RESOLVED"))) {
-                AuthDiagnostics.log(this, "CATALOGUE_DNS_FAILURE",
-                        "path=" + path + "; skipping session recovery");
+            // Only an explicit redirect to the Kinozal login page proves that
+            // the browser session expired. DNS/TLS/HTTP errors and Cloudflare
+            // challenge timeouts must never trigger a second my.php navigation:
+            // that navigation can interrupt the original catalogue request.
+            boolean confirmedLoginRedirect = requestError != null
+                    && requestError.contains("перенаправил на авторизацию");
+            if (!confirmedLoginRedirect) {
+                AuthDiagnostics.log(this, "CATALOGUE_RECOVERY_SKIPPED",
+                        "path=" + path + ", reason=not_a_confirmed_login_redirect, error="
+                                + (requestError == null ? "unknown"
+                                        : requestError.replaceAll("[\\r\\n]+", " ")));
                 callback.accept(null);
                 return;
             }
