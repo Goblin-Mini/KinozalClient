@@ -8458,6 +8458,12 @@ public class MainActivity extends Activity {
             });
         };
 
+        // A validated parsed card is the complete fast path for repeat opens.
+        // Do not navigate the shared authenticated WebView again: it is also the
+        // only browser lane used by catalogue/session work, and a redundant
+        // refresh here can stall the whole app on slower Android TV devices.
+        if (hasCachedDetails) return;
+
         if (sessionWebView != null) {
             // A single authenticated WebView request avoids the known HTTP 403
             // attempt followed by a second browser navigation.
@@ -8468,7 +8474,7 @@ public class MainActivity extends Activity {
                     onFreshHtml.accept(client.fetch(href));
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        if (!hasCachedDetails && href.equals(activeTorrentDetailsHref)) {
+                        if (href.equals(activeTorrentDetailsHref)) {
                             progress.setVisibility(View.GONE);
                             showMessage("Не удалось загрузить карточку: " + safe(e.getMessage()));
                         }
@@ -9332,7 +9338,9 @@ public class MainActivity extends Activity {
         });
         if (data.poster != null && !data.poster.isEmpty()) loadImageIntoView(data.poster, poster);
         watch.requestFocus();
-        prefetchInfoHash(data);
+        // Info hash is fetched on demand when the user presses «Просмотр».
+        // Eagerly navigating the shared WebView on every card open competes
+        // with catalogue navigation and causes repeat-open stalls.
     }
 
     private void addDetailField(LinearLayout parent, String key, String value, int column, boolean description) {
