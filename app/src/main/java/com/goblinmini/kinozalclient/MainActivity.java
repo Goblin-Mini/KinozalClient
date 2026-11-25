@@ -9991,12 +9991,18 @@ public class MainActivity extends Activity {
     }
 
     private void deliverTorrentBytes(TorrentDetails data, byte[] bytes) {
-        try {
-            Uri uri = prepareTorrentForExternalApp(data, bytes);
-            showTorrentHandlerChooser(uri);
-        } catch (Exception e) {
-            showMessage("Не удалось подготовить торрент: " + safe(e.getMessage()));
-        }
+        // This method is also reached from the native HTTP fallback running on
+        // the IO executor. Dialogs and Toasts must always be created on the UI
+        // thread; otherwise Android throws "Can't toast on a thread that has
+        // not called Looper.prepare()" and the torrent appears not to open.
+        runOnUiThread(() -> {
+            try {
+                Uri uri = prepareTorrentForExternalApp(data, bytes);
+                showTorrentHandlerChooser(uri);
+            } catch (Exception e) {
+                showMessage("Не удалось подготовить торрент: " + safe(e.getMessage()));
+            }
+        });
     }
 
 
