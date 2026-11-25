@@ -7438,16 +7438,9 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (pendingBrowserCallback != null) {
-                    BrowserPageCallback callback = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
-                    view.evaluateJavascript("(document.documentElement ? document.documentElement.outerHTML : '')", value -> {
-                        String html = "";
-                        try { html = new org.json.JSONArray("[" + value + "]").getString(0); }
-                        catch (Exception ignored) { }
-                        callback.onPage(html, html.isEmpty() ? "Пустая страница браузера" : null);
-                    });
-                }
+                // This WebViewClient belongs to the interactive login dialog.
+                // It must never consume the Activity's pending catalogue request callback:
+                // the normal request-aware client owns that callback and its lifecycle.
                 view.evaluateJavascript("(function(){"
                         + "if(!window.__kinozalInputHook){window.__kinozalInputHook=true;"
                         + "document.addEventListener('focusin',function(ev){var e=ev.target;if(!e)return;"
