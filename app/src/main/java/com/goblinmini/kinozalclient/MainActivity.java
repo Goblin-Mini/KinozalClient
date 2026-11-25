@@ -7677,24 +7677,39 @@ public class MainActivity extends Activity {
                 }
                 boolean wasFirstLaunchAuthorization = firstLaunchAuthorizationShown;
                 firstLaunchAuthorizationShown = false;
+                firstLaunchAuthorizationPending = false;
                 detachWeb.run();
                 configureSessionWebViewClient(web, browserCookies);
                 dialog.dismiss();
                 showMessage("Вход в Kinozal подтверждён. Загружаю каталог.");
                 status.setText("Вход в Kinozal выполнен");
                 updateSidebarLoginStatus(true);
-                // Wait until the login dialog has fully dismissed and its
-                // onDismiss handler has restored the WebView to the activity
-                // before starting catalogue navigation. Starting it here can
-                // race the dialog's WebView reparenting/client restoration.
+                // A login dialog can be opened after startup navigation was already
+                // scheduled (for example, when the first request raced session setup).
+                // In that case startupCatalogStarted remains true and the old
+                // startInitialCatalogWhenReady() silently refuses to open the catalogue.
+                // Reset the one-shot gate after the dialog has been dismissed and the
+                // shared WebView has been returned to the Activity.
                 browserHandler.postDelayed(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    if (web.getParent() == null && root != null) {
+                        web.setVisibility(View.INVISIBLE);
+                        root.addView(web, new LinearLayout.LayoutParams(1, 1));
+                    }
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_CATALOG_RESUME",
+                            "firstLaunch=" + wasFirstLaunchAuthorization
+                            + ", startupReady=" + startupCatalogReady
+                            + ", startupStartedBeforeReset=" + startupCatalogStarted
+                            + ", windowFocus=" + hasWindowFocus()
+                            + ", webViewAttached=" + (web.getParent() != null));
                     if (wasFirstLaunchAuthorization) {
-                        markStartupCatalogReady();
+                        startupCatalogReady = true;
+                        startupCatalogStarted = false;
+                        startInitialCatalogWhenReady();
                     } else {
                         load("browse.php", "Все раздачи");
                     }
-                }, 200L);
+                }, 500L);
             });
         });
         dialog.setOnDismissListener(d -> {
