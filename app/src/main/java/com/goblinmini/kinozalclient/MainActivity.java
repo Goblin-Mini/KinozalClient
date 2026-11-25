@@ -4508,9 +4508,13 @@ public class MainActivity extends Activity {
         info.setLineSpacing(dp(4), 1f);
         panel.addView(info);
 
+        Button runtimeDiagButton = settingsPillButton("Диагностика зависаний");
         Button feedsButton = settingsPillButton("Диагностика лент");
         Button authDiagButton = settingsPillButton("Диагностика авторизации");
         Button channelsDiagButton = settingsPillButton("Диагностика каналов Android TV");
+        LinearLayout.LayoutParams runtimeDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
+        runtimeDiagParams.topMargin = dp(8);
+        panel.addView(runtimeDiagButton, runtimeDiagParams);
         LinearLayout.LayoutParams authDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
         authDiagParams.topMargin = dp(8);
         panel.addView(authDiagButton, authDiagParams);
@@ -4528,6 +4532,10 @@ public class MainActivity extends Activity {
                 .setNeutralButton("Сохранить", null)
                 .create();
         dialog.setOnShowListener(d -> {
+            runtimeDiagButton.setOnClickListener(v -> {
+                dialog.dismiss();
+                showRuntimeDiagnostics();
+            });
             authDiagButton.setOnClickListener(v -> {
                 dialog.dismiss();
                 showAuthDiagnostics();
@@ -4553,6 +4561,38 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(Math.min(dp(520),
                     getResources().getDisplayMetrics().widthPixels - dp(48)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void showRuntimeDiagnostics() {
+        String report = RuntimeDiagnostics.read(this);
+        ScrollView scroll = new ScrollView(this);
+        TextView content = text(report.isEmpty()
+                ? "Диагностика пока пуста. Используйте приложение до зависания, затем откройте этот экран."
+                : report, 11, Color.WHITE, false);
+        content.setTextIsSelectable(true);
+        content.setTypeface(Typeface.MONOSPACE);
+        content.setPadding(dp(12), dp(10), dp(12), dp(10));
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Диагностика зависаний")
+                .setView(scroll)
+                .setPositiveButton("Закрыть", null)
+                .setNeutralButton("Сохранить в файл", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            save.setEnabled(!report.isEmpty());
+            save.setTextColor(GOLD);
+            save.setOnClickListener(v -> saveDiagnosticFile(RuntimeDiagnostics.fileName(), report));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(Math.min(dp(900),
+                    getResources().getDisplayMetrics().widthPixels - dp(48)),
+                    Math.min(dp(680), getResources().getDisplayMetrics().heightPixels - dp(100)));
         }
     }
 
@@ -6090,6 +6130,8 @@ public class MainActivity extends Activity {
 
     private void fetchBrowserPage(String path, String postBody,
             java.util.function.Consumer<String> callback) {
+        final long webRequestStartedAt = RuntimeDiagnostics.now();
+        RuntimeDiagnostics.event("WEB_REQUEST_START", "path=" + path + ", queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
         WebView web = sessionWebView;
         if (web == null) {
             lastBrowserError = "Браузерная сессия недоступна.";
@@ -6144,6 +6186,7 @@ public class MainActivity extends Activity {
                 return;
             }
             requestCompleted[0] = true;
+            RuntimeDiagnostics.event("WEB_REQUEST_END", "path=" + path + ", durationMs=" + (RuntimeDiagnostics.now() - webRequestStartedAt) + ", error=" + (error == null ? "none" : error.getClass().getSimpleName()) + ", htmlChars=" + (html == null ? 0 : html.length()));
             if (error != null) lastBrowserError = error;
             pendingBrowserCallback = null;
             browserResponseProcessing = false;
@@ -8310,6 +8353,7 @@ public class MainActivity extends Activity {
     // The click handler reuses this in-flight request instead of starting a
     // second WebView navigation and cancelling the first one.
     private void showTorrent(Torrent t) {
+        RuntimeDiagnostics.begin("CARD_OPEN", "title=" + (t == null ? "null" : t.title) + ", href=" + (t == null ? "" : t.href));
         focusedTorrentSource = getCurrentFocus();
         if (t == null || t.href == null || t.href.trim().isEmpty()) {
             showMessage("Не удалось определить адрес раздачи.");
@@ -8871,6 +8915,8 @@ public class MainActivity extends Activity {
 
 
     private void showTorrentDetails(Torrent torrent, TorrentDetails data) {
+        final long cardRenderStartedAt = RuntimeDiagnostics.now();
+        RuntimeDiagnostics.begin("CARD_RENDER", "title=" + (data == null ? "" : data.title));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(8), dp(12), dp(10));
@@ -9293,6 +9339,8 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         activeTorrentDetailsDialog = dialog;
+        RuntimeDiagnostics.event("CARD_DIALOG_SHOW", "title=" + data.title);
+        RuntimeDiagnostics.end("CARD_RENDER", cardRenderStartedAt, "dialogShown=true");
         activeTorrentDetailsTorrent = torrent;
         activeTorrentDetailsData = data;
         dialog.setOnDismissListener(ignored -> {
@@ -9300,6 +9348,7 @@ public class MainActivity extends Activity {
             // The old dialog's dismiss callback may arrive after the replacement is
             // already visible; never move DPAD focus back to the catalogue in that case.
             if (activeTorrentDetailsDialog != dialog) return;
+            RuntimeDiagnostics.event("CARD_DIALOG_DISMISS", "title=" + (activeTorrentDetailsData == null ? "" : activeTorrentDetailsData.title));
             activeTorrentDetailsDialog = null;
             activeTorrentDetailsTorrent = null;
             activeTorrentDetailsData = null;
@@ -9996,6 +10045,7 @@ public class MainActivity extends Activity {
 
     private static final String AUTH_PAUSE_ELAPSED_KEY = "auth_last_pause_elapsed_realtime";
     @Override protected void onPause() {
+        RuntimeDiagnostics.lifecycle("onPause");
         persistBrowserSessionSnapshot("app_pause");
         long pausedAt = android.os.SystemClock.elapsedRealtime();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -10007,6 +10057,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        RuntimeDiagnostics.lifecycle("onResume");
         android.content.SharedPreferences authPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         long pausedAt = authPrefs.getLong(AUTH_PAUSE_ELAPSED_KEY, 0L);
         long now = android.os.SystemClock.elapsedRealtime();
@@ -10146,6 +10197,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        RuntimeDiagnostics.lifecycle("onDestroy");
         if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
         browserWatchdog.shutdownNow();
         io.shutdownNow();
