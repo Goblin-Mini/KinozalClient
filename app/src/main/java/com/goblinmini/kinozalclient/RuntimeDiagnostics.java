@@ -64,7 +64,7 @@ public final class RuntimeDiagnostics {
                         Thread main = Looper.getMainLooper().getThread();
                         StackTraceElement[] stack = main.getStackTrace();
                         StringBuilder trace = new StringBuilder();
-                        for (StackTraceElement frame : stack) trace.append("\\n  at ").append(frame);
+                        for (StackTraceElement frame : stack) trace.append("\n  at ").append(frame);
                         event("MAIN_THREAD_STALL", "delayMs=" + delay
                                 + ", operation=" + currentOperation
                                 + ", mainState=" + main.getState()
@@ -98,7 +98,7 @@ public final class RuntimeDiagnostics {
         if (context == null) return;
         final String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
                 .format(new Date()) + " [" + type + "] " + clean(details)
-                + " | " + memorySnapshot() + "\\n";
+                + " | " + memorySnapshot() + "\n";
         try {
             WRITER.execute(() -> append(context, line));
         } catch (Throwable ignored) { }
