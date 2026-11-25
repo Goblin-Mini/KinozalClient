@@ -159,6 +159,9 @@ public class MainActivity extends Activity {
     private boolean browserRequestInFlight = false;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
+    // Retry transient DNS lookup failures on the same mirror before failing the
+    // request. This does not change cookies, user-agent, or mirror selection.
+    private int browserDnsRetryCount = 0;
     private final List<Runnable> browserRequestQueue = new ArrayList<>();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable browserRequestTimeout;
@@ -5620,6 +5623,15 @@ public class MainActivity extends Activity {
                 return;
             }
             final String requestError = lastBrowserError;
+            // A DNS lookup failure is a transport problem, not an expired login.
+            // Do not issue a profile check/re-login against a hostname that cannot resolve.
+            if (requestError != null && (requestError.contains("ERROR_HOST_LOOKUP")
+                    || requestError.contains("ERR_NAME_NOT_RESOLVED"))) {
+                AuthDiagnostics.log(this, "CATALOGUE_DNS_FAILURE",
+                        "path=" + path + "; skipping session recovery");
+                callback.accept(null);
+                return;
+            }
             if (retry >= 1 || autoSessionRestoreInProgress || sessionRecheckInProgress) {
                 callback.accept(null);
                 return;
@@ -5786,6 +5798,28 @@ public class MainActivity extends Activity {
                 super.onReceivedError(view, request, error);
                 if (request.isForMainFrame() && pendingBrowserCallback != null
                         && isCurrentBrowserResponse(view, request.getUrl().toString())) {
+                    // Android reports DNS resolution failures as ERROR_HOST_LOOKUP
+                    // (net::ERR_NAME_NOT_RESOLVED). Retry the exact same navigation
+                    // twice with a short delay; never treat this as a login failure.
+                    if (error.getErrorCode() == WebViewClient.ERROR_HOST_LOOKUP
+                            && browserDnsRetryCount < 2) {
+                        final int attempt = ++browserDnsRetryCount;
+                        final BrowserPageCallback owner = pendingBrowserCallback;
+                        final String retryUrl = activeBrowserRequestUrl;
+                        long delayMs = attempt == 1 ? 1200L : 3000L;
+                        AuthDiagnostics.log(MainActivity.this, "WEB_DNS_RETRY",
+                                "attempt=" + attempt + ", delayMs=" + delayMs
+                                        + ", url=" + retryUrl);
+                        browserHandler.postDelayed(() -> {
+                            if (pendingBrowserCallback == owner
+                                    && browserRequestInFlight
+                                    && retryUrl.equals(activeBrowserRequestUrl)
+                                    && !isFinishing() && !isDestroyed()) {
+                                view.loadUrl(retryUrl);
+                            }
+                        }, delayMs);
+                        return;
+                    }
                     lastBrowserError = "Ошибка WebView: " + error.getErrorCode() + " "
                             + error.getDescription() + "; URL: " + request.getUrl();
                     BrowserPageCallback cb = pendingBrowserCallback;
@@ -6070,6 +6104,7 @@ public class MainActivity extends Activity {
         String target = path.startsWith("http") ? path
                 : client.getMirror() + "/" + path.replaceFirst("^/+", "");
         activeBrowserRequestUrl = target;
+        browserDnsRetryCount = 0;
         browserRequestInFlight = true;
         browserResponseProcessing = false;
         // The diagnostic belongs to this request only. Clear the previous
