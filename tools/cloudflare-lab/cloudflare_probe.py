@@ -12,7 +12,7 @@ STATE = Path(__file__).resolve().parent / "playwright-state.json"
 
 def classify(status, url, body):
     text = (body or "").lower()
-    if "login.php" in url.lower() or re.search(r'type=["\\']password', text):
+    if "login.php" in url.lower() or re.search("type=[\\\"']password", text):
         return "LOGIN_REQUIRED"
     if status in (403, 429) or "cf-chl-" in text or "just a moment" in text or "cloudflare" in text and "challenge" in text:
         return "CLOUDFLARE_CHALLENGE_OR_BLOCK"
