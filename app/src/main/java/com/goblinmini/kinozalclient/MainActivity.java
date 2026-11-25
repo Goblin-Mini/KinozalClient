@@ -6619,21 +6619,12 @@ public class MainActivity extends Activity {
             leeches.setGravity(Gravity.CENTER);
             card.addView(leeches, new LinearLayout.LayoutParams(dp(55), -2));
             card.setFocusable(true);
-            final Runnable[] prefetchTask = {null};
-            card.setOnFocusChangeListener((v, focused) -> {
-                v.setBackground(shape(focused ? Color.rgb(57, 68, 70) : PANEL, focused ? GOLD : 0));
-                if (prefetchTask[0] != null) browserHandler.removeCallbacks(prefetchTask[0]);
-                if (focused) {
-                    // Do not start WebView prefetch while the user is moving
-                    // through the list. Wait until this row remains focused.
-                    prefetchTask[0] = () -> {
-                        if (card.hasFocus() && card.isAttachedToWindow()) {
-                            prefetchTorrentDetails(t);
-                        }
-                    };
-                    browserHandler.postDelayed(prefetchTask[0], 850);
-                }
-            });
+            // Do not prefetch release pages on focus. The authenticated WebView
+            // is a single shared renderer for feeds, authorization and card details;
+            // speculative requests can occupy it and make an explicit card click
+            // wait behind unrelated work. Details are fetched only on user action.
+            card.setOnFocusChangeListener((v, focused) ->
+                    v.setBackground(shape(focused ? Color.rgb(57, 68, 70) : PANEL, focused ? GOLD : 0)));
             card.setOnClickListener(v -> showTorrent(t));
 
             LinearLayout itemRow = new LinearLayout(this);
@@ -8397,9 +8388,7 @@ public class MainActivity extends Activity {
         final boolean hasCachedDetails = cachedDetails != null;
         if (!hasCachedDetails) {
             progress.setVisibility(View.VISIBLE);
-            // A focused-row prefetch is already loading this exact page.
-            // Wait for it rather than cancelling it with a duplicate request.
-            if (href.equals(pendingDetailPrefetchHref)) return;
+            // Interactive card loading is never held behind speculative prefetch.
         }
 
         java.util.function.Consumer<String> onFreshHtml = html -> {
