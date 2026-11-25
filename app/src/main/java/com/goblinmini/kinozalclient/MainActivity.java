@@ -80,6 +80,15 @@ public class MainActivity extends Activity {
     private final ExecutorService imageIo = Executors.newFixedThreadPool(3);
     // Home refresh is isolated so nine feed requests cannot starve poster loading.
     private final ExecutorService homeRefreshIo = Executors.newFixedThreadPool(4);
+    // CookieManager.flush() can block while WebView persists its cookie database.
+    // Never run it from onPageFinished()/onPause on the Android main thread.
+    private final ExecutorService sessionPersistenceIo = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "KinozalSessionPersistence");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final java.util.concurrent.atomic.AtomicLong lastPageCookieSnapshotAt =
+            new java.util.concurrent.atomic.AtomicLong(0L);
 
     // WebView callbacks may arrive after Activity.onDestroy() has shut down
     // the executors. Ignore those late tasks instead of crashing the UI thread.
@@ -10028,19 +10037,34 @@ public class MainActivity extends Activity {
      */
     private void persistBrowserSessionSnapshot(String reason) {
         if (client == null) return;
-        try {
-            CookieManager manager = CookieManager.getInstance();
-            manager.flush();
-            String cookies = manager.getCookie(client.getMirror());
-            if (cookies == null || cookies.trim().isEmpty()) return;
-            client.saveBrowserCookies(cookies);
-            client.importBrowserCookies(cookies);
-            AuthDiagnostics.log(this, "COOKIE_SNAPSHOT_PERSISTED",
-                    "reason=" + reason + ", cookieCount=" + cookies.split(";").length);
-        } catch (Exception e) {
-            AuthDiagnostics.log(this, "COOKIE_SNAPSHOT_FAILED",
-                    "reason=" + reason + ", error=" + e.getClass().getSimpleName());
+        // Page-finished fires for redirects and sub-navigation too. Debounce routine
+        // snapshots; onPause always queues a final snapshot.
+        if ("page_finished".equals(reason)) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            long previous = lastPageCookieSnapshotAt.get();
+            if (now - previous < 5000L || !lastPageCookieSnapshotAt.compareAndSet(previous, now)) return;
         }
+        final KinozalHttpClient sessionClient = client;
+        final String snapshotReason = reason;
+        try {
+            sessionPersistenceIo.execute(() -> {
+                try {
+                    CookieManager manager = CookieManager.getInstance();
+                    // flush() may wait for WebView's cookie store; this worker is
+                    // deliberately independent from the main/UI and catalogue I/O threads.
+                    manager.flush();
+                    String cookies = manager.getCookie(sessionClient.getMirror());
+                    if (cookies == null || cookies.trim().isEmpty()) return;
+                    sessionClient.saveBrowserCookies(cookies);
+                    sessionClient.importBrowserCookies(cookies);
+                    AuthDiagnostics.log(MainActivity.this, "COOKIE_SNAPSHOT_PERSISTED",
+                            "reason=" + snapshotReason + ", cookieCount=" + cookies.split(";").length);
+                } catch (Exception e) {
+                    AuthDiagnostics.log(MainActivity.this, "COOKIE_SNAPSHOT_FAILED",
+                            "reason=" + snapshotReason + ", error=" + e.getClass().getSimpleName());
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
     }
 
     private static final String AUTH_PAUSE_ELAPSED_KEY = "auth_last_pause_elapsed_realtime";
@@ -10203,6 +10227,7 @@ public class MainActivity extends Activity {
         io.shutdownNow();
         imageIo.shutdownNow();
         homeRefreshIo.shutdownNow();
+        sessionPersistenceIo.shutdown();
         super.onDestroy();
     }
 }
