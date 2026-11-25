@@ -9713,12 +9713,21 @@ public class MainActivity extends Activity {
             showMessage("Не удалось скачать торрент: проверьте соединение и авторизацию.");
             return;
         }
-        // The details page has already been loaded to build this card. Navigating
-        // to it again before fetching download.php races with other requests on
-        // the shared WebView and can consume the first remote-control click.
-        // Fetch the torrent directly with the existing authenticated WebView
-        // session; the download routine already has its own timeout/retry/fallback.
-        startTorrentWebViewFetch(data, web, 0);
+        // Restore the original authenticated WebView flow: reload the torrent
+        // details page in the shared browser session first, then request the
+        // download.php link from that same session. Native HTTP is used only
+        // when the browser flow fails or times out.
+        String detailsPage = data.sourcePage;
+        if (detailsPage == null || detailsPage.trim().isEmpty()) {
+            detailsPage = data.torrentLink;
+        }
+        fetchBrowserPage(detailsPage, null, html -> {
+            if (html == null || html.isEmpty()) {
+                downloadTorrentNative(data);
+                return;
+            }
+            startTorrentWebViewFetch(data, web, 0);
+        });
     }
 
     private void startTorrentWebViewFetch(TorrentDetails data, WebView web, int retry) {
