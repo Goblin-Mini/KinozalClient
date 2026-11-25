@@ -137,7 +137,7 @@ public final class RuntimeDiagnostics {
 
     private static String clean(String value) {
         if (value == null) return "";
-        return value.replace('\\r', ' ').replace('\\n', ' ').trim();
+        return value.replace('\r', ' ').replace('\n', ' ').trim();
     }
 
     private static void append(Context context, String line) {
