@@ -1,0 +1,5 @@
+browser-profile/
+playwright-state.json
+report.json
+.venv/
+__pycache__/
