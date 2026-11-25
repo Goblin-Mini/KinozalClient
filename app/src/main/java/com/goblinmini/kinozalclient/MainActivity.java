@@ -5731,10 +5731,25 @@ public class MainActivity extends Activity {
         CookieManager manager = CookieManager.getInstance();
         manager.setAcceptCookie(true);
         manager.setAcceptThirdPartyCookies(web, true);
+        // Android WebView persists its own cookie store across process restarts.
+        // Prefer that authoritative store over the lossy CookieManager.getCookie()
+        // snapshot: the latter omits Domain, Path, Expires/Max-Age, SameSite and
+        // HttpOnly attributes, so blindly replaying it can downgrade a valid
+        // cf_clearance or Kinozal session cookie.
+        String existingBrowserCookies = manager.getCookie(client.getMirror());
+        boolean browserStoreAlreadyHasCookies = existingBrowserCookies != null
+                && !existingBrowserCookies.trim().isEmpty();
+        if (browserStoreAlreadyHasCookies) {
+            AuthDiagnostics.log(this, "COOKIE_RESTORE_SKIPPED_WEBVIEW_STORE_PRESENT",
+                    "reason=preserve_native_webview_cookie_metadata, cookieCount="
+                    + existingBrowserCookies.split(";").length);
+        }
         String[] pairs = cookieHeader.split(";");
         final int[] remaining = {0};
-        for (String pair : pairs) if (pair.trim().contains("=")) remaining[0]++;
-        final boolean noCookies = remaining[0] == 0;
+        if (!browserStoreAlreadyHasCookies) {
+            for (String pair : pairs) if (pair.trim().contains("=")) remaining[0]++;
+        }
+        final boolean noCookies = browserStoreAlreadyHasCookies || remaining[0] == 0;
         final boolean[] started = {false};
         android.webkit.ValueCallback<Boolean> callback = accepted -> {
             remaining[0]--;
