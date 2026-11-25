@@ -9521,30 +9521,16 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Fast path: use the authenticated native HTTP client directly.
-        // This avoids reloading the details page and converting the torrent
-        // through WebView -> Blob -> Base64 on every download.
+        // Prefer the authenticated browser transport: it shares the live WebView
+        // session and Cloudflare clearance. Native HTTP remains a fallback only.
         WebView web = sessionWebView;
-        executeSafely(io, () -> {
-            try {
-                String browserCookies = CookieManager.getInstance().getCookie(client.getMirror());
-                if (browserCookies != null && !browserCookies.isEmpty()) {
-                    client.importBrowserCookies(browserCookies);
-                }
-                byte[] bytes = client.fetchBytes(data.torrentLink,
-                        "application/x-bittorrent,application/octet-stream,*/*",
-                        data.sourcePage == null || data.sourcePage.isEmpty()
-                                ? client.getMirror() + "/" : data.sourcePage);
-                if (bytes == null || bytes.length < 20 || bytes[0] != 'd') {
-                    throw new java.io.IOException("Сайт вернул не .torrent-файл");
-                }
-                runOnUiThread(() -> deliverTorrentBytes(data, bytes));
-            } catch (Exception nativeError) {
-                Log.w("KinozalDownload", "Native torrent fetch failed; trying browser session",
-                        nativeError);
-                runOnUiThread(() -> downloadTorrentViaBrowser(data, web));
-            }
-        });
+        if (web == null) {
+            Log.w("KinozalDownload", "Browser session unavailable; falling back to native HTTP");
+            downloadTorrentNative(data);
+            return;
+        }
+        Log.i("KinozalDownload", "Starting torrent download through browser session");
+        downloadTorrentViaBrowser(data, web);
     }
 
     private void downloadTorrentViaBrowser(TorrentDetails data, WebView web) {
