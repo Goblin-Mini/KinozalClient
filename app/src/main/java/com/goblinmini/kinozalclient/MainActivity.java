@@ -8743,22 +8743,33 @@ public class MainActivity extends Activity {
         fetchBrowserPage(href, null, html -> {
             if (href.equals(pendingDetailPrefetchHref)) pendingDetailPrefetchHref = "";
             if (html == null || html.trim().isEmpty()) return;
-            try {
-                Document doc = Jsoup.parse(html, href);
-                TorrentDetails parsed = parseTorrentDetails(doc, torrent);
-                boolean valid = !parsed.title.trim().isEmpty()
-                        && (doc.selectFirst("#main .content") != null
-                        || doc.selectFirst("a[href*=download.php]") != null);
-                if (!valid) return;
-                synchronized (pageCache) { pageCache.put(key, html); }
-                putCachedDetailData(key, parsed);
-                diskCache.put(key, html.getBytes(StandardCharsets.UTF_8));
-                if (href.equals(activeTorrentDetailsHref)) {
-                    progress.setVisibility(View.GONE);
-                    // Prefetch only the detail HTML; screenshot data stays lazy.
-                    showTorrentDetails(torrent, parsed);
+
+            // WebView invokes this callback on the main thread. Parsing a full
+            // Kinozal release page here freezes DPAD, Back and image delivery.
+            // Keep all Jsoup work and disk writes on the I/O executor.
+            executeSafely(io, () -> {
+                try {
+                    Document doc = Jsoup.parse(html, href);
+                    TorrentDetails parsed = parseTorrentDetails(doc, torrent);
+                    boolean valid = !parsed.title.trim().isEmpty()
+                            && (doc.selectFirst("#main .content") != null
+                            || doc.selectFirst("a[href*=download.php]") != null);
+                    if (!valid) return;
+                    synchronized (pageCache) { pageCache.put(key, html); }
+                    putCachedDetailData(key, parsed);
+                    diskCache.put(key, html.getBytes(StandardCharsets.UTF_8));
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()
+                                || !href.equals(activeTorrentDetailsHref)
+                                || activeTorrentDetailsDialog != null) return;
+                        progress.setVisibility(View.GONE);
+                        // Prefetch only the detail HTML; screenshot data stays lazy.
+                        showTorrentDetails(torrent, parsed);
+                    });
+                } catch (Exception e) {
+                    Log.w("KinozalDetails", "Background prefetch parse failed", e);
                 }
-            } catch (Exception ignored) { }
+            });
         });
     }
 
