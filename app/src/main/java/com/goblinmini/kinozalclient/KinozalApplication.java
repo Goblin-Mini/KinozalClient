@@ -6,6 +6,7 @@ import android.util.Log;
 public final class KinozalApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
+        RuntimeDiagnostics.start(this);
         // Debug builds remain installable for development. Release builds must
         // pass both independent Java and native certificate checks before startup.
         if (!BuildConfig.DEBUG && !NativeSignatureGuard.isOfficial(this)) {
