@@ -157,6 +157,7 @@ public class MainActivity extends Activity {
     private BrowserPageCallback pendingBrowserCallback;
     private String activeBrowserRequestUrl = "";
     private boolean browserRequestInFlight = false;
+    private boolean cloudflareWindowOpenPending = false;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
@@ -7366,6 +7367,24 @@ public class MainActivity extends Activity {
      * Cloudflare scripts and challenge frames remain enabled.
      */
     private void openCloudflareWindow() {
+        // The interactive Cloudflare window reuses the same WebView as catalogue,
+        // profile and torrent-detail requests. Reparenting it while a request is
+        // loading changes the main-frame URL and invalidates that request's callback.
+        // Wait until the single WebView lane and its bounded queue are fully idle.
+        if (browserRequestInFlight || pendingBrowserCallback != null
+                || browserResponseProcessing || autoSessionRestoreInProgress
+                || sessionRecheckInProgress || !browserRequestQueue.isEmpty()) {
+            if (!cloudflareWindowOpenPending) {
+                cloudflareWindowOpenPending = true;
+                AuthDiagnostics.log(this, "CLOUDFLARE_WINDOW_DEFERRED",
+                        "reason=browser_busy, queuedRequests=" + browserRequestQueue.size());
+                browserHandler.postDelayed(() -> {
+                    cloudflareWindowOpenPending = false;
+                    if (!isFinishing() && !isDestroyed()) openCloudflareWindow();
+                }, 300L);
+            }
+            return;
+        }
         final String base = client.getMirror();
         final java.util.Set<String> allowedHosts = new java.util.HashSet<>();
         try {
