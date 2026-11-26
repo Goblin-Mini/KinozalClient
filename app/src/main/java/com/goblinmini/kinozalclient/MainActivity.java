@@ -8924,6 +8924,14 @@ public class MainActivity extends Activity {
 
 
     private void showTorrentDetails(Torrent torrent, TorrentDetails data) {
+        // Ignore a late cache/prefetch callback for the card that is already
+        // visible. Replacing the dialog here caused the one-frame blink on open.
+        if (activeTorrentDetailsDialog != null && activeTorrentDetailsDialog.isShowing()
+                && data != null && activeTorrentDetailsData != null
+                && data.sourcePage != null
+                && data.sourcePage.equals(activeTorrentDetailsData.sourcePage)) {
+            return;
+        }
         final long cardRenderStartedAt = RuntimeDiagnostics.now();
         RuntimeDiagnostics.begin("CARD_RENDER", "title=" + (data == null ? "" : data.title));
         LinearLayout root = new LinearLayout(this);
@@ -9702,7 +9710,7 @@ public class MainActivity extends Activity {
         WebView web = sessionWebView;
         executeSafely(io, () -> {
             try {
-                String browserCookies = CookieManager.getInstance().getCookie(client.getMirror());
+                String browserCookies = CookieManager.getInstance().getCookie(data.torrentLink);
                 if (browserCookies != null && !browserCookies.isEmpty()) {
                     client.importBrowserCookies(browserCookies);
                 }
@@ -9831,7 +9839,9 @@ public class MainActivity extends Activity {
     private void downloadTorrentNative(TorrentDetails data) {
         executeSafely(io, () -> {
             try {
-                String browserCookies = CookieManager.getInstance().getCookie(client.getMirror());
+                // Read cookies for the exact download host. A mirror may differ
+                // from the host used by the release link.
+                String browserCookies = CookieManager.getInstance().getCookie(data.torrentLink);
                 if (browserCookies != null && !browserCookies.isEmpty()) {
                     client.importBrowserCookies(browserCookies);
                 }
@@ -9839,11 +9849,25 @@ public class MainActivity extends Activity {
                         "application/x-bittorrent,application/octet-stream,*/*",
                         data.sourcePage == null || data.sourcePage.isEmpty()
                                 ? client.getMirror() + "/" : data.sourcePage);
+                if (!isValidTorrentPayload(bytes)) {
+                    String prefix = bytes == null ? "null" : android.util.Base64.encodeToString(
+                            java.util.Arrays.copyOf(bytes, Math.min(bytes.length, 24)),
+                            android.util.Base64.NO_WRAP);
+                    throw new java.io.IOException("Ответ сервера не является .torrent (bytes="
+                            + (bytes == null ? 0 : bytes.length) + ", prefixBase64=" + prefix + ")");
+                }
                 deliverTorrentBytes(data, bytes);
             } catch (Exception e) {
-                runOnUiThread(() -> showMessage("Не удалось передать торрент: " + safe(e.getMessage())));
+                Log.e("KinozalDownload", "Rejected non-torrent response", e);
+                runOnUiThread(() -> showMessage("Не удалось получить торрент: "
+                        + safe(e.getMessage())));
             }
         });
+    }
+
+    private boolean isValidTorrentPayload(byte[] bytes) {
+        return bytes != null && bytes.length >= 20 && bytes[0] == 'd'
+                && bytes[bytes.length - 1] == 'e';
     }
 
     private static final String TORRENT_HANDLER_PACKAGE_KEY = "torrent_handler_package";
