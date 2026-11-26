@@ -167,6 +167,9 @@ public class MainActivity extends Activity {
     private String activeBrowserRequestUrl = "";
     private boolean browserRequestInFlight = false;
     private boolean cloudflareWindowOpenPending = false;
+    // True while the shared WebView is displaying an active Cloudflare challenge.
+    // The user must be able to open the interactive window without navigating away.
+    private boolean cloudflareChallengeInProgress = false;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
@@ -5961,6 +5964,7 @@ public class MainActivity extends Activity {
                             return;
                         }
                         if (isCloudflareChallengeHtml(html)) {
+                            cloudflareChallengeInProgress = true;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
                             waitForCloudflarePage(view, url, cb,
@@ -5978,12 +5982,14 @@ public class MainActivity extends Activity {
     private void waitForCloudflarePage(WebView view, String requestedUrl,
             BrowserPageCallback callback, long startedAt, int attempt) {
         if (view != sessionWebView || isFinishing() || isDestroyed()) {
+            cloudflareChallengeInProgress = false;
             callback.onPage(null, "Проверка Cloudflare прервана: браузерная сессия закрыта.");
             return;
         }
         // A single WebView can be navigated by login/restore flows outside this
         // polling callback. Never inspect or deliver the DOM of a newer request.
         if (!isCurrentBrowserResponse(view, requestedUrl)) {
+            cloudflareChallengeInProgress = false;
             lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
             AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
                     "stage=cloudflare_poll, expected=" + requestedUrl + ", actual=" + view.getUrl());
@@ -5991,7 +5997,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
-            lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Kinozal в браузере и завершите проверку.";
+            cloudflareChallengeInProgress = false;
+            lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
             appendFeedDiagnostic("CLOUDFLARE_WAIT_TIMEOUT", "url=" + requestedUrl);
             callback.onPage(null, lastBrowserError);
             return;
@@ -6006,6 +6013,7 @@ public class MainActivity extends Activity {
                 + "return JSON.stringify({html:h,url:l,challenge:c,login:login});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
+                        cloudflareChallengeInProgress = false;
                         lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
                         AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
                                 "stage=cloudflare_result, expected=" + requestedUrl + ", actual=" + view.getUrl());
@@ -6017,6 +6025,7 @@ public class MainActivity extends Activity {
                         org.json.JSONObject state = new org.json.JSONObject(json);
                         String html = state.optString("html", "");
                         if (!state.optBoolean("challenge", true) && html.length() > 1000) {
+                            cloudflareChallengeInProgress = false;
                             CookieManager manager = CookieManager.getInstance();
                             String currentCookies = manager.getCookie(client.getMirror());
                             if (currentCookies != null && !currentCookies.isEmpty()) {
@@ -6037,6 +6046,7 @@ public class MainActivity extends Activity {
                             return;
                         }
                         if (state.optBoolean("login", false)) {
+                            cloudflareChallengeInProgress = false;
                             lastBrowserError = "Kinozal перенаправил на авторизацию после проверки Cloudflare.";
                             callback.onPage(null, lastBrowserError);
                             return;
@@ -7441,9 +7451,9 @@ public class MainActivity extends Activity {
         // profile and torrent-detail requests. Reparenting it while a request is
         // loading changes the main-frame URL and invalidates that request's callback.
         // Wait until the single WebView lane and its bounded queue are fully idle.
-        if (browserRequestInFlight || pendingBrowserCallback != null
+        if (!cloudflareChallengeInProgress && (browserRequestInFlight || pendingBrowserCallback != null
                 || browserResponseProcessing || autoSessionRestoreInProgress
-                || sessionRecheckInProgress || !browserRequestQueue.isEmpty()) {
+                || sessionRecheckInProgress || !browserRequestQueue.isEmpty())) {
             if (!cloudflareWindowOpenPending) {
                 cloudflareWindowOpenPending = true;
                 AuthDiagnostics.log(this, "CLOUDFLARE_WINDOW_DEFERRED",
@@ -7858,9 +7868,13 @@ public class MainActivity extends Activity {
         cursorToggle.setFocusable(true);
         cursorToggle.setFocusableInTouchMode(true);
         cursorToggle.post(cursorToggle::requestFocus);
+        final boolean keepActiveChallenge = cloudflareChallengeInProgress;
         web.post(() -> {
             web.requestLayout();
-            web.loadUrl(base + "/login.php?m=5");
+            // Opening the interactive window during a challenge must not replace
+            // the challenged catalogue URL with login.php; the existing poller
+            // continues on this same WebView and delivers the original callback.
+            if (!keepActiveChallenge) web.loadUrl(base + "/login.php?m=5");
             cursorToggle.post(cursorToggle::requestFocus);
         });
     }
