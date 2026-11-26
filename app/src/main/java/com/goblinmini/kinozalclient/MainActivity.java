@@ -5814,44 +5814,55 @@ public class MainActivity extends Activity {
         CookieManager manager = CookieManager.getInstance();
         manager.setAcceptCookie(true);
         manager.setAcceptThirdPartyCookies(web, true);
-        // Android WebView persists its own cookie store across process restarts.
-        // Prefer that authoritative store over the lossy CookieManager.getCookie()
-        // snapshot: the latter omits Domain, Path, Expires/Max-Age, SameSite and
-        // HttpOnly attributes, so blindly replaying it can downgrade a valid
-        // cf_clearance or Kinozal session cookie.
+        // WebView persists cookie attributes across process restarts. Keep every
+        // existing cookie untouched and merge only names missing from this host.
+        // A single cf_clearance cookie is NOT proof that the Kinozal login cookie
+        // survived; the old "any cookie exists" check skipped the whole snapshot.
         String existingBrowserCookies = manager.getCookie(client.getMirror());
-        boolean browserStoreAlreadyHasCookies = existingBrowserCookies != null
-                && !existingBrowserCookies.trim().isEmpty();
-        if (browserStoreAlreadyHasCookies) {
-            AuthDiagnostics.log(this, "COOKIE_RESTORE_SKIPPED_WEBVIEW_STORE_PRESENT",
-                    "reason=preserve_native_webview_cookie_metadata, cookieCount="
-                    + existingBrowserCookies.split(";").length);
+        java.util.Set<String> existingCookieNames = new java.util.HashSet<>();
+        if (existingBrowserCookies != null) {
+            for (String pair : existingBrowserCookies.split(";")) {
+                String item = pair.trim();
+                int equals = item.indexOf('=');
+                if (equals > 0) existingCookieNames.add(item.substring(0, equals).trim());
+            }
         }
-        String[] pairs = cookieHeader.split(";");
-        final int[] remaining = {0};
-        if (!browserStoreAlreadyHasCookies) {
-            for (String pair : pairs) if (pair.trim().contains("=")) remaining[0]++;
+        String[] pairs = cookieHeader == null ? new String[0] : cookieHeader.split(";");
+        java.util.List<String> missingCookiePairs = new java.util.ArrayList<>();
+        for (String pair : pairs) {
+            String item = pair.trim();
+            int equals = item.indexOf('=');
+            if (equals <= 0) continue;
+            String name = item.substring(0, equals).trim();
+            if (!name.isEmpty() && !existingCookieNames.contains(name)) {
+                missingCookiePairs.add(item);
+            }
         }
-        final boolean noCookies = browserStoreAlreadyHasCookies || remaining[0] == 0;
+        AuthDiagnostics.log(this, "COOKIE_RESTORE_MERGE",
+                "existingCookieCount=" + existingCookieNames.size()
+                + ", savedCookieCount=" + pairs.length
+                + ", missingCookieCount=" + missingCookiePairs.size()
+                + ", mirrorHost=" + Uri.parse(client.getMirror()).getHost());
+        final int[] remaining = {missingCookiePairs.size()};
         final boolean[] started = {false};
         android.webkit.ValueCallback<Boolean> callback = accepted -> {
             remaining[0]--;
             if (remaining[0] <= 0 && !started[0]) {
                 started[0] = true;
-                manager.flush();
-                markStartupCatalogReady();
+                executeSafely(sessionPersistenceIo, () -> {
+                    manager.flush();
+                    browserHandler.post(this::markStartupCatalogReady);
+                });
             }
         };
-        if (!noCookies) {
-            for (String pair : pairs) {
-                String item = pair.trim();
-                if (!item.contains("=")) continue;
+        if (!missingCookiePairs.isEmpty()) {
+            for (String item : missingCookiePairs) {
                 manager.setCookie(client.getMirror(), item + "; Path=/; Secure; SameSite=Lax", callback);
             }
         }
         configureSessionWebViewClient(web, manager);
         web.setWebChromeClient(new WebChromeClient());
-        if (noCookies) markStartupCatalogReady();
+        if (missingCookiePairs.isEmpty()) markStartupCatalogReady();
     }
 
 
