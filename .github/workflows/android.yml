@@ -360,3 +360,70 @@ jobs:
           git add README.md
           git commit -m "Redesign README and fit screenshots in two rows"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" push origin HEAD:main
+
+      - name: Update project landing page
+        if: github.event_name == 'push' && github.ref_name == 'fix/remote-auth-presets-tv-channels'
+        env:
+          UPDATE_REPO_TOKEN: ${{ secrets.KINOZAL_UPDATE_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$UPDATE_REPO_TOKEN" || { echo "Missing KINOZAL_UPDATE_REPO_TOKEN"; exit 1; }
+          AUTH=$(printf 'x-access-token:%s' "$UPDATE_REPO_TOKEN" | base64 -w0)
+          REMOTE="https://github.com/Goblin-Mini/kinozal-tv-landing.git"
+          WORK="$RUNNER_TEMP/ktv-landing"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" clone --depth 1 "$REMOTE" "$WORK"
+          cd "$WORK"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("index.html")
+          s = p.read_text(encoding="utf-8")
+          old = "https://github.com/Goblin-Mini/KinozalClient/releases/latest"
+          new = "https://github.com/Goblin-Mini/KinozalTV-Updates/releases/latest"
+          s = s.replace(old, new)
+          s = s.replace('<a href="#install">Установка</a></nav>', '<a href="#install">Установка</a><a href="#license">Лицензия</a></nav>')
+          s = s.replace("Скачай APK и установи приложение на своё Android-устройство.", "Скачай APK из публичного раздела релизов и установи приложение на своё Android-устройство.")
+          license_section = """
+            <section id="license" class="compat">
+              <div class="wrap">
+                <div class="section-head">
+                  <div class="eyebrow">Лицензирование</div>
+                  <h2>Одна лицензия — три устройства</h2>
+                  <p>Лицензия Кинозал ТВ рассчитана на 3 устройства и стоит <strong style="color:var(--cream)">450 рублей</strong>. Если устройств нужно больше, можно докупить дополнительные места.</p>
+                </div>
+                <div class="features">
+                  <article class="feature"><div class="ico">₽</div><h3>450 рублей</h3><p>Стоимость лицензии на три устройства.</p></article>
+                  <article class="feature"><div class="ico">▣</div><h3>Дополнительные устройства</h3><p>Можно расширить лицензию, докупив необходимое количество устройств.</p></article>
+                  <article class="feature"><div class="ico">✉</div><h3>Ручная выдача</h3><p>Лицензии оформляются вручную. После обращения возможна задержка с обработкой заявки и выдачей.</p></article>
+                </div>
+                <div class="support-panel" style="margin-top:18px">
+                  <div>
+                    <div class="eyebrow">Приобретение и активация</div>
+                    <h2 style="margin:8px 0 0">Связаться по поводу лицензии</h2>
+                    <p>Для покупки лицензии, активации или добавления устройств напишите нам по электронной почте или в Telegram.</p>
+                    <p style="margin-top:14px"><strong style="color:var(--cream)">Email:</strong> <a href="mailto:kinozal.tv.klient@gmail.com" style="color:var(--cream);text-decoration:underline">kinozal.tv.klient@gmail.com</a><br>
+                    <strong style="color:var(--cream)">Telegram:</strong> <a href="https://t.me/kinozalclient" target="_blank" rel="noopener" style="color:var(--cream);text-decoration:underline">@kinozalclient</a></p>
+                  </div>
+                  <a class="btn btn-primary" href="https://t.me/kinozalclient" target="_blank" rel="noopener">✈ Написать в Telegram ↗</a>
+                </div>
+              </div>
+            </section>
+          """
+          marker = '  <section id="support">'
+          if 'id="license"' not in s:
+              if marker not in s:
+                  raise SystemExit("Could not find support section in landing page")
+              s = s.replace(marker, license_section + "\n" + marker, 1)
+          p.write_text(s, encoding="utf-8")
+          if new not in s or 'id="license"' not in s or "kinozal.tv.klient@gmail.com" not in s or "https://t.me/kinozalclient" not in s:
+              raise SystemExit("Landing page verification failed")
+          PY
+          git config user.name "Kinozal TV Release Bot"
+          git config user.email "kinozal-tv-release-bot@users.noreply.github.com"
+          git add index.html
+          if git diff --cached --quiet; then
+            echo "Landing page is already up to date."
+            exit 0
+          fi
+          git commit -m "Fix APK download link and add license details"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" push origin HEAD:main
