@@ -5920,6 +5920,10 @@ public class MainActivity extends Activity {
                     // Do not discard that document: onPageFinished must inspect it and
                     // give the existing WebView time to complete the browser challenge.
                     if (response.getStatusCode() == 403) {
+                        // Mark the challenge before onPageFinished. Cloudflare may redirect
+                        // the challenged catalogue request to login.php?m=5&__cf_chl_rt_tk=...
+                        // before the DOM callback has a chance to identify the challenge.
+                        cloudflareChallengeInProgress = true;
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
                                 "allowing WebView challenge document; url=" + request.getUrl());
                         return;
@@ -5979,6 +5983,20 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean isCloudflareChallengeContinuation(String requestedUrl, String currentUrl) {
+        if (requestedUrl == null || currentUrl == null) return false;
+        Uri requested = Uri.parse(requestedUrl);
+        Uri current = Uri.parse(currentUrl);
+        String requestedHost = requested.getHost();
+        String currentHost = current.getHost();
+        String currentPath = current.getPath() == null ? "/" : current.getPath();
+        String query = current.getQuery() == null ? "" : current.getQuery();
+        return requestedHost != null && currentHost != null
+                && requestedHost.equalsIgnoreCase(currentHost)
+                && "/login.php".equalsIgnoreCase(currentPath)
+                && query.contains("__cf_chl");
+    }
+
     private void waitForCloudflarePage(WebView view, String requestedUrl,
             BrowserPageCallback callback, long startedAt, int attempt) {
         if (view != sessionWebView || isFinishing() || isDestroyed()) {
@@ -5989,10 +6007,17 @@ public class MainActivity extends Activity {
         // A single WebView can be navigated by login/restore flows outside this
         // polling callback. Never inspect or deliver the DOM of a newer request.
         if (!isCurrentBrowserResponse(view, requestedUrl)) {
+            String currentUrl = view.getUrl();
+            if (isCloudflareChallengeContinuation(requestedUrl, currentUrl)) {
+                AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
+                        "stage=poll, from=" + requestedUrl + ", to=" + currentUrl);
+                waitForCloudflarePage(view, currentUrl, callback, startedAt, attempt + 1);
+                return;
+            }
             cloudflareChallengeInProgress = false;
             lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
             AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
-                    "stage=cloudflare_poll, expected=" + requestedUrl + ", actual=" + view.getUrl());
+                    "stage=cloudflare_poll, expected=" + requestedUrl + ", actual=" + currentUrl);
             callback.onPage(null, lastBrowserError);
             return;
         }
@@ -6013,10 +6038,17 @@ public class MainActivity extends Activity {
                 + "return JSON.stringify({html:h,url:l,challenge:c,login:login});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
+                        String currentUrl = view.getUrl();
+                        if (isCloudflareChallengeContinuation(requestedUrl, currentUrl)) {
+                            AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
+                                    "stage=result, from=" + requestedUrl + ", to=" + currentUrl);
+                            waitForCloudflarePage(view, currentUrl, callback, startedAt, attempt + 1);
+                            return;
+                        }
                         cloudflareChallengeInProgress = false;
                         lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
                         AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
-                                "stage=cloudflare_result, expected=" + requestedUrl + ", actual=" + view.getUrl());
+                                "stage=cloudflare_result, expected=" + requestedUrl + ", actual=" + currentUrl);
                         callback.onPage(null, lastBrowserError);
                         return;
                     }
