@@ -358,8 +358,12 @@ jobs:
           </div>
           README
           git add README.md
-          git commit -m "Redesign README and fit screenshots in two rows"
-          git -c http.extraheader="AUTHORIZATION: basic $AUTH" push origin HEAD:main
+          if git diff --cached --quiet; then
+            echo "Public README is already up to date."
+          else
+            git commit -m "Redesign README and fit screenshots in two rows"
+            git -c http.extraheader="AUTHORIZATION: basic $AUTH" push origin HEAD:main
+          fi
 
       - name: Update project landing page
         if: github.event_name == 'push' && github.ref_name == 'fix/remote-auth-presets-tv-channels'
