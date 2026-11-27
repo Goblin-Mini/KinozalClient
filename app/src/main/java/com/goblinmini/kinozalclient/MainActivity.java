@@ -5811,9 +5811,22 @@ public class MainActivity extends Activity {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setLoadsImagesAutomatically(false);
         web.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        // Cloudflare clearance is bound to the browser User-Agent. Persist the exact
-        // WebView UA so WorkManager does not present a different native fingerprint.
-        client.setUserAgent(web.getSettings().getUserAgentString());
+        // Use a Chrome-compatible HTTP User-Agent for the WebView navigation.
+        // Android WebView normally advertises both "Version/4.0" and the "; wv"
+        // marker; remove those WebView-specific tokens while retaining the actual
+        // Chromium major/minor version supplied by the installed Android WebView.
+        // This changes only the HTTP User-Agent, not the TLS/JA3 fingerprint.
+        String webViewUserAgent = web.getSettings().getUserAgentString();
+        String chromeCompatibleUserAgent = webViewUserAgent
+                .replace("; wv", "")
+                .replace("Version/4.0 ", "");
+        web.getSettings().setUserAgentString(chromeCompatibleUserAgent);
+        client.setUserAgent(chromeCompatibleUserAgent);
+        AuthDiagnostics.log(this, "WEBVIEW_USER_AGENT_CONFIGURED",
+                "webViewMarkerRemoved=" + !chromeCompatibleUserAgent.contains("; wv")
+                + ", versionMarkerRemoved=" + !chromeCompatibleUserAgent.contains("Version/4.0")
+                + ", chromeTokenPresent=" + chromeCompatibleUserAgent.contains("Chrome/")
+                + ", uaLength=" + chromeCompatibleUserAgent.length());
         CookieManager manager = CookieManager.getInstance();
         manager.setAcceptCookie(true);
         manager.setAcceptThirdPartyCookies(web, true);
