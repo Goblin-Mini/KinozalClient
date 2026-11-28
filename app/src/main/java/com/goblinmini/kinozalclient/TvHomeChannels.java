@@ -555,7 +555,7 @@ final class TvHomeChannels {
                     .setType(TvContractCompat.PreviewPrograms.TYPE_MOVIE)
                     .setTitle(title)
                     .setDescription(description.toString())
-                    .setWeight(i + 1)
+                    .setWeight("favorites".equals(channelKey) ? (limit - i) : (i + 1))
                     .setIntentUri(Uri.parse(openIntent.toUri(Intent.URI_INTENT_SCHEME)))
                     .setInternalProviderId("kinozal:" + channelKey + ":" + href);
             Uri posterUri = (image.startsWith("https://") || image.startsWith("http://"))
