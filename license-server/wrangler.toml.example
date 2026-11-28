@@ -13,3 +13,6 @@ database_id = "REPLACE_WITH_D1_DATABASE_ID"
 # PLUS_SIGNING_PRIVATE_KEY must be an unencrypted PKCS#8 RSA private-key PEM.
 # Never commit either secret or put the signing private key in the Android APK.
 # Set ALLOWED_ORIGIN as a plain-text Worker variable to the exact Pages origin.
+
+[triggers]
+crons = ["0 3 * * *"]
