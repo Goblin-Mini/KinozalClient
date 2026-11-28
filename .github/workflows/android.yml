@@ -107,7 +107,7 @@ jobs:
           retention-days: 14
 
       - name: Publish public update release
-        if: github.event_name == 'push' && github.ref_name == 'fix/remote-auth-presets-tv-channels'
+        if: false # Test builds must never publish to KinozalTV-Updates.
         uses: softprops/action-gh-release@v2
         with:
           repository: Goblin-Mini/KinozalTV-Updates
@@ -255,7 +255,7 @@ jobs:
           generate_release_notes: true
 
       - name: Update public README and screenshot gallery
-        if: github.event_name == 'push' && github.ref_name == 'fix/remote-auth-presets-tv-channels'
+        if: false # Test builds must never modify the public updates repository.
         env:
           UPDATE_REPO_TOKEN: ${{ secrets.KINOZAL_UPDATE_REPO_TOKEN }}
         shell: bash
