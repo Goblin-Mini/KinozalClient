@@ -83,6 +83,14 @@ public final class AfishaActivity extends Activity {
         loadCalendar();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        if (!PlusAccess.hasFeature(this, "afisha")) {
+            Toast.makeText(this, "Доступ к Афише по Kinozal Plus не активен", Toast.LENGTH_LONG).show();
+            finish();
+        }
+    }
+
     private int dp(float value) {
         return (int) (value * getResources().getDisplayMetrics().density + .5f);
     }
@@ -141,7 +149,7 @@ public final class AfishaActivity extends Activity {
         yearSpinner = new Spinner(this);
         monthSpinner = new Spinner(this);
         ArrayList<String> years = new ArrayList<>();
-        for (int y = selectedYear - 5; y <= selectedYear + 3; y++) years.add(String.valueOf(y));
+        for (int y = selectedYear - 5; y <= selectedYear + 5; y++) years.add(String.valueOf(y));
         ArrayAdapter<String> yearAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, years);
         yearSpinner.setAdapter(yearAdapter);
