@@ -122,13 +122,13 @@ final class AfishaDnsResolver {
             throw new javax.net.ssl.SSLPeerUnverifiedException("Quad9 DoH TLS hostname verification failed");
         }
         OutputStream out = ssl.getOutputStream();
-        String headers = "POST /dns-query HTTP/1.1\\r\\n"
-                + "Host: " + dohHost + "\\r\\n"
-                + "Accept: application/dns-message\\r\\n"
-                + "Content-Type: application/dns-message\\r\\n"
-                + "Content-Length: " + query.length + "\\r\\n"
-                + "Connection: close\\r\\n"
-                + "User-Agent: KinozalTV-Afisha/1.0\\r\\n\\r\\n";
+        String headers = "POST /dns-query HTTP/1.1\r\n"
+                + "Host: " + dohHost + "\r\n"
+                + "Accept: application/dns-message\r\n"
+                + "Content-Type: application/dns-message\r\n"
+                + "Content-Length: " + query.length + "\r\n"
+                + "Connection: close\r\n"
+                + "User-Agent: KinozalTV-Afisha/1.0\r\n\r\n";
         out.write(headers.getBytes(StandardCharsets.US_ASCII));
         out.write(query);
         out.flush();
