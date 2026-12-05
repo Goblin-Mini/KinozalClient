@@ -309,7 +309,7 @@ final class AfishaPanel extends LinearLayout {
         int posterHeight = (int) ((widthPx - dp(16)) * 1.38f);
         GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
         cp.width = Math.max(dp(100), widthPx - dp(7));
-        cp.height = posterHeight + dp(144);
+        cp.height = posterHeight + dp(156);
         cp.setMargins(dp(3), dp(2), dp(3), dp(6));
         grid.addView(card, cp);
 
@@ -328,8 +328,10 @@ final class AfishaPanel extends LinearLayout {
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER_VERTICAL);
-        name.setPadding(dp(3), 0, dp(3), 0);
-        card.addView(name, new LayoutParams(-1, dp(36)));
+        name.setIncludeFontPadding(false);
+        name.setPadding(dp(3), dp(2), dp(3), dp(2));
+        // Two complete title lines need their own vertical space before episode metadata.
+        card.addView(name, new LayoutParams(-1, dp(48)));
 
         // Keep the same text slots on every card so cards in a row have equal height.
         if (filter == 2) {
