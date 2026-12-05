@@ -17,6 +17,8 @@ import javax.crypto.spec.GCMParameterSpec;
 final class AfishaApiSettings {
     private static final String PREFS = "kinozal_afisha_api";
     private static final String KEY_ALIAS = "kinozal_afisha_api_aes";
+    static final String[] DNS_IDS = {"system", "google", "cloudflare", "yandex", "quad9"};
+    static final String[] DNS_LABELS = {"Системный DNS", "Google DNS", "Cloudflare DNS", "Яндекс DNS", "Quad9 DNS"};
 
     private AfishaApiSettings() { }
 
@@ -35,9 +37,22 @@ final class AfishaApiSettings {
         String tmdb = tmdbKey == null ? "" : tmdbKey.trim();
         String tvdb = tvdbKey == null ? "" : tvdbKey.trim();
         prefs.edit()
-                .putString("tmdb_enc", tmdb.isEmpty() ? "" : encrypt(context, tmdb))
-                .putString("tvdb_enc", tvdb.isEmpty() ? "" : encrypt(context, tvdb))
+                .putString("tmdb_enc", tmdb.isEmpty() ? "" : encrypt(tmdb))
+                .putString("tvdb_enc", tvdb.isEmpty() ? "" : encrypt(tvdb))
                 .apply();
+    }
+
+    static int getDnsIndex(Context context) {
+        String selected = context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("dns_choice", "system");
+        for (int i = 0; i < DNS_IDS.length; i++) if (DNS_IDS[i].equals(selected)) return i;
+        return 0;
+    }
+
+    static void setDnsIndex(Context context, int index) {
+        if (index < 0 || index >= DNS_IDS.length) index = 0;
+        context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString("dns_choice", DNS_IDS[index]).apply();
     }
 
     private static String read(Context context, String encrypted) {
@@ -55,7 +70,7 @@ final class AfishaApiSettings {
         }
     }
 
-    private static String encrypt(Context context, String value) throws Exception {
+    private static String encrypt(String value) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, getKey());
         byte[] iv = cipher.getIV();
