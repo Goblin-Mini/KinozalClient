@@ -2,6 +2,7 @@ package com.goblinmini.kinozalclient;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -53,13 +54,15 @@ public final class AfishaActivity extends Activity {
     private TextView status;
     private Spinner yearSpinner, monthSpinner;
     private Button allButton, seriesButton, moviesButton;
+    private Button previousDayButton, nextDayButton, chooseDateButton;
+    private int selectedDay = 0;
     private int selectedYear, selectedMonth, selectedFilter;
     private int requestGeneration;
     private String tmdbKey = "", tvdbKey = "", tvdbPin = "";
     private String tvdbToken = "";
 
     private static final class Release {
-        String title, originalTitle, date, poster, overview, source;
+        String title, originalTitle, date, poster, backdrop, overview, source;
         boolean series;
         int id;
     }
@@ -168,6 +171,19 @@ public final class AfishaActivity extends Activity {
         filters.addView(moviesButton, new LinearLayout.LayoutParams(dp(100), dp(44)));
         page.addView(filters, new LinearLayout.LayoutParams(-1, dp(62)));
 
+        LinearLayout dateNavigation = new LinearLayout(this);
+        dateNavigation.setGravity(Gravity.CENTER_VERTICAL);
+        dateNavigation.setPadding(0, 0, 0, dp(8));
+        previousDayButton = makeButton("‹");
+        nextDayButton = makeButton("›");
+        chooseDateButton = makeButton("Весь месяц · выбрать дату");
+        dateNavigation.addView(previousDayButton, new LinearLayout.LayoutParams(dp(54), dp(42)));
+        LinearLayout.LayoutParams dateButtonParams = new LinearLayout.LayoutParams(dp(250), dp(42));
+        dateButtonParams.leftMargin = dp(8); dateButtonParams.rightMargin = dp(8);
+        dateNavigation.addView(chooseDateButton, dateButtonParams);
+        dateNavigation.addView(nextDayButton, new LinearLayout.LayoutParams(dp(54), dp(42)));
+        page.addView(dateNavigation, new LinearLayout.LayoutParams(-1, dp(50)));
+
         status = label("Загрузка афиши…", 14, MUTED, false);
         status.setPadding(dp(4), dp(4), 0, dp(8));
         page.addView(status, new LinearLayout.LayoutParams(-1, -2));
@@ -203,7 +219,49 @@ public final class AfishaActivity extends Activity {
         allButton.setOnClickListener(v -> setFilter(0));
         seriesButton.setOnClickListener(v -> setFilter(1));
         moviesButton.setOnClickListener(v -> setFilter(2));
+        previousDayButton.setOnClickListener(v -> shiftDay(-1));
+        nextDayButton.setOnClickListener(v -> shiftDay(1));
+        chooseDateButton.setOnClickListener(v -> showDatePicker());
         updateFilterButtons();
+        updateDateNavigation();
+    }
+
+    private void updateDateNavigation() {
+        chooseDateButton.setText(selectedDay == 0 ? "Весь месяц · выбрать дату"
+                : String.format(Locale.ROOT, "%02d.%02d.%04d", selectedDay, selectedMonth, selectedYear));
+    }
+
+    private void shiftDay(int delta) {
+        java.util.Calendar date = java.util.Calendar.getInstance();
+        date.set(selectedYear, selectedMonth - 1, selectedDay == 0 ? 1 : selectedDay);
+        date.add(java.util.Calendar.DAY_OF_MONTH, delta);
+        selectedYear = date.get(java.util.Calendar.YEAR);
+        selectedMonth = date.get(java.util.Calendar.MONTH) + 1;
+        selectedDay = date.get(java.util.Calendar.DAY_OF_MONTH);
+        syncMonthSpinners(); updateDateNavigation(); loadCalendar();
+    }
+
+    private void showDatePicker() {
+        java.util.Calendar initial = java.util.Calendar.getInstance();
+        initial.set(selectedYear, selectedMonth - 1, selectedDay == 0 ? 1 : selectedDay);
+        DatePickerDialog picker = new DatePickerDialog(this, (view, year, month, day) -> {
+            selectedYear = year; selectedMonth = month + 1; selectedDay = day;
+            syncMonthSpinners(); updateDateNavigation(); loadCalendar();
+        }, initial.get(java.util.Calendar.YEAR), initial.get(java.util.Calendar.MONTH),
+                initial.get(java.util.Calendar.DAY_OF_MONTH));
+        picker.setButton(DatePickerDialog.BUTTON_NEUTRAL, "Весь месяц", (dialog, which) -> {
+            selectedDay = 0; updateDateNavigation(); loadCalendar();
+        });
+        picker.show();
+    }
+
+    private void syncMonthSpinners() {
+        if (yearSpinner != null) {
+            String year = String.valueOf(selectedYear);
+            int index = ((ArrayAdapter<String>) yearSpinner.getAdapter()).getPosition(year);
+            if (index >= 0) yearSpinner.setSelection(index);
+        }
+        if (monthSpinner != null) monthSpinner.setSelection(selectedMonth - 1);
     }
 
     private void setFilter(int value) {
@@ -272,7 +330,7 @@ public final class AfishaActivity extends Activity {
         int days = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
         String to = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, days);
         List<Release> result = new ArrayList<>();
-        for (int page = 1; page <= 3; page++) {
+        for (int page = 1; page <= 10; page++) {
             String query = "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false&page=" + page;
             String moviePath = "/3/discover/movie?" + query + "&sort_by=primary_release_date.asc"
                     + "&primary_release_date.gte=" + from + "&primary_release_date.lte=" + to;
@@ -303,9 +361,10 @@ public final class AfishaActivity extends Activity {
             item.originalTitle = row.optString(series ? "original_name" : "original_title", "");
             item.date = row.optString(series ? "first_air_date" : "release_date", "");
             item.poster = row.optString("poster_path", "");
+            item.backdrop = row.optString("backdrop_path", "");
             item.overview = row.optString("overview", "");
             item.source = "TMDB";
-            if (!item.title.isEmpty() && item.date.matches("\\d{4}-\\d{2}-\\d{2}")) out.add(item);
+            if (isRussianTitle(item.title) && item.date.matches("\\d{4}-\\d{2}-\\d{2}")) out.add(item);
         }
     }
 
@@ -339,9 +398,24 @@ public final class AfishaActivity extends Activity {
             item.date = date;
             item.poster = row.optString("image", "");
             item.source = "TheTVDB";
-            if (!item.title.isEmpty()) result.add(item);
+            if (isRussianTitle(item.title)) result.add(item);
         }
         return result;
+    }
+
+    private boolean isRussianTitle(String title) {
+        if (title == null || title.trim().isEmpty()) return false;
+        boolean hasCyrillic = false;
+        for (int offset = 0; offset < title.length();) {
+            int cp = title.codePointAt(offset); offset += Character.charCount(cp);
+            Character.UnicodeBlock block = Character.UnicodeBlock.of(cp);
+            if (block == Character.UnicodeBlock.CYRILLIC || block == Character.UnicodeBlock.CYRILLIC_SUPPLEMENTARY) hasCyrillic = true;
+            if (block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A
+                    || block == Character.UnicodeBlock.HIRAGANA || block == Character.UnicodeBlock.KATAKANA
+                    || block == Character.UnicodeBlock.HANGUL_SYLLABLES || block == Character.UnicodeBlock.ARABIC
+                    || block == Character.UnicodeBlock.ARABIC_PRESENTATION_FORMS_A || block == Character.UnicodeBlock.ARABIC_PRESENTATION_FORMS_B) return false;
+        }
+        return hasCyrillic;
     }
 
     private List<Release> dedupe(List<Release> input) {
@@ -384,8 +458,11 @@ public final class AfishaActivity extends Activity {
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         poster.setBackground(bg(Color.rgb(40, 45, 51), 0));
         card.addView(poster, new LinearLayout.LayoutParams(dp(112), dp(168)));
-        poster.setTag(r.poster);
-        loadPoster(poster, r.poster);
+        String posterSource = r.poster;
+        if (posterSource == null || posterSource.trim().isEmpty()) posterSource = r.backdrop;
+        poster.setTag(posterSource);
+        poster.setImageDrawable(bg(Color.rgb(40, 45, 51), 0));
+        loadPoster(poster, posterSource);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
@@ -404,11 +481,6 @@ public final class AfishaActivity extends Activity {
             overview.setMaxLines(3);
             overview.setPadding(0, dp(6), 0, 0);
             info.addView(overview);
-        } else if (r.originalTitle != null && !r.originalTitle.isEmpty()
-                && !r.originalTitle.equals(r.title)) {
-            TextView original = label(r.originalTitle, 12, MUTED, false);
-            original.setPadding(0, dp(6), 0, 0);
-            info.addView(original);
         }
         card.setOnFocusChangeListener((v, focus) -> v.setBackground(bg(
                 focus ? Color.rgb(49, 57, 63) : PANEL, focus ? GOLD : 0)));
