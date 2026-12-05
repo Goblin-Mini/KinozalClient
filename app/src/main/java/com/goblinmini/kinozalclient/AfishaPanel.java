@@ -338,6 +338,13 @@ final class AfishaPanel extends LinearLayout {
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setPadding(dp(2), dp(4), dp(2), 0);
         card.addView(name);
+        if (item.description != null && !item.description.trim().isEmpty()) {
+            TextView details = text(item.description, 9, MUTED, false);
+            details.setMaxLines(3);
+            details.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.setPadding(dp(2), dp(3), dp(2), 0);
+            card.addView(details);
+        }
     }
 
     private void loadPoster(ImageView view, String path) {
