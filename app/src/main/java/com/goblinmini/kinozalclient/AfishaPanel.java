@@ -488,7 +488,7 @@ final class AfishaPanel extends LinearLayout {
                     .digest(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder name = new StringBuilder();
             for (byte b : digest) name.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-            return new File(new File(activity.getFilesDir(), "afisha-posters"), name + ".img");
+            return new File(new File(activity.getFilesDir(), "afisha-posters-hq2"), name + ".img");
         } catch (Exception e) {
             return new File(activity.getCacheDir(), "afisha-poster-" + Math.abs(url.hashCode()));
         }
