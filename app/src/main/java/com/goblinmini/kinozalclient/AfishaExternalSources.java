@@ -154,7 +154,7 @@ final class AfishaExternalSources {
 
     private interface Loader { String load() throws Exception; }
 
-    private static String cachedText(Context context, String path, boolean forceRefresh, Loader loader) throws Exception {
+    private static String cachedText(Context context, String host, String path, boolean forceRefresh, Loader loader) throws Exception {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String key = "html:" + host + ":" + path;
         String cached = prefs.getString(key, null);
@@ -205,9 +205,9 @@ final class AfishaExternalSources {
                     Element run = card.selectFirst(".ktv-run");
                     if (run != null) {
                         item.description = run.text().trim();
-                        Matcher season = Pattern.compile("(?iu)сезон\\\\s*(\\\\d+)").matcher(item.description);
+                        Matcher season = Pattern.compile("(?iu)сезон\\s*(\\d+)").matcher(item.description);
                         if (season.find()) item.season = parseInt(season.group(1));
-                        Matcher episode = Pattern.compile("(?iu)серия\\\\s*(\\\\d+)").matcher(item.description);
+                        Matcher episode = Pattern.compile("(?iu)серия\\s*(\\d+)").matcher(item.description);
                         if (episode.find()) item.episode = parseInt(episode.group(1));
                     }
                     Element meta = card.selectFirst(".ktv-meta:not(.ktv-run)");
@@ -223,7 +223,7 @@ final class AfishaExternalSources {
     }
 
     private static String parseRussianDate(String value) {
-        Matcher matcher = Pattern.compile("(?iu)(\\\\d{1,2})\\\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\\\s+(20\\\\d{2})").matcher(value);
+        Matcher matcher = Pattern.compile("(?iu)(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(20\\d{2})").matcher(value);
         if (!matcher.find()) return "";
         String[] months = {"января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"};
         int month = 0;
