@@ -104,10 +104,6 @@ final class AfishaPanel extends LinearLayout {
     }
 
     private void build() {
-        TextView title = text("Афиша", 24, accent, true);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        addView(title, new LayoutParams(-1, dp(42)));
-
         LinearLayout dateControls = new LinearLayout(activity);
         dateControls.setGravity(Gravity.CENTER_VERTICAL);
         dateControls.setOrientation(HORIZONTAL);
@@ -309,7 +305,7 @@ final class AfishaPanel extends LinearLayout {
         int posterHeight = (int) ((widthPx - dp(16)) * 1.38f);
         GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
         cp.width = Math.max(dp(100), widthPx - dp(7));
-        cp.height = posterHeight + dp(156);
+        cp.height = posterHeight + dp(filter == 2 ? 174 : 116);
         cp.setMargins(dp(3), dp(2), dp(3), dp(6));
         grid.addView(card, cp);
 
@@ -333,7 +329,7 @@ final class AfishaPanel extends LinearLayout {
         // Two complete title lines need their own vertical space before episode metadata.
         card.addView(name, new LayoutParams(-1, dp(48)));
 
-        // Keep the same text slots on every card so cards in a row have equal height.
+        // Episode-only metadata belongs only to the episode calendar.
         if (filter == 2) {
             String episodeInfo = item.episodeInfo == null ? "" : item.episodeInfo.trim();
             String[] episodeParts = episodeInfo.split("\\s+[—–-]\\s+", 2);
@@ -353,21 +349,18 @@ final class AfishaPanel extends LinearLayout {
             episodeName.setGravity(Gravity.TOP);
             episodeName.setPadding(dp(3), dp(1), dp(3), 0);
             card.addView(episodeName, new LayoutParams(-1, dp(36)));
-        } else {
-            TextView kind = text(filter == 1 ? "Премьера сериала" : "", 10, accent, true);
-            kind.setGravity(Gravity.CENTER_VERTICAL);
-            kind.setPadding(dp(3), 0, dp(3), 0);
-            card.addView(kind, new LayoutParams(-1, dp(22)));
-            View spacer = new View(activity);
-            card.addView(spacer, new LayoutParams(-1, dp(36)));
         }
 
-        TextView details = text(item.description == null ? "" : item.description, 10, MUTED, false);
-        details.setMaxLines(3);
+        // Premiere cards have no season/episode rows: show country, genre and
+        // other source metadata immediately below the title in a larger bold font.
+        TextView details = text(item.description == null ? "" : item.description,
+                12, MUTED, true);
+        details.setMaxLines(filter == 2 ? 3 : 4);
         details.setEllipsize(android.text.TextUtils.TruncateAt.END);
         details.setGravity(Gravity.TOP);
+        details.setIncludeFontPadding(false);
         details.setPadding(dp(3), dp(3), dp(3), 0);
-        card.addView(details, new LayoutParams(-1, dp(40)));
+        card.addView(details, new LayoutParams(-1, dp(filter == 2 ? 58 : 58)));
 
     }
 
