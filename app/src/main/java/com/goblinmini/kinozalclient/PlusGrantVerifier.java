@@ -90,6 +90,13 @@ final class PlusGrantVerifier {
             String feature = supplied.optString(i, "");
             if (supported.contains(feature) && granted.add(feature)) verifiedFeatures.put(feature);
         }
+        // Afisha was introduced after some lifetime Plus grants had already been issued.
+        // It is a Plus-wide feature, so grant it to every cryptographically verified,
+        // active Plus plan even when an older signed feature list does not contain it.
+        if (!granted.contains("afisha")) {
+            verifiedFeatures.put("afisha");
+            granted.add("afisha");
+        }
         if (verifiedFeatures.length() == 0) throw new SecurityException("empty_plus_features");
         claims.put("verified_features", verifiedFeatures);
         return claims;
