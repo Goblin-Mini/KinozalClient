@@ -364,7 +364,7 @@ final class AfishaPanel extends LinearLayout {
                     bitmap = BitmapFactory.decodeFile(cached.getAbsolutePath());
                 }
                 if (bitmap == null) {
-                    byte[] bytes = downloadPoster(path);
+                    byte[] bytes = downloadPoster(path, referer);
                     if (bytes != null && bytes.length > 0) {
                         bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                         if (bitmap != null) {
@@ -393,7 +393,7 @@ final class AfishaPanel extends LinearLayout {
         });
     }
 
-    private byte[] downloadPoster(String path) throws Exception {
+    private byte[] downloadPoster(String path, String referer) throws Exception {
         Exception last = null;
         for (int attempt = 0; attempt < 3; attempt++) {
             HttpURLConnection connection = null;
