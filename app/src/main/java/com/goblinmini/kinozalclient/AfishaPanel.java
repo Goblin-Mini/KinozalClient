@@ -17,7 +17,10 @@ import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -320,24 +323,49 @@ final class AfishaPanel extends LinearLayout {
         view.setTag(tag);
         images.execute(() -> {
             Bitmap bitmap = null;
+            File cached = posterCacheFile(path);
             try {
-                URL url = new URL(path);
-                String host = url.getHost();
-                String requestPath = url.getFile();
-                boolean providerHost = "image.tmdb.org".equalsIgnoreCase(host)
-                        || "thetvdb.com".equalsIgnoreCase(host)
-                        || host.toLowerCase(Locale.ROOT).endsWith(".thetvdb.com")
-                        || "vyshlo.ru".equalsIgnoreCase(host);
-                byte[] bytes = providerHost
-                        ? AfishaDnsResolver.getBytes(host, requestPath)
-                        : AfishaDnsResolver.getBytes(host, requestPath, AfishaApiSettings.getDnsIndex(activity));
-                bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (cached.isFile() && cached.length() > 0) {
+                    bitmap = BitmapFactory.decodeFile(cached.getAbsolutePath());
+                }
+                if (bitmap == null) {
+                    URL url = new URL(path);
+                    String host = url.getHost();
+                    String requestPath = url.getFile();
+                    boolean providerHost = "image.tmdb.org".equalsIgnoreCase(host)
+                            || "thetvdb.com".equalsIgnoreCase(host)
+                            || host.toLowerCase(Locale.ROOT).endsWith(".thetvdb.com")
+                            || "vyshlo.ru".equalsIgnoreCase(host);
+                    byte[] bytes = providerHost
+                            ? AfishaDnsResolver.getBytes(host, requestPath)
+                            : AfishaDnsResolver.getBytes(host, requestPath, AfishaApiSettings.getDnsIndex(activity));
+                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    if (bitmap != null && bytes.length > 0) {
+                        File parent = cached.getParentFile();
+                        if (parent != null) parent.mkdirs();
+                        try (FileOutputStream out = new FileOutputStream(cached)) {
+                            out.write(bytes);
+                        }
+                    }
+                }
             } catch (Exception ignored) { }
             final Bitmap loaded = bitmap;
             activity.runOnUiThread(() -> {
                 if (loaded != null && tag.equals(view.getTag())) view.setImageBitmap(loaded);
             });
         });
+    }
+
+    private File posterCacheFile(String url) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder name = new StringBuilder();
+            for (byte b : digest) name.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+            return new File(new File(activity.getFilesDir(), "afisha-posters"), name + ".img");
+        } catch (Exception e) {
+            return new File(activity.getCacheDir(), "afisha-poster-" + Math.abs(url.hashCode()));
+        }
     }
 
     void dispose() {
