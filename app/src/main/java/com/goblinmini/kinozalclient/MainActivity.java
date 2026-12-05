@@ -677,7 +677,14 @@ public class MainActivity extends Activity {
                 client.getCloudflareChallengeController().onChallengeFinished();
                 AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_RESOLVED",
                         "url=" + url + ", cookiesFlushed=true");
-                status.setText("Проверка Cloudflare пройдена. Повторите загрузку раздела.");
+                status.setText("Проверка Cloudflare пройдена. Повторяю загрузку раздела…");
+                // The native request that raised the challenge has already failed.
+                // Retry the currently selected screen once through its normal loader.
+                browserHandler.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (currentPath == null || currentPath.isEmpty()) loadInitialCatalog();
+                    else load(currentPath, currentTitle == null ? "Каталог" : currentTitle);
+                }, 300L);
             });
             // If the invisible WebView receives an interactive Turnstile page,
             // expose that same WebView in the TV-friendly challenge window.
