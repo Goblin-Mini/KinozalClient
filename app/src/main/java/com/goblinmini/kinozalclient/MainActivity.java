@@ -5803,6 +5803,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Complete the browser-to-catalogue handoff only after WebView has flushed
+     * its authenticated cookie store. This prevents the first catalogue request
+     * from racing the login dialog dismissal / cookie persistence.
+     */
+    private void resumeCatalogAfterLogin(WebView web, boolean firstLaunch) {
+        executeSafely(sessionPersistenceIo, () -> {
+            CookieManager manager = CookieManager.getInstance();
+            String freshCookies = null;
+            try {
+                manager.flush();
+                freshCookies = manager.getCookie(client.getMirror());
+                if (freshCookies != null && !freshCookies.trim().isEmpty()) {
+                    client.saveBrowserCookies(freshCookies);
+                    client.importBrowserCookies(freshCookies);
+                }
+                AuthDiagnostics.log(MainActivity.this, "LOGIN_COOKIE_HANDOFF",
+                        "cookiesPresent=" + (freshCookies != null && !freshCookies.trim().isEmpty())
+                        + ", cookieCount=" + (freshCookies == null || freshCookies.trim().isEmpty()
+                            ? 0 : freshCookies.split(";").length)
+                        + ", firstLaunch=" + firstLaunch);
+            } catch (Exception e) {
+                AuthDiagnostics.log(MainActivity.this, "LOGIN_COOKIE_HANDOFF_FAILED",
+                        "reason=" + safe(e.getMessage()));
+            }
+
+            browserHandler.postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (web.getParent() == null && root != null) {
+                    web.setVisibility(View.INVISIBLE);
+                    root.addView(web, new LinearLayout.LayoutParams(1, 1));
+                }
+                configureSessionWebViewClient(web, manager);
+                AuthDiagnostics.log(MainActivity.this, "LOGIN_CATALOG_RESUME",
+                        "firstLaunch=" + firstLaunch
+                        + ", startupReadyBefore=" + startupCatalogReady
+                        + ", startupStartedBefore=" + startupCatalogStarted
+                        + ", windowFocus=" + hasWindowFocus()
+                        + ", webViewAttached=" + (web.getParent() != null)
+                        + ", browserBusy=" + (browserRequestInFlight || pendingBrowserCallback != null)
+                        + ", browserFeedLoading=" + browserFeedLoading);
+
+                if (firstLaunch) {
+                    startupCatalogReady = true;
+                    // The first attempt may have been consumed while the login
+                    // dialog owned the WebView. Re-arm the one-shot startup gate.
+                    startupCatalogStarted = false;
+                    startInitialCatalogWhenReady();
+                } else {
+                    // A manually opened login dialog must also leave the app on
+                    // a usable catalogue page after the session has been renewed.
+                    load("browse.php", "Все раздачи");
+                }
+            }, 250L);
+        });
+    }
+
     private void restoreBrowserSession(String cookieHeader) {
         WebView web = new WebView(this);
         sessionWebView = web;
@@ -7867,26 +7924,7 @@ public class MainActivity extends Activity {
                 // startInitialCatalogWhenReady() silently refuses to open the catalogue.
                 // Reset the one-shot gate after the dialog has been dismissed and the
                 // shared WebView has been returned to the Activity.
-                browserHandler.postDelayed(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (web.getParent() == null && root != null) {
-                        web.setVisibility(View.INVISIBLE);
-                        root.addView(web, new LinearLayout.LayoutParams(1, 1));
-                    }
-                    AuthDiagnostics.log(MainActivity.this, "LOGIN_CATALOG_RESUME",
-                            "firstLaunch=" + wasFirstLaunchAuthorization
-                            + ", startupReady=" + startupCatalogReady
-                            + ", startupStartedBeforeReset=" + startupCatalogStarted
-                            + ", windowFocus=" + hasWindowFocus()
-                            + ", webViewAttached=" + (web.getParent() != null));
-                    if (wasFirstLaunchAuthorization) {
-                        startupCatalogReady = true;
-                        startupCatalogStarted = false;
-                        startInitialCatalogWhenReady();
-                    } else {
-                        load("browse.php", "Все раздачи");
-                    }
-                }, 500L);
+                resumeCatalogAfterLogin(web, wasFirstLaunchAuthorization);
             });
         });
         dialog.setOnDismissListener(d -> {
