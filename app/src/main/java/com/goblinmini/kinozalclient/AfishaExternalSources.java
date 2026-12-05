@@ -22,9 +22,10 @@ import java.util.regex.Pattern;
 
 /** HTML calendar reader for the three approved ВЫШЛО pages. */
 final class AfishaExternalSources {
-    private static final String PREFS = "afisha_vyshlo_html_cache";
+    private static final String PREFS = "afisha_external_html_cache";
     private static final long CACHE_TTL_MS = 3L * 60L * 60L * 1000L;
     private static final String HOST = "vyshlo.ru";
+    private static final String KOGDASERII_HOST = "kogdaserii.pro";
     private static final Pattern MONTH_YEAR = Pattern.compile(
             "(?iu)(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь)\\s+(20\\d{2})");
     private static final String[] MONTHS = {"январ", "феврал", "март", "апрел", "ма", "июн",
@@ -60,7 +61,9 @@ final class AfishaExternalSources {
 
     static Result loadMonth(Context context, int year, int month, int kind, boolean forceRefresh) {
         Result result = new Result();
-        String path = kind == 0 ? "/?kind=movie" : kind == 1 ? "/?kind=series" : "/series/episodes";
+        String host = kind == 1 ? KOGDASERII_HOST : HOST;
+        String path = kind == 0 ? "/?kind=movie"
+                : kind == 1 ? "/premieres.html" : "/series/episodes";
         String parsedKey = "parsed:" + path + ":" + year + ":" + month;
         if (!forceRefresh) {
             Result cachedResult = readParsedCache(context, parsedKey);
@@ -83,7 +86,7 @@ final class AfishaExternalSources {
                 }
                 if (isCached(context, path)) result.usedCache = true;
             } catch (Exception e) {
-                result.errors.add("ВЫШЛО " + path + ": " + shortError(e));
+                result.errors.add((kind == 1 ? "Когда серии " : "ВЫШЛО ") + path + ": " + shortError(e));
             }
         }
         result.items.addAll(unique.values());
@@ -169,6 +172,69 @@ final class AfishaExternalSources {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         return prefs.contains("html:" + path)
                 && System.currentTimeMillis() - prefs.getLong("html:" + path + ":time", 0L) < CACHE_TTL_MS;
+    }
+
+    private static List<Item> parseKogdaseriiPremieres(String html, String path) {
+        List<Item> out = new ArrayList<>();
+        Document doc = Jsoup.parse(html, "https://" + KOGDASERII_HOST);
+        for (Element month : doc.select(".ktv-prem-month")) {
+            for (Element day : month.select(".ktv-day")) {
+                Element dateNode = day.selectFirst(".ktv-day-title");
+                if (dateNode == null) continue;
+                String date = parseRussianDate(dateNode.text());
+                if (date.isEmpty()) continue;
+                for (Element card : day.select(".ktv-item")) {
+                    Element titleNode = card.selectFirst(".ktv-title");
+                    if (titleNode == null) continue;
+                    String title = titleNode.text().trim();
+                    if (title.isEmpty()) continue;
+                    Item item = new Item();
+                    item.title = title;
+                    item.date = date;
+                    item.series = true;
+                    Element link = titleNode;
+                    item.url = link.absUrl("href");
+                    if (item.url.isEmpty()) item.url = "https://" + KOGDASERII_HOST + link.attr("href");
+                    item.source = "Когда серии";
+                    item.sourceUrl = "https://" + KOGDASERII_HOST + path;
+                    item.uid = item.url;
+                    Element image = card.selectFirst(".ktv-poster img");
+                    if (image != null) item.poster = bestImage(image);
+                    Element run = card.selectFirst(".ktv-run");
+                    if (run != null) {
+                        item.description = run.text().trim();
+                        Matcher season = Pattern.compile("(?iu)сезон\\\\s*(\\\\d+)").matcher(item.description);
+                        if (season.find()) item.season = parseInt(season.group(1));
+                        Matcher episode = Pattern.compile("(?iu)серия\\\\s*(\\\\d+)").matcher(item.description);
+                        if (episode.find()) item.episode = parseInt(episode.group(1));
+                    }
+                    Element meta = card.selectFirst(".ktv-meta:not(.ktv-run)");
+                    if (meta != null && !meta.text().trim().isEmpty()) {
+                        if (!item.description.isEmpty()) item.description += " · ";
+                        item.description += meta.text().trim();
+                    }
+                    out.add(item);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String parseRussianDate(String value) {
+        Matcher matcher = Pattern.compile("(?iu)(\\\\d{1,2})\\\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\\\s+(20\\\\d{2})").matcher(value);
+        if (!matcher.find()) return "";
+        String[] months = {"января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"};
+        int month = 0;
+        String name = matcher.group(2).toLowerCase(Locale.ROOT);
+        for (int i = 0; i < months.length; i++) if (months[i].equals(name)) { month = i + 1; break; }
+        int day = parseInt(matcher.group(1));
+        int year = parseInt(matcher.group(3));
+        if (month == 0 || day < 1 || day > 31 || year < 2000) return "";
+        Calendar check = Calendar.getInstance();
+        check.setLenient(false);
+        try { check.set(year, month - 1, day); check.getTime(); }
+        catch (Exception invalid) { return ""; }
+        return String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day);
     }
 
     private static List<Item> parseCalendar(String html, String path) {
