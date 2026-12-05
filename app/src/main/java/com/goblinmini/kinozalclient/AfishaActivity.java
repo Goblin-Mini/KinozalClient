@@ -303,10 +303,8 @@ public final class AfishaActivity extends Activity {
                 try { loaded.addAll(loadTmdb(year, month)); }
                 catch (Exception e) { errors.add("TMDB: " + friendly(e)); }
             }
-            if (!tvdbKey.trim().isEmpty()) {
-                try { loaded.addAll(loadTvdb(year, month)); }
-                catch (Exception e) { errors.add("TheTVDB: " + friendly(e)); }
-            }
+            // TheTVDB's legacy series filter returns first-air dates, not episode air dates.
+            // Do not mix those misleading entries into the episode calendar.
             Collections.sort(loaded, Comparator.comparing((Release item) -> item.date == null ? "9999" : item.date));
             runOnUiThread(() -> {
                 if (isFinishing() || generation != requestGeneration) return;
@@ -321,10 +319,10 @@ public final class AfishaActivity extends Activity {
                     }
                 }
                 if (releases.isEmpty()) {
-                    status.setText(errors.isEmpty() ? "Премьер за выбранный месяц не найдено."
+                    status.setText(errors.isEmpty() ? "Премьер и новых серий за выбранный месяц не найдено."
                             : "Не удалось загрузить данные. " + errors.get(0));
                 } else {
-                    status.setText("Найдено премьер: " + releases.size()
+                    status.setText("Найдено премьер и новых серий: " + releases.size()
                             + (selectedDay > 0 ? " за " + String.format(Locale.ROOT, "%02d.%02d.%04d",
                                     selectedDay, selectedMonth, selectedYear) : " за месяц")
                             + (errors.isEmpty() ? "" : " • часть источников недоступна"));
