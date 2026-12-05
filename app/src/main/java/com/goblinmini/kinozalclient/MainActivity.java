@@ -367,6 +367,7 @@ public class MainActivity extends Activity {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("mirror", mirror).apply();
         }
         client = new KinozalHttpClient(this, mirror);
+        client.setCloudflareChallengeListener(this::onNativeCloudflareChallenge);
         diskCache = new DiskCache(this, 200L * 1024L * 1024L);
         int bitmapCacheBytes = (int) Math.min(16L * 1024L * 1024L,
                 Math.max(2L * 1024L * 1024L, Runtime.getRuntime().maxMemory() / 8L));
@@ -628,6 +629,64 @@ public class MainActivity extends Activity {
             }
             scheduleAutomaticUpdateCheck();
         }
+    }
+
+    /**
+     * Native HTTP equivalent of TrackScout's interceptor -> challenge controller
+     * -> browser flow. Reuses Kinozal's single WebView lane and its existing
+     * Cloudflare polling instead of creating a competing WebView.
+     */
+    private void onNativeCloudflareChallenge(String url, int statusCode, String cfRay) {
+        browserHandler.post(() -> {
+            if (isFinishing() || isDestroyed()) {
+                client.getCloudflareChallengeController().onChallengeDismissed();
+                return;
+            }
+            AuthDiagnostics.log(this, "NATIVE_CLOUDFLARE_CHALLENGE",
+                    "status=" + statusCode + ", cfRay=" + (cfRay == null ? "none" : cfRay)
+                    + ", url=" + url);
+            if (sessionWebView == null) {
+                restoreBrowserSession(client.getSavedBrowserCookies() == null
+                        ? "" : client.getSavedBrowserCookies());
+            }
+            if (sessionWebView == null) {
+                status.setText("Cloudflare заблокировал запрос. Браузерная сессия недоступна.");
+                client.getCloudflareChallengeController().onChallengeDismissed();
+                return;
+            }
+            fetchBrowserPage(url, null, html -> {
+                if (html == null || html.isEmpty()) {
+                    AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_FAILED",
+                            "error=" + (lastBrowserError == null ? "unknown" : lastBrowserError));
+                    status.setText("Проверка Cloudflare не завершена. Откройте Авторизация и повторите запрос.");
+                    client.getCloudflareChallengeController().onChallengeDismissed();
+                    return;
+                }
+                CookieManager manager = CookieManager.getInstance();
+                try {
+                    manager.flush();
+                    String fresh = manager.getCookie(client.getMirror());
+                    if (fresh != null && !fresh.trim().isEmpty()) {
+                        client.saveBrowserCookies(fresh);
+                        client.importBrowserCookies(fresh);
+                    }
+                } catch (Exception e) {
+                    AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_COOKIE_SYNC_FAILED",
+                            "reason=" + safe(e.getMessage()));
+                }
+                client.getCloudflareChallengeController().onChallengeFinished();
+                AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_RESOLVED",
+                        "url=" + url + ", cookiesFlushed=true");
+                status.setText("Проверка Cloudflare пройдена. Повторите загрузку раздела.");
+            });
+            // If the invisible WebView receives an interactive Turnstile page,
+            // expose that same WebView in the TV-friendly challenge window.
+            browserHandler.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
+                    openCloudflareWindow();
+                }
+            }, 1200L);
+        });
     }
 
     private void scheduleAutomaticUpdateCheck() {
@@ -6093,6 +6152,7 @@ public class MainActivity extends Activity {
         }
         if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
             cloudflareChallengeInProgress = false;
+            client.getCloudflareChallengeController().onChallengeDismissed();
             lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
             appendFeedDiagnostic("CLOUDFLARE_WAIT_TIMEOUT", "url=" + requestedUrl);
             callback.onPage(null, lastBrowserError);
@@ -6128,6 +6188,7 @@ public class MainActivity extends Activity {
                         String html = state.optString("html", "");
                         if (!state.optBoolean("challenge", true) && html.length() > 1000) {
                             cloudflareChallengeInProgress = false;
+                            client.getCloudflareChallengeController().onChallengeFinished();
                             CookieManager manager = CookieManager.getInstance();
                             String currentCookies = manager.getCookie(client.getMirror());
                             if (currentCookies != null && !currentCookies.isEmpty()) {
