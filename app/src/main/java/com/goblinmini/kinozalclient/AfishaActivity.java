@@ -174,19 +174,6 @@ public final class AfishaActivity extends Activity {
         filters.addView(moviesButton, new LinearLayout.LayoutParams(dp(100), dp(44)));
         page.addView(filters, new LinearLayout.LayoutParams(-1, dp(62)));
 
-        LinearLayout dateNavigation = new LinearLayout(this);
-        dateNavigation.setGravity(Gravity.CENTER_VERTICAL);
-        dateNavigation.setPadding(0, 0, 0, dp(8));
-        previousDayButton = makeButton("‹");
-        nextDayButton = makeButton("›");
-        chooseDateButton = makeButton("Весь месяц · выбрать дату");
-        dateNavigation.addView(previousDayButton, new LinearLayout.LayoutParams(dp(54), dp(42)));
-        LinearLayout.LayoutParams dateButtonParams = new LinearLayout.LayoutParams(dp(250), dp(42));
-        dateButtonParams.leftMargin = dp(8); dateButtonParams.rightMargin = dp(8);
-        dateNavigation.addView(chooseDateButton, dateButtonParams);
-        dateNavigation.addView(nextDayButton, new LinearLayout.LayoutParams(dp(54), dp(42)));
-        page.addView(dateNavigation, new LinearLayout.LayoutParams(-1, dp(50)));
-
         status = label("Загрузка афиши…", 14, MUTED, false);
         status.setPadding(dp(4), dp(4), 0, dp(8));
         page.addView(status, new LinearLayout.LayoutParams(-1, -2));
@@ -219,11 +206,7 @@ public final class AfishaActivity extends Activity {
         allButton.setOnClickListener(v -> setFilter(0));
         seriesButton.setOnClickListener(v -> setFilter(1));
         moviesButton.setOnClickListener(v -> setFilter(2));
-        previousDayButton.setOnClickListener(v -> shiftDay(-1));
-        nextDayButton.setOnClickListener(v -> shiftDay(1));
-        chooseDateButton.setOnClickListener(v -> showDatePicker());
         updateFilterButtons();
-        updateDateNavigation();
     }
 
     private void updateDateNavigation() {
