@@ -311,11 +311,18 @@ public final class AfishaActivity extends Activity {
                 if (isFinishing() || generation != requestGeneration) return;
                 releases.clear();
                 releases.addAll(dedupe(loaded));
+                if (selectedDay > 0) {
+                    String selectedDate = String.format(Locale.ROOT, "%04d-%02d-%02d",
+                            selectedYear, selectedMonth, selectedDay);
+                    releases.removeIf(item -> !selectedDate.equals(item.date));
+                }
                 if (releases.isEmpty()) {
                     status.setText(errors.isEmpty() ? "Премьер за выбранный месяц не найдено."
                             : "Не удалось загрузить данные. " + errors.get(0));
                 } else {
                     status.setText("Найдено премьер: " + releases.size()
+                            + (selectedDay > 0 ? " за " + String.format(Locale.ROOT, "%02d.%02d.%04d",
+                                    selectedDay, selectedMonth, selectedYear) : " за месяц")
                             + (errors.isEmpty() ? "" : " • часть источников недоступна"));
                     render();
                 }
