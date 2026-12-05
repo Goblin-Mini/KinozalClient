@@ -409,13 +409,24 @@ public final class AfishaActivity extends Activity {
         images.execute(() -> {
             Bitmap bitmap = null;
             try {
-                String url = path.startsWith("http") ? path : "https://image.tmdb.org/t/p/w342" + path;
-                HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-                connection.setConnectTimeout(7000);
-                connection.setReadTimeout(9000);
-                connection.setInstanceFollowRedirects(true);
-                try (InputStream in = connection.getInputStream()) { bitmap = BitmapFactory.decodeStream(in); }
-                connection.disconnect();
+                URL imageUrl = path.startsWith("http") ? new URL(path) : null;
+                String host = imageUrl == null ? "image.tmdb.org" : imageUrl.getHost();
+                String requestPath = imageUrl == null ? "/t/p/w342" + path : imageUrl.getFile();
+                boolean providerHost = "image.tmdb.org".equalsIgnoreCase(host)
+                        || "thetvdb.com".equalsIgnoreCase(host)
+                        || host.toLowerCase(Locale.ROOT).endsWith(".thetvdb.com");
+                if (providerHost) {
+                    byte[] bytes = AfishaDnsResolver.getBytes(host, requestPath);
+                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                } else {
+                    String url = path.startsWith("http") ? path : "https://image.tmdb.org/t/p/w342" + path;
+                    HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+                    connection.setConnectTimeout(7000);
+                    connection.setReadTimeout(9000);
+                    connection.setInstanceFollowRedirects(true);
+                    try (InputStream in = connection.getInputStream()) { bitmap = BitmapFactory.decodeStream(in); }
+                    connection.disconnect();
+                }
             } catch (Exception ignored) { }
             final Bitmap loaded = bitmap;
             runOnUiThread(() -> {
