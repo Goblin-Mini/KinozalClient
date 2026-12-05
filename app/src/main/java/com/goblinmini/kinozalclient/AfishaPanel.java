@@ -56,7 +56,7 @@ final class AfishaPanel extends LinearLayout {
     private LinearLayout content;
     private TextView status;
     private Spinner monthSpinner, yearSpinner;
-    private int selectedYear, selectedMonth, filter = 0;
+    private int selectedYear, selectedMonth, filter = 2;
     private int generation;
     private TextView[] filterButtons = new TextView[3];
 
@@ -134,9 +134,9 @@ final class AfishaPanel extends LinearLayout {
         tabs.setOrientation(HORIZONTAL);
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setPadding(0, dp(2), 0, dp(7));
-        addTab(tabs, "Фильмы", 0);
+        addTab(tabs, "Даты серий", 2);
         addTab(tabs, "Премьеры сериалов", 1);
-        addTab(tabs, "Новые серии", 2);
+        addTab(tabs, "Премьеры фильмов", 0);
         addView(tabs, new LayoutParams(-1, dp(48)));
 
         status = text("Загрузка…", 12, MUTED, false);
@@ -328,8 +328,10 @@ final class AfishaPanel extends LinearLayout {
             TextView episode = text("Серия " + item.episode, 10, accent, true);
             episode.setPadding(dp(2), dp(4), dp(2), dp(1));
             card.addView(episode);
-        } else if (filter != 0) {
-            TextView kind = text(filter == 1 ? "Премьера сериала" : "Дата серии", 10, MUTED, true);
+        } else {
+            String kindLabel = filter == 0 ? "Премьера фильма"
+                    : filter == 1 ? "Премьера сериала" : "Дата серии";
+            TextView kind = text(kindLabel, 10, MUTED, true);
             kind.setPadding(dp(2), dp(4), dp(2), dp(1));
             card.addView(kind);
         }
