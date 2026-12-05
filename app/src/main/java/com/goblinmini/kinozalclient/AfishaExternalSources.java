@@ -123,8 +123,9 @@ final class AfishaExternalSources {
                 if (link == null) continue;
                 Element image = link.selectFirst("img");
                 Element title = link.selectFirst("h3");
-                if (image == null || title == null) continue;
-                String name = title.text().trim();
+                String name = title == null ? "" : title.text().trim();
+                if (name.isEmpty() && image != null) name = image.attr("alt").replaceFirst("(?iu)^постер\\s+", "").trim();
+                if (name.isEmpty()) name = link.attr("aria-label").trim();
                 if (name.isEmpty()) continue;
                 Item item = new Item();
                 item.title = name;
@@ -132,12 +133,11 @@ final class AfishaExternalSources {
                 item.series = episodesPage || !moviesPage;
                 item.url = link.absUrl("href");
                 item.sourceUrl = "https://" + HOST + path;
-                item.poster = bestImage(image);
+                item.poster = image == null ? "" : bestImage(image);
                 Element badge = link.selectFirst("span");
                 if (badge != null) item.episode = episodeNumber(badge.text());
                 item.description = "";
                 item.uid = item.url;
-                if (item.poster.isEmpty()) continue;
                 out.add(item);
             }
         }
