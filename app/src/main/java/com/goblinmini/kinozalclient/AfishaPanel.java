@@ -206,7 +206,8 @@ final class AfishaPanel extends LinearLayout {
     private void load(boolean forceRefresh) {
         final int request = ++generation;
         final int year = selectedYear, month = selectedMonth, kind = filter;
-        String provider = kind == 1 ? "Когда серии" : "ВЫШЛО";
+        String provider = kind == 0 ? "KinoNews — премьеры фильмов"
+                : kind == 1 ? "KinoNews — премьеры сериалов" : "Когда серии — даты серий";
         status.setText((forceRefresh ? "Обновление с " : "Загрузка с ") + provider + "…");
         content.removeAllViews();
         worker.execute(() -> {
@@ -321,14 +322,14 @@ final class AfishaPanel extends LinearLayout {
         poster.setImageResource(R.drawable.kinozal_poster_placeholder);
         imageFrame.addView(poster, new FrameLayout.LayoutParams(-1, -1));
         String posterUrl = item.poster == null ? "" : item.poster.trim();
-        if (!posterUrl.isEmpty()) loadPoster(poster, posterUrl);
+        if (!posterUrl.isEmpty()) loadPoster(poster, posterUrl, item.sourceUrl);
 
         if (filter == 2 && item.episode > 0) {
             TextView episode = text("Серия " + item.episode, 10, accent, true);
             episode.setPadding(dp(2), dp(4), dp(2), dp(1));
             card.addView(episode);
         } else if (filter != 0) {
-            TextView kind = text(filter == 1 ? "Сериал" : "Новая серия", 10, MUTED, true);
+            TextView kind = text(filter == 1 ? "Премьера сериала" : "Дата серии", 10, MUTED, true);
             kind.setPadding(dp(2), dp(4), dp(2), dp(1));
             card.addView(kind);
         }
@@ -347,7 +348,7 @@ final class AfishaPanel extends LinearLayout {
         }
     }
 
-    private void loadPoster(ImageView view, String path) {
+    private void loadPoster(ImageView view, String path, String referer) {
         final String tag = path;
         view.setTag(tag);
         Bitmap inMemory = MEMORY_POSTERS.get(path);
@@ -405,7 +406,8 @@ final class AfishaPanel extends LinearLayout {
                 connection.setRequestProperty("User-Agent",
                         "Mozilla/5.0 (Linux; Android 14; TV) AppleWebKit/537.36 Chrome/120.0 Safari/537.36");
                 connection.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
-                connection.setRequestProperty("Referer", "https://vyshlo.ru/");
+                connection.setRequestProperty("Referer", referer == null || referer.trim().isEmpty()
+                        ? "https://www.kinonews.ru/" : referer);
                 connection.setRequestProperty("Accept-Encoding", "identity");
                 int code = connection.getResponseCode();
                 if (code >= 200 && code < 300) {

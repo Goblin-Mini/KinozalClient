@@ -3794,95 +3794,6 @@ public class MainActivity extends Activity {
         activeFeedScreen = "afisha";
     }
 
-    private void showAfishaDnsSettings() {
-        int selected = AfishaApiSettings.getDnsIndex(this);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("DNS приложения")
-                .setSingleChoiceItems(AfishaApiSettings.DNS_LABELS, selected, (d, which) -> {
-                    AfishaApiSettings.setDnsIndex(this, which);
-                    d.dismiss();
-                    showMessage("Выбор DNS сохранён");
-                })
-                .setNegativeButton("Закрыть", null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            TextView note = new TextView(this);
-            note.setText("Для TMDB и TheTVDB сначала используется DNS Android, затем выбранный DNS и Quad9 как резерв.");
-            note.setTextColor(TEAL);
-            note.setTextSize(12);
-            note.setPadding(dp(20), dp(8), dp(20), dp(8));
-            // Keep the DNS exception visible without changing the dialog's list.
-            dialog.setMessage("Для TMDB и TheTVDB сначала используется системный DNS Android. Если он недоступен, приложение пробует выбранный DNS и резервный Quad9.");
-        });
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
-    }
-
-    private void showAfishaApiSettings() {
-        String[] saved = AfishaApiSettings.load(this);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(18), dp(12), dp(18), dp(8));
-
-        TextView note = text("Ключи сохраняются в зашифрованном виде с использованием Android Keystore.",
-                12, TEAL, false);
-        note.setPadding(0, 0, 0, dp(10));
-        panel.addView(note);
-
-        EditText tmdb = proxyField("Ключ API TMDB", saved[0],
-                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText tvdb = proxyField("Ключ API TheTVDB", saved[1],
-                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText tvdbPin = proxyField("PIN TheTVDB (если требуется)", saved.length > 2 ? saved[2] : "",
-                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        addProxyField(panel, "TMDB API key", tmdb);
-        addProxyField(panel, "TheTVDB API key", tvdb);
-        addProxyField(panel, "TheTVDB subscriber PIN (необязательно)", tvdbPin);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Афиша — API")
-                .setView(panel)
-                .setNegativeButton("Отмена", null)
-                .setNeutralButton("Очистить ключи", null)
-                .setPositiveButton("Сохранить", null)
-                .create();
-        dialog.setOnShowListener(ignored -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                try {
-                    AfishaApiSettings.save(this, tmdb.getText().toString(), tvdb.getText().toString(), tvdbPin.getText().toString());
-                    dialog.dismiss();
-                    showMessage("Ключи API сохранены");
-                } catch (Exception error) {
-                    showMessage("Не удалось сохранить ключи API: " + safe(error.getMessage()));
-                }
-            });
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-                new AlertDialog.Builder(this)
-                        .setTitle("Удалить ключи API?")
-                        .setMessage("Ключи TMDB и TheTVDB будут удалены с этого устройства.")
-                        .setNegativeButton("Отмена", null)
-                        .setPositiveButton("Удалить", (d, which) -> {
-                            try {
-                                AfishaApiSettings.save(this, "", "", "");
-                                tmdb.setText("");
-                                tvdb.setText("");
-                                tvdbPin.setText("");
-                                showMessage("Ключи API удалены");
-                            } catch (Exception error) {
-                                showMessage("Не удалось удалить ключи API: " + safe(error.getMessage()));
-                            }
-                        }).show();
-            });
-        });
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
-            dialog.getWindow().setLayout(Math.min(dp(620),
-                    getResources().getDisplayMetrics().widthPixels - dp(48)),
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
     private void showSettings() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -3928,8 +3839,6 @@ public class MainActivity extends Activity {
 
         addSettingsAction(right, "Цвет акцента", () -> showAccentPicker());
         addSettingsAction(right, "TorrServe", () -> showTorrServeSettings());
-        addSettingsAction(right, "Афиша и API", () -> showAfishaApiSettings());
-        addSettingsAction(right, "DNS приложения", () -> showAfishaDnsSettings());
         Button backupAction = addSettingsAction(right, "Резервная копия", () -> {
             if (!requirePlusFeature("backup")) return;
             new AlertDialog.Builder(this)

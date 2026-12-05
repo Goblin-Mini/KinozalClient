@@ -20,16 +20,32 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** HTML calendar reader for the three approved ВЫШЛО pages. */
+/**
+ * Reads the three explicitly selected Afisha sources:
+ * 0 - KinoNews world film premieres
+ * 1 - KinoNews series premieres
+ * 2 - Kogdaserii episode calendar
+ */
 final class AfishaExternalSources {
     private static final String PREFS = "afisha_external_html_cache";
-    private static final long CACHE_TTL_MS = 3L * 60L * 60L * 1000L;
-    private static final String HOST = "vyshlo.ru";
+    private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
+
+    private static final String KINONEWS_HOST = "www.kinonews.ru";
     private static final String KOGDASERII_HOST = "kogdaserii.pro";
-    private static final Pattern MONTH_YEAR = Pattern.compile(
-            "(?iu)(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь)\\s+(20\\d{2})");
-    private static final String[] MONTHS = {"январ", "феврал", "март", "апрел", "ма", "июн",
-            "июл", "август", "сентябр", "октябр", "ноябр", "декабр"};
+    private static final String MOVIES_PATH = "/premiers_world/";
+    private static final String SERIES_PATH = "/premiers_serials/";
+    private static final String EPISODES_PATH = "/";
+
+    private static final Pattern KINONEWS_DATE = Pattern.compile(
+            "(?<!\\d)(\\d{1,2})\\.(\\d{1,2})\\.(20\\d{2})(?!\\d)");
+    private static final Pattern RUSSIAN_DATE = Pattern.compile(
+            "(?iu)(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(20\\d{2})");
+    private static final Pattern SEASON_NUMBER = Pattern.compile("(?iu)сезон\\s*(\\d+)");
+    private static final Pattern EPISODE_NUMBER = Pattern.compile("(?iu)серии?\\s*(\\d+)");
+    private static final String[] MONTHS = {
+            "январ", "феврал", "март", "апрел", "ма", "июн",
+            "июл", "август", "сентябр", "октябр", "ноябр", "декабр"
+    };
 
     private AfishaExternalSources() { }
 
@@ -39,7 +55,7 @@ final class AfishaExternalSources {
         String url = "";
         String poster = "";
         String description = "";
-        String source = "ВЫШЛО";
+        String source = "";
         String sourceUrl = "";
         String uid = "";
         String country = "";
@@ -54,46 +70,58 @@ final class AfishaExternalSources {
         boolean usedCache;
     }
 
-    // Compatibility overload for the legacy activity; the integrated panel uses explicit source kinds.
+    // Compatibility overload retained for callers outside AfishaPanel.
     static Result loadMonth(Context context, int year, int month) {
         return loadMonth(context, year, month, 0, false);
     }
 
     static Result loadMonth(Context context, int year, int month, int kind, boolean forceRefresh) {
         Result result = new Result();
-        String host = kind == 1 ? KOGDASERII_HOST : HOST;
-        String path = kind == 0 ? "/?kind=movie"
-                : kind == 1 ? "/premieres.html" : "/series/episodes";
-        String parsedKey = "parsed:" + path + ":" + year + ":" + month;
+        final int sourceKind = kind < 0 || kind > 2 ? 0 : kind;
+        final String host = sourceKind == 2 ? KOGDASERII_HOST : KINONEWS_HOST;
+        final String path = sourceKind == 0 ? MOVIES_PATH
+                : sourceKind == 1 ? SERIES_PATH : EPISODES_PATH;
+        final String sourceName = sourceKind == 2 ? "Когда серии" : "KinoNews";
+        final String parsedKey = "parsed:v2:" + sourceKind + ":" + year + ":" + month;
+
         if (!forceRefresh) {
-            Result cachedResult = readParsedCache(context, parsedKey);
-            if (cachedResult != null) {
-                cachedResult.usedCache = true;
-                return cachedResult;
+            Result cached = readParsedCache(context, parsedKey);
+            if (cached != null) {
+                cached.usedCache = true;
+                return cached;
             }
         }
-        Map<String, Item> unique = new LinkedHashMap<>();
-        {
-            try {
-                String html = cachedText(context, host, path, forceRefresh,
-                        () -> AfishaDnsResolver.get(host, path, "Accept", "text/html,application/xhtml+xml"));
-                List<Item> parsed = kind == 1
-                        ? parseKogdaseriiPremieres(html, path)
-                        : parseCalendar(html, path);
-                for (Item item : parsed) {
-                    if (!inMonth(item.date, year, month)) continue;
-                    String key = item.date + "|" + (item.series ? "s|" : "m|")
-                            + item.title.toLowerCase(Locale.ROOT) + "|" + item.episode;
-                    if (!unique.containsKey(key)) unique.put(key, item);
-                }
-                if (isCached(context, host, path)) result.usedCache = true;
-            } catch (Exception e) {
-                result.errors.add((kind == 1 ? "Когда серии " : "ВЫШЛО ") + path + ": " + shortError(e));
+
+        try {
+            String html = cachedText(context, host, path, forceRefresh,
+                    () -> AfishaDnsResolver.get(host, path, "Accept",
+                            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"));
+            List<Item> parsed = sourceKind == 2
+                    ? parseKogdaseriiEpisodes(html)
+                    : parseKinoNews(html, path, sourceKind == 1);
+            Map<String, Item> unique = new LinkedHashMap<>();
+            for (Item item : parsed) {
+                if (!inMonth(item.date, year, month)) continue;
+                String key = item.date + "|" + (item.series ? "series|" : "movie|")
+                        + normalize(item.title) + "|" + item.season + "|" + item.episode;
+                if (!unique.containsKey(key)) unique.put(key, item);
+            }
+            result.items.addAll(unique.values());
+            result.items.sort((a, b) -> a.date.compareTo(b.date));
+            if (result.items.isEmpty() && parsed.isEmpty()) {
+                throw new java.io.IOException("структура календаря не распознана");
+            }
+            writeParsedCache(context, parsedKey, result);
+        } catch (Exception e) {
+            result.errors.add(sourceName + " " + path + ": " + shortError(e));
+            // If the request failed, use the last successfully parsed month if available.
+            Result stale = readParsedCache(context, parsedKey);
+            if (stale != null) {
+                stale.usedCache = true;
+                stale.errors.addAll(result.errors);
+                return stale;
             }
         }
-        result.items.addAll(unique.values());
-        result.items.sort((a, b) -> a.date.compareTo(b.date));
-        if (result.errors.isEmpty()) writeParsedCache(context, parsedKey, result);
         return result;
     }
 
@@ -113,7 +141,7 @@ final class AfishaExternalSources {
                 item.url = o.optString("url", "");
                 item.poster = o.optString("poster", "");
                 item.description = o.optString("description", "");
-                item.source = o.optString("source", "ВЫШЛО");
+                item.source = o.optString("source", "");
                 item.sourceUrl = o.optString("sourceUrl", "");
                 item.uid = o.optString("uid", "");
                 item.country = o.optString("country", "");
@@ -154,181 +182,191 @@ final class AfishaExternalSources {
 
     private interface Loader { String load() throws Exception; }
 
-    private static String cachedText(Context context, String host, String path, boolean forceRefresh, Loader loader) throws Exception {
+    private static String cachedText(Context context, String host, String path,
+                                     boolean forceRefresh, Loader loader) throws Exception {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String key = "html:" + host + ":" + path;
         String cached = prefs.getString(key, null);
-        long time = prefs.getLong(key + ":time", 0L);
-        if (!forceRefresh && cached != null && !cached.isEmpty() && System.currentTimeMillis() - time < CACHE_TTL_MS)
-            return cached;
+        long savedAt = prefs.getLong(key + ":time", 0L);
+        if (!forceRefresh && cached != null && !cached.isEmpty()
+                && System.currentTimeMillis() - savedAt < CACHE_TTL_MS) return cached;
+
         String fresh = loader.load();
         if (fresh == null || fresh.trim().isEmpty()) {
             if (cached != null && !cached.isEmpty()) return cached;
             throw new java.io.IOException("пустой HTML-ответ");
         }
-        prefs.edit().putString(key, fresh).putLong(key + ":time", System.currentTimeMillis()).apply();
+        prefs.edit().putString(key, fresh)
+                .putLong(key + ":time", System.currentTimeMillis()).apply();
         return fresh;
     }
 
-    private static boolean isCached(Context context, String host, String path) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return prefs.contains("html:" + host + ":" + path)
-                && System.currentTimeMillis() - prefs.getLong("html:" + host + ":" + path + ":time", 0L) < CACHE_TTL_MS;
-    }
-
-    private static List<Item> parseKogdaseriiPremieres(String html, String path) {
+    /**
+     * KinoNews premiere lists use detail links such as /movie_369885/verity.
+     * Date and descriptive fields are read from the nearest enclosing release row.
+     */
+    private static List<Item> parseKinoNews(String html, String path, boolean series) {
         List<Item> out = new ArrayList<>();
-        Document doc = Jsoup.parse(html, "https://" + KOGDASERII_HOST);
-        for (Element month : doc.select(".ktv-prem-month")) {
-            for (Element day : month.select(".ktv-day")) {
-                Element dateNode = day.selectFirst(".ktv-day-title");
-                if (dateNode == null) continue;
-                String date = parseRussianDate(dateNode.text());
-                if (date.isEmpty()) continue;
-                for (Element card : day.select(".ktv-item")) {
-                    Element titleNode = card.selectFirst(".ktv-title");
-                    if (titleNode == null) continue;
-                    String title = titleNode.text().trim();
-                    if (title.isEmpty()) continue;
-                    Item item = new Item();
-                    item.title = title;
-                    item.date = date;
-                    item.series = true;
-                    Element link = titleNode;
-                    item.url = link.absUrl("href");
-                    if (item.url.isEmpty()) item.url = "https://" + KOGDASERII_HOST + link.attr("href");
-                    item.source = "Когда серии";
-                    item.sourceUrl = "https://" + KOGDASERII_HOST + path;
-                    item.uid = item.url;
-                    Element image = card.selectFirst(".ktv-poster img");
-                    if (image != null) item.poster = bestImage(image);
-                    Element run = card.selectFirst(".ktv-run");
-                    if (run != null) {
-                        item.description = run.text().trim();
-                        Matcher season = Pattern.compile("(?iu)сезон\\s*(\\d+)").matcher(item.description);
-                        if (season.find()) item.season = parseInt(season.group(1));
-                        Matcher episode = Pattern.compile("(?iu)серия\\s*(\\d+)").matcher(item.description);
-                        if (episode.find()) item.episode = parseInt(episode.group(1));
-                    }
-                    Element meta = card.selectFirst(".ktv-meta:not(.ktv-run)");
-                    if (meta != null && !meta.text().trim().isEmpty()) {
-                        if (!item.description.isEmpty()) item.description += " · ";
-                        item.description += meta.text().trim();
-                    }
-                    out.add(item);
-                }
+        Document doc = Jsoup.parse(html, "https://" + KINONEWS_HOST + path);
+        Elements links = doc.select(
+                "a[href*='movie_'], a[href*='serial_'], a[href*='series_'], a[href*='tvshow_']");
+        for (Element link : links) {
+            String href = link.absUrl("href");
+            if (href.isEmpty()) continue;
+
+            Element card = nearestDateContainer(link);
+            if (card == null) continue;
+            String cardText = clean(card.text());
+            String date = parseKinoNewsDate(cardText);
+            if (date.isEmpty()) continue;
+
+            String title = clean(link.text());
+            Element image = link.selectFirst("img");
+            if (title.isEmpty() && image != null) title = clean(image.attr("alt"));
+            if (title.isEmpty()) {
+                // Some layouts put the poster and title in separate links.
+                Element heading = card.selectFirst("h1,h2,h3,h4,.title,.name");
+                if (heading != null) title = clean(heading.text());
             }
+            if (title.isEmpty() || title.length() > 180) continue;
+
+            Item item = new Item();
+            item.title = title;
+            item.date = date;
+            item.series = series;
+            item.url = href;
+            item.source = "KinoNews";
+            item.sourceUrl = "https://" + KINONEWS_HOST + path;
+            item.uid = href;
+            if (image == null) image = card.selectFirst("img");
+            if (image != null) item.poster = bestImage(image);
+
+            item.country = field(cardText, "Страна");
+            String genre = field(cardText, "Жанр");
+            String director = field(cardText, "Режиссер");
+            if (!item.country.isEmpty()) item.description = "Страна: " + item.country;
+            if (!genre.isEmpty()) item.description = append(item.description, "Жанр: " + genre);
+            if (!director.isEmpty()) item.description = append(item.description, "Режиссер: " + director);
+            out.add(item);
         }
         return out;
     }
 
-    private static String parseRussianDate(String value) {
-        Matcher matcher = Pattern.compile("(?iu)(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(20\\d{2})").matcher(value);
+    private static Element nearestDateContainer(Element link) {
+        Element current = link;
+        for (int depth = 0; current != null && depth < 8; depth++, current = current.parent()) {
+            String text = current.text();
+            if (text.length() > 2400) continue;
+            if (KINONEWS_DATE.matcher(text).find()) return current;
+        }
+        return null;
+    }
+
+    private static String parseKinoNewsDate(String text) {
+        Matcher matcher = KINONEWS_DATE.matcher(text == null ? "" : text);
         if (!matcher.find()) return "";
-        String[] months = {"января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"};
-        int month = 0;
-        String name = matcher.group(2).toLowerCase(Locale.ROOT);
-        for (int i = 0; i < months.length; i++) if (months[i].equals(name)) { month = i + 1; break; }
         int day = parseInt(matcher.group(1));
+        int month = parseInt(matcher.group(2));
         int year = parseInt(matcher.group(3));
-        if (month == 0 || day < 1 || day > 31 || year < 2000) return "";
+        if (month < 1 || month > 12 || day < 1 || day > 31) return "";
         Calendar check = Calendar.getInstance();
         check.setLenient(false);
-        try { check.set(year, month - 1, day); check.getTime(); }
-        catch (Exception invalid) { return ""; }
+        try {
+            check.clear();
+            check.set(year, month - 1, day);
+            check.getTime();
+        } catch (Exception invalid) {
+            return "";
+        }
         return String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day);
     }
 
-    private static List<Item> parseCalendar(String html, String path) {
+    /**
+     * Kogdaserii home page is the episode calendar. It shares .ktv-day,
+     * .ktv-day-title, .ktv-item, .ktv-title, .ktv-poster and .ktv-run
+     * with the saved premieres page, but is read from the home URL, not /premieres.html.
+     */
+    private static List<Item> parseKogdaseriiEpisodes(String html) {
         List<Item> out = new ArrayList<>();
-        Document doc = Jsoup.parse(html, "https://" + HOST);
-        int[] pageMonthYear = readMonthYear(doc);
-        Calendar today = Calendar.getInstance();
-        int pageMonth = pageMonthYear[0] > 0 ? pageMonthYear[0] : today.get(Calendar.MONTH) + 1;
-        int pageYear = pageMonthYear[1] > 0 ? pageMonthYear[1] : today.get(Calendar.YEAR);
-        boolean episodesPage = path.startsWith("/series/episodes");
-        boolean moviesPage = path.contains("kind=movie");
-        Elements sections = doc.select("section[data-day], [data-day-section]");
-        if (sections.isEmpty()) sections = doc.select("section:has(article a[href])");
-        for (Element section : sections) {
-            String date = sectionDate(section, pageYear, pageMonth);
+        Document doc = Jsoup.parse(html, "https://" + KOGDASERII_HOST + "/");
+        for (Element day : doc.select(".ktv-day")) {
+            Element dateNode = day.selectFirst(".ktv-day-title");
+            if (dateNode == null) continue;
+            String date = parseRussianDate(dateNode.text());
             if (date.isEmpty()) continue;
-            Elements tiles = section.select("[data-day-item]");
-            if (tiles.isEmpty()) tiles = section.select("article a[href]");
-            for (Element tile : tiles) {
-                Element link = tile.tagName().equals("a") ? tile : tile.selectFirst("article a[href]");
-                if (link == null) link = tile.selectFirst("a[href]");
-                if (link == null) continue;
-                Element image = link.selectFirst("img");
-                Element title = link.selectFirst("h3");
-                String name = title == null ? "" : title.text().trim();
-                if (name.isEmpty() && image != null) name = image.attr("alt").replaceFirst("(?iu)^постер\\s+", "").trim();
-                if (name.isEmpty()) name = link.attr("aria-label").trim();
-                if (name.isEmpty()) continue;
+
+            for (Element card : day.select(".ktv-item")) {
+                Element titleNode = card.selectFirst(".ktv-title");
+                if (titleNode == null) continue;
+                String title = clean(titleNode.text());
+                if (title.isEmpty()) continue;
+
                 Item item = new Item();
-                item.title = name;
+                item.title = title;
                 item.date = date;
-                item.series = episodesPage || !moviesPage;
-                item.url = link.absUrl("href");
-                item.sourceUrl = "https://" + HOST + path;
-                item.poster = image == null ? "" : bestImage(image);
-                Element badge = link.selectFirst("span");
-                if (badge != null) item.episode = episodeNumber(badge.text());
-                item.description = "";
-                item.uid = item.url;
+                item.series = true;
+                item.url = titleNode.absUrl("href");
+                if (item.url.isEmpty()) {
+                    Element link = card.selectFirst("a[href]");
+                    if (link != null) item.url = link.absUrl("href");
+                }
+                item.source = "Когда серии";
+                item.sourceUrl = "https://" + KOGDASERII_HOST + "/";
+                item.uid = item.url.isEmpty() ? date + "|" + title : item.url + "|" + date;
+
+                Element poster = card.selectFirst(".ktv-poster img");
+                if (poster != null) item.poster = bestImage(poster);
+
+                Element run = card.selectFirst(".ktv-run");
+                if (run != null) {
+                    item.description = clean(run.text());
+                    Matcher season = SEASON_NUMBER.matcher(item.description);
+                    if (season.find()) item.season = parseInt(season.group(1));
+                    Matcher episode = EPISODE_NUMBER.matcher(item.description);
+                    if (episode.find()) item.episode = parseInt(episode.group(1));
+                }
+                Element meta = card.selectFirst(".ktv-meta:not(.ktv-run)");
+                if (meta != null && !clean(meta.text()).isEmpty()) {
+                    item.description = append(item.description, clean(meta.text()));
+                }
+                Element status = card.selectFirst(".ktv-status,.ktv-badge,.ktv-state");
+                if (status != null && !clean(status.text()).isEmpty()) {
+                    item.description = append(item.description, clean(status.text()));
+                }
                 out.add(item);
             }
         }
         return out;
     }
 
-    private static int[] readMonthYear(Document doc) {
-        int month = 0, year = 0;
-        for (Element heading : doc.select("h1,h2")) {
-            Matcher matcher = MONTH_YEAR.matcher(heading.text());
-            if (matcher.find()) {
-                String value = matcher.group(1).toLowerCase(Locale.ROOT);
-                for (int i = 0; i < MONTHS.length; i++) {
-                    if (value.startsWith(MONTHS[i])) { month = i + 1; break; }
-                }
-                year = parseInt(matcher.group(2));
-                if (month > 0 && year > 0) return new int[]{month, year};
-            }
+    private static String parseRussianDate(String value) {
+        Matcher matcher = RUSSIAN_DATE.matcher(value == null ? "" : value);
+        if (!matcher.find()) return "";
+        String monthName = matcher.group(2).toLowerCase(Locale.ROOT);
+        int month = 0;
+        String[] names = {"января","февраля","марта","апреля","мая","июня",
+                "июля","августа","сентября","октября","ноября","декабря"};
+        for (int i = 0; i < names.length; i++) {
+            if (names[i].equals(monthName)) { month = i + 1; break; }
         }
-        return new int[]{0, 0};
-    }
-
-    private static String sectionDate(Element section, int fallbackYear, int fallbackMonth) {
-        String[] attrs = {"data-date", "datetime", "data-day", "content"};
-        for (String attr : attrs) {
-            String value = section.attr(attr).trim();
-            Matcher full = Pattern.compile("(20\\\\d{2})[-/.](\\\\d{1,2})[-/.](\\\\d{1,2})").matcher(value);
-            if (full.find()) return String.format(Locale.ROOT, "%04d-%02d-%02d",
-                    parseInt(full.group(1)), parseInt(full.group(2)), parseInt(full.group(3)));
-        }
-        for (Element dateNode : section.select("[datetime],[data-date]")) {
-            String value = dateNode.hasAttr("datetime") ? dateNode.attr("datetime") : dateNode.attr("data-date");
-            Matcher full = Pattern.compile("(20\\\\d{2})[-/.](\\\\d{1,2})[-/.](\\\\d{1,2})").matcher(value);
-            if (full.find()) return String.format(Locale.ROOT, "%04d-%02d-%02d",
-                    parseInt(full.group(1)), parseInt(full.group(2)), parseInt(full.group(3)));
-        }
-        int day = parseInt(section.attr("data-day"));
-        if (day == 0) {
-            Element number = section.selectFirst("span.text-3xl");
-            if (number == null) number = section.selectFirst("[class*=text-3xl]");
-            if (number != null) day = parseInt(number.text());
-        }
-        if (day < 1 || day > 31) return "";
+        int day = parseInt(matcher.group(1));
+        int year = parseInt(matcher.group(3));
+        if (month == 0 || day < 1 || day > 31) return "";
         Calendar check = Calendar.getInstance();
         check.setLenient(false);
-        try { check.set(fallbackYear, fallbackMonth - 1, day); check.getTime(); }
-        catch (Exception invalidDate) { return ""; }
-        return String.format(Locale.ROOT, "%04d-%02d-%02d", fallbackYear, fallbackMonth, day);
+        try {
+            check.clear();
+            check.set(year, month - 1, day);
+            check.getTime();
+        } catch (Exception invalid) {
+            return "";
+        }
+        return String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day);
     }
 
     private static String bestImage(Element image) {
-        String[] lazyAttrs = {"data-src", "data-original", "data-lazy-src", "data-image"};
-        for (String attr : lazyAttrs) {
+        String[] attrs = {"data-src", "data-original", "data-lazy-src", "data-image", "data-original-src"};
+        for (String attr : attrs) {
             String value = image.attr(attr).trim();
             if (!value.isEmpty() && !value.startsWith("data:image")) {
                 String absolute = image.absUrl(attr);
@@ -339,24 +377,56 @@ final class AfishaExternalSources {
         String best = "";
         int bestWidth = -1;
         for (String candidate : srcset.split(",")) {
-            String[] parts = candidate.trim().split("\\\\s+");
+            String[] parts = candidate.trim().split("\\s+");
             if (parts.length == 0 || parts[0].isEmpty()) continue;
             int width = parts.length > 1 && parts[1].endsWith("w")
                     ? parseInt(parts[1].substring(0, parts[1].length() - 1)) : 0;
             if (width > bestWidth) {
                 bestWidth = width;
-                try { best = new URL(new URL(image.baseUri()), parts[0]).toString(); }
-                catch (Exception ignored) { }
+                try {
+                    best = new URL(new URL(image.baseUri()), parts[0]).toString();
+                } catch (Exception ignored) { }
             }
         }
         if (!best.isEmpty()) return best;
         String src = image.absUrl("src");
+        if (src.isEmpty()) {
+            String raw = image.attr("src");
+            try { if (!raw.isEmpty()) src = new URL(new URL(image.baseUri()), raw).toString(); }
+            catch (Exception ignored) { }
+        }
         return src.startsWith("data:image") ? "" : src;
     }
 
-    private static int episodeNumber(String badge) {
-        Matcher m = Pattern.compile("(?iu)серия\\s*(\\d+)").matcher(badge);
-        return m.find() ? parseInt(m.group(1)) : 0;
+    private static String field(String text, String label) {
+        String[] labels = {"Страна", "Жанр", "Режиссер", "Режиссёр", "В главных ролях",
+                "Продолжительность", "Премьера", "Рейтинг"};
+        StringBuilder next = new StringBuilder();
+        for (String value : labels) {
+            if (!value.equalsIgnoreCase(label)) {
+                if (next.length() > 0) next.append("|");
+                next.append(Pattern.quote(value));
+            }
+        }
+        Pattern pattern = Pattern.compile("(?iu)" + Pattern.quote(label)
+                + "\\s*:\\s*(.+?)(?=\\s+(?:" + next + ")\\s*:|$)");
+        Matcher matcher = pattern.matcher(text == null ? "" : text);
+        return matcher.find() ? clean(matcher.group(1)) : "";
+    }
+
+    private static String append(String first, String second) {
+        if (second == null || second.trim().isEmpty()) return first == null ? "" : first;
+        if (first == null || first.trim().isEmpty()) return second.trim();
+        return first + " · " + second.trim();
+    }
+
+    private static String clean(String value) {
+        return value == null ? "" : value.replace('\u00a0', ' ')
+                .replaceAll("\\s+", " ").trim();
+    }
+
+    private static String normalize(String value) {
+        return clean(value).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
 
     private static boolean inMonth(String date, int year, int month) {
@@ -364,12 +434,13 @@ final class AfishaExternalSources {
     }
 
     private static int parseInt(String value) {
-        try { return Integer.parseInt(value.trim()); } catch (Exception e) { return 0; }
+        try { return Integer.parseInt(value.trim()); }
+        catch (Exception ignored) { return 0; }
     }
 
     private static String shortError(Exception e) {
         String value = e.getMessage();
         if (value == null || value.trim().isEmpty()) value = e.getClass().getSimpleName();
-        return value.length() > 100 ? value.substring(0, 100) : value;
+        return value.length() > 130 ? value.substring(0, 130) : value;
     }
 }
