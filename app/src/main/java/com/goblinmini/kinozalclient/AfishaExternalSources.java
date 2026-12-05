@@ -395,20 +395,25 @@ final class AfishaExternalSources {
     }
 
     private static String bestImage(Element image) {
-        // Prefer responsive image candidates, which usually include larger poster sizes.
-        String srcset = image.hasAttr("data-srcset") ? image.attr("data-srcset") : image.attr("srcset");
+        // Compare both responsive sets: some pages put the thumbnail in srcset
+        // and the full-size poster in data-srcset (or vice versa).
         String best = "";
         int bestWidth = -1;
-        for (String candidate : srcset.split(",")) {
-            String[] parts = candidate.trim().split("\\s+");
-            if (parts.length == 0 || parts[0].isEmpty()) continue;
-            int width = parts.length > 1 && parts[1].endsWith("w")
-                    ? parseInt(parts[1].substring(0, parts[1].length() - 1)) : 0;
-            if (width > bestWidth) {
-                bestWidth = width;
-                try {
-                    best = new URL(new URL(image.baseUri()), parts[0]).toString();
-                } catch (Exception ignored) { }
+        String[] responsiveSets = {image.attr("srcset"), image.attr("data-srcset")};
+        for (String srcset : responsiveSets) {
+            for (String candidate : srcset.split(",")) {
+                String[] parts = candidate.trim().split("\\s+");
+                if (parts.length == 0 || parts[0].isEmpty()) continue;
+                int width = parts.length > 1 && parts[1].endsWith("w")
+                        ? parseInt(parts[1].substring(0, parts[1].length() - 1))
+                        : parts.length > 1 && parts[1].endsWith("x")
+                        ? parseInt(parts[1].substring(0, parts[1].length() - 1)) * 1000 : 0;
+                if (width > bestWidth) {
+                    try {
+                        best = new URL(new URL(image.baseUri()), parts[0]).toString();
+                        bestWidth = width;
+                    } catch (Exception ignored) { }
+                }
             }
         }
         if (!best.isEmpty()) return best;
