@@ -3788,6 +3788,7 @@ public class MainActivity extends Activity {
     private void openAfisha() {
         if (!requirePlusFeature("afisha")) return;
         activateBrowseScreen();
+        heading.setText("Афиша");
         if (activeAfishaPanel != null) activeAfishaPanel.dispose();
         if (browseList == null) return;
         browseList.removeAllViews();
@@ -4429,7 +4430,7 @@ public class MainActivity extends Activity {
         labels.add("Главная (Новинки и топы)"); values.add("home");
         labels.add("Подборки"); values.add("collections");
         if (PlusAccess.hasFeature(this, "afisha")) {
-            labels.add("Афиша — Plus"); values.add("afisha");
+            labels.add("Афиша"); values.add("afisha");
         }
         labels.add("Все раздачи"); values.add("browse.php");
         labels.add("Все фильмы"); values.add("browse.php?c=1002");
