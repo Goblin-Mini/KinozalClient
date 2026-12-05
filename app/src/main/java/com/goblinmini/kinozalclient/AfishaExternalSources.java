@@ -188,7 +188,7 @@ final class AfishaExternalSources {
     }
 
     private static String bestImage(Element image) {
-        String[] lazyAttrs = {"data-src", "data-original", "data-lazy-src", "data-image", "src"};
+        String[] lazyAttrs = {"data-src", "data-original", "data-lazy-src", "data-image"};
         for (String attr : lazyAttrs) {
             String value = image.attr(attr).trim();
             if (!value.isEmpty() && !value.startsWith("data:image")) {
@@ -210,7 +210,9 @@ final class AfishaExternalSources {
                 catch (Exception ignored) { }
             }
         }
-        return best;
+        if (!best.isEmpty()) return best;
+        String src = image.absUrl("src");
+        return src.startsWith("data:image") ? "" : src;
     }
 
     private static int episodeNumber(String badge) {
