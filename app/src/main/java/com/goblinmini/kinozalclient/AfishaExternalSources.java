@@ -53,6 +53,11 @@ final class AfishaExternalSources {
         boolean usedCache;
     }
 
+    // Compatibility overload for the legacy activity; the integrated panel uses explicit source kinds.
+    static Result loadMonth(Context context, int year, int month) {
+        return loadMonth(context, year, month, 0, false);
+    }
+
     static Result loadMonth(Context context, int year, int month, int kind, boolean forceRefresh) {
         Result result = new Result();
         String path = kind == 0 ? "/?kind=movie" : kind == 1 ? "/?kind=series" : "/series/episodes";
