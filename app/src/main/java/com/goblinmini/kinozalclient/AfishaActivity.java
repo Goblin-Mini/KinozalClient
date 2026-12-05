@@ -1,0 +1,452 @@
+package com.goblinmini.kinozalclient;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Native Android TV Afisha calendar. */
+public final class AfishaActivity extends Activity {
+    private static final int BG = Color.rgb(16, 19, 23);
+    private static final int PANEL = Color.rgb(29, 34, 40);
+    private static final int GOLD = Color.rgb(238, 190, 83);
+    private static final int MUTED = Color.rgb(160, 169, 178);
+    private static final String TMDB_HOST = "api.themoviedb.org";
+    private static final String TVDB_HOST = "api4.thetvdb.com";
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService images = Executors.newFixedThreadPool(3);
+    private final List<Release> releases = new ArrayList<>();
+    private LinearLayout cards;
+    private TextView status;
+    private Spinner yearSpinner, monthSpinner;
+    private Button allButton, seriesButton, moviesButton;
+    private int selectedYear, selectedMonth, selectedFilter;
+    private int requestGeneration;
+    private String tmdbKey = "", tvdbKey = "";
+    private String tvdbToken = "";
+
+    private static final class Release {
+        String title, originalTitle, date, poster, overview, source;
+        boolean series;
+        int id;
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (!PlusAccess.hasFeature(this, "afisha")) {
+            Toast.makeText(this, "Афиша доступна в Kinozal Plus", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        String[] keys = AfishaApiSettings.load(this);
+        tmdbKey = keys[0];
+        tvdbKey = keys[1];
+        selectedYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        selectedMonth = java.util.Calendar.getInstance().get(java.util.Calendar.MONTH) + 1;
+        buildUi();
+        loadCalendar();
+    }
+
+    private int dp(float value) {
+        return (int) (value * getResources().getDisplayMetrics().density + .5f);
+    }
+
+    private GradientDrawable bg(int color, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(9));
+        if (stroke != 0) d.setStroke(dp(1), stroke);
+        return d;
+    }
+
+    private TextView label(String value, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return t;
+    }
+
+    private Button makeButton(String value) {
+        Button b = new Button(this);
+        b.setText(value);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTextColor(GOLD);
+        b.setMinWidth(0);
+        b.setMinHeight(0);
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setFocusable(true);
+        b.setBackground(bg(PANEL, 0));
+        b.setOnFocusChangeListener((v, focus) -> v.setBackground(bg(
+                focus ? Color.rgb(62, 69, 75) : PANEL, focus ? GOLD : 0)));
+        return b;
+    }
+
+    private void buildUi() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(22), dp(16), dp(22), dp(12));
+        page.setBackgroundColor(BG);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("Афиша премьер", 25, GOLD, true);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button back = makeButton("Назад");
+        header.addView(back, new LinearLayout.LayoutParams(dp(116), dp(44)));
+        back.setOnClickListener(v -> finish());
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
+
+        LinearLayout filters = new LinearLayout(this);
+        filters.setGravity(Gravity.CENTER_VERTICAL);
+        filters.setPadding(0, dp(10), 0, dp(10));
+        yearSpinner = new Spinner(this);
+        monthSpinner = new Spinner(this);
+        ArrayList<String> years = new ArrayList<>();
+        for (int y = selectedYear - 5; y <= selectedYear + 3; y++) years.add(String.valueOf(y));
+        ArrayAdapter<String> yearAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, years);
+        yearSpinner.setAdapter(yearAdapter);
+        yearSpinner.setSelection(years.indexOf(String.valueOf(selectedYear)));
+        String[] months = {"Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+                "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"};
+        monthSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, months));
+        monthSpinner.setSelection(selectedMonth - 1);
+        filters.addView(yearSpinner, new LinearLayout.LayoutParams(dp(120), dp(48)));
+        filters.addView(monthSpinner, new LinearLayout.LayoutParams(dp(160), dp(48)));
+        View gap = new View(this);
+        filters.addView(gap, new LinearLayout.LayoutParams(dp(14), 1));
+        allButton = makeButton("Все");
+        seriesButton = makeButton("Сериалы");
+        moviesButton = makeButton("Фильмы");
+        filters.addView(allButton, new LinearLayout.LayoutParams(dp(90), dp(44)));
+        filters.addView(seriesButton, new LinearLayout.LayoutParams(dp(112), dp(44)));
+        filters.addView(moviesButton, new LinearLayout.LayoutParams(dp(100), dp(44)));
+        page.addView(filters, new LinearLayout.LayoutParams(-1, dp(62)));
+
+        status = label("Загрузка афиши…", 14, MUTED, false);
+        status.setPadding(dp(4), dp(4), 0, dp(8));
+        page.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        cards = new LinearLayout(this);
+        cards.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(cards, new ScrollView.LayoutParams(-1, -2));
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        TextView attribution = label("Данные: TMDB и TheTVDB. Премьеры указаны по мировым датам релиза.",
+                11, MUTED, false);
+        attribution.setPadding(dp(3), dp(8), 0, 0);
+        page.addView(attribution);
+        setContentView(page);
+
+        yearSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                int y = Integer.parseInt(yearSpinner.getSelectedItem().toString());
+                if (y != selectedYear) { selectedYear = y; loadCalendar(); }
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
+        });
+        monthSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                if (selectedMonth != pos + 1) { selectedMonth = pos + 1; loadCalendar(); }
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
+        });
+        allButton.setOnClickListener(v -> setFilter(0));
+        seriesButton.setOnClickListener(v -> setFilter(1));
+        moviesButton.setOnClickListener(v -> setFilter(2));
+        updateFilterButtons();
+    }
+
+    private void setFilter(int value) {
+        if (selectedFilter == value) return;
+        selectedFilter = value;
+        updateFilterButtons();
+        render();
+    }
+
+    private void updateFilterButtons() {
+        Button[] buttons = {allButton, seriesButton, moviesButton};
+        for (int i = 0; i < buttons.length; i++) {
+            boolean selected = selectedFilter == i;
+            buttons[i].setTextColor(selected ? BG : GOLD);
+            buttons[i].setBackground(bg(selected ? GOLD : PANEL, selected ? GOLD : 0));
+        }
+    }
+
+    private void loadCalendar() {
+        final int generation = ++requestGeneration;
+        status.setText("Загрузка премьер за " + String.format(Locale.ROOT, "%02d.%04d", selectedMonth, selectedYear) + "…");
+        cards.removeAllViews();
+        if (tmdbKey.trim().isEmpty() && tvdbKey.trim().isEmpty()) {
+            status.setText("Добавьте API-ключ TMDB или TheTVDB в Настройки → Афиша и API.");
+            Button settings = makeButton("Как добавить ключи");
+            cards.addView(settings, new LinearLayout.LayoutParams(dp(230), dp(48)));
+            settings.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Ключи API")
+                    .setMessage("Откройте Настройки → Афиша и API, сохраните ключ TMDB или TheTVDB и вернитесь в Афишу.")
+                    .setPositiveButton("Понятно", null).show());
+            return;
+        }
+        final int year = selectedYear, month = selectedMonth;
+        worker.execute(() -> {
+            List<Release> loaded = new ArrayList<>();
+            List<String> errors = new ArrayList<>();
+            if (!tmdbKey.trim().isEmpty()) {
+                try { loaded.addAll(loadTmdb(year, month)); }
+                catch (Exception e) { errors.add("TMDB: " + friendly(e)); }
+            }
+            if (!tvdbKey.trim().isEmpty()) {
+                try { loaded.addAll(loadTvdb(year, month)); }
+                catch (Exception e) { errors.add("TheTVDB: " + friendly(e)); }
+            }
+            Collections.sort(loaded, Comparator.comparing(a -> a.date == null ? "9999" : a.date));
+            runOnUiThread(() -> {
+                if (isFinishing() || generation != requestGeneration) return;
+                releases.clear();
+                releases.addAll(dedupe(loaded));
+                if (releases.isEmpty()) {
+                    status.setText(errors.isEmpty() ? "Премьер за выбранный месяц не найдено."
+                            : "Не удалось загрузить данные. " + errors.get(0));
+                } else {
+                    status.setText("Найдено премьер: " + releases.size()
+                            + (errors.isEmpty() ? "" : " • часть источников недоступна"));
+                    render();
+                }
+            });
+        });
+    }
+
+    private List<Release> loadTmdb(int year, int month) throws Exception {
+        String from = String.format(Locale.ROOT, "%04d-%02d-01", year, month);
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(year, month - 1, 1);
+        int days = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
+        String to = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, days);
+        List<Release> result = new ArrayList<>();
+        for (int page = 1; page <= 3; page++) {
+            String query = "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false&page=" + page;
+            String moviePath = "/3/discover/movie?" + query + "&sort_by=primary_release_date.asc"
+                    + "&primary_release_date.gte=" + from + "&primary_release_date.lte=" + to;
+            JSONObject movies = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, moviePath, null, null));
+            appendTmdb(result, movies.optJSONArray("results"), false);
+            if (page >= movies.optInt("total_pages", 1)) break;
+        }
+        for (int page = 1; page <= 3; page++) {
+            String query = "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false&page=" + page;
+            String tvPath = "/3/discover/tv?" + query + "&sort_by=first_air_date.asc"
+                    + "&first_air_date.gte=" + from + "&first_air_date.lte=" + to;
+            JSONObject tv = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, tvPath, null, null));
+            appendTmdb(result, tv.optJSONArray("results"), true);
+            if (page >= tv.optInt("total_pages", 1)) break;
+        }
+        return result;
+    }
+
+    private void appendTmdb(List<Release> out, JSONArray rows, boolean series) {
+        if (rows == null) return;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            Release item = new Release();
+            item.id = row.optInt("id");
+            item.series = series;
+            item.title = row.optString(series ? "name" : "title", "").trim();
+            item.originalTitle = row.optString(series ? "original_name" : "original_title", "");
+            item.date = row.optString(series ? "first_air_date" : "release_date", "");
+            item.poster = row.optString("poster_path", "");
+            item.overview = row.optString("overview", "");
+            item.source = "TMDB";
+            if (!item.title.isEmpty() && item.date.matches("\\d{4}-\\d{2}-\\d{2}")) out.add(item);
+        }
+    }
+
+    private List<Release> loadTvdb(int year, int month) throws Exception {
+        if (tvdbToken.isEmpty()) {
+            JSONObject login = new JSONObject();
+            login.put("apikey", tvdbKey.trim());
+            JSONObject response = new JSONObject(AfishaDnsResolver.post(TVDB_HOST, "/v4/login", login.toString()));
+            tvdbToken = response.optJSONObject("data") == null ? ""
+                    : response.optJSONObject("data").optString("token", "");
+            if (tvdbToken.isEmpty()) throw new java.io.IOException("TheTVDB не выдал токен авторизации");
+        }
+        String path = "/v4/series/filter?year=" + year
+                + "&country=usa&lang=rus&sort=firstAired&sortType=asc";
+        JSONObject response = new JSONObject(AfishaDnsResolver.get(TVDB_HOST, path,
+                "Authorization", "Bearer " + tvdbToken));
+        JSONArray rows = response.optJSONArray("data");
+        List<Release> result = new ArrayList<>();
+        if (rows == null) return result;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            String date = row.optString("firstAired", "");
+            if (!date.matches("\\d{4}-\\d{2}-\\d{2}") || Integer.parseInt(date.substring(5, 7)) != month) continue;
+            Release item = new Release();
+            item.id = row.optInt("id");
+            item.series = true;
+            item.title = row.optString("name", "").trim();
+            item.originalTitle = row.optString("originalName", "");
+            item.date = date;
+            item.poster = row.optString("image", "");
+            item.source = "TheTVDB";
+            if (!item.title.isEmpty()) result.add(item);
+        }
+        return result;
+    }
+
+    private List<Release> dedupe(List<Release> input) {
+        List<Release> result = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (Release r : input) {
+            String key = (r.series ? "tv|" : "movie|") + r.date + "|" + r.title.toLowerCase(Locale.ROOT);
+            if (seen.add(key)) result.add(r);
+        }
+        return result;
+    }
+
+    private void render() {
+        cards.removeAllViews();
+        int count = 0;
+        for (Release r : releases) {
+            if (selectedFilter == 1 && !r.series) continue;
+            if (selectedFilter == 2 && r.series) continue;
+            addReleaseCard(r);
+            count++;
+        }
+        if (count == 0) {
+            TextView empty = label("Для выбранного фильтра премьер нет.", 16, MUTED, false);
+            empty.setPadding(dp(8), dp(20), dp(8), dp(20));
+            cards.addView(empty);
+        }
+    }
+
+    private void addReleaseCard(Release r) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setPadding(dp(10), dp(10), dp(10), dp(10));
+        card.setBackground(bg(PANEL, 0));
+        card.setFocusable(true);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, dp(188));
+        cp.bottomMargin = dp(9);
+        cards.addView(card, cp);
+
+        ImageView poster = new ImageView(this);
+        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        poster.setBackground(bg(Color.rgb(40, 45, 51), 0));
+        card.addView(poster, new LinearLayout.LayoutParams(dp(112), dp(168)));
+        poster.setTag(r.poster);
+        loadPoster(poster, r.poster);
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(dp(14), dp(2), dp(6), 0);
+        card.addView(info, new LinearLayout.LayoutParams(0, -1, 1f));
+        TextView date = label(formatDate(r.date), 14, GOLD, true);
+        info.addView(date);
+        TextView name = label(r.title, 18, Color.WHITE, true);
+        name.setMaxLines(2);
+        name.setPadding(0, dp(4), 0, dp(2));
+        info.addView(name);
+        TextView type = label((r.series ? "Сериал" : "Фильм") + " • " + r.source, 12, MUTED, false);
+        info.addView(type);
+        if (r.overview != null && !r.overview.trim().isEmpty()) {
+            TextView overview = label(r.overview, 12, Color.rgb(195, 201, 207), false);
+            overview.setMaxLines(3);
+            overview.setPadding(0, dp(6), 0, 0);
+            info.addView(overview);
+        } else if (r.originalTitle != null && !r.originalTitle.isEmpty()
+                && !r.originalTitle.equals(r.title)) {
+            TextView original = label(r.originalTitle, 12, MUTED, false);
+            original.setPadding(0, dp(6), 0, 0);
+            info.addView(original);
+        }
+        card.setOnFocusChangeListener((v, focus) -> v.setBackground(bg(
+                focus ? Color.rgb(49, 57, 63) : PANEL, focus ? GOLD : 0)));
+    }
+
+    private void loadPoster(ImageView view, String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        images.execute(() -> {
+            Bitmap bitmap = null;
+            try {
+                String url = path.startsWith("http") ? path : "https://image.tmdb.org/t/p/w342" + path;
+                HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+                connection.setConnectTimeout(7000);
+                connection.setReadTimeout(9000);
+                connection.setInstanceFollowRedirects(true);
+                try (InputStream in = connection.getInputStream()) { bitmap = BitmapFactory.decodeStream(in); }
+                connection.disconnect();
+            } catch (Exception ignored) { }
+            final Bitmap loaded = bitmap;
+            runOnUiThread(() -> {
+                if (loaded != null && path.equals(view.getTag())) view.setImageBitmap(loaded);
+            });
+        });
+    }
+
+    private String formatDate(String date) {
+        try {
+            Date parsed = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(date);
+            return new SimpleDateFormat("dd MMMM yyyy", new Locale("ru")).format(parsed);
+        } catch (Exception e) { return date; }
+    }
+
+    private String enc(String value) throws Exception {
+        return URLEncoder.encode(value, "UTF-8");
+    }
+
+    private String friendly(Exception e) {
+        String message = e.getMessage();
+        if (message == null || message.trim().isEmpty()) return e.getClass().getSimpleName();
+        if (message.contains("401")) return "ключ API отклонён (401)";
+        if (message.contains("429")) return "превышен лимит запросов (429)";
+        if (message.contains("Quad9")) return "ошибка DNS Quad9";
+        return message.length() > 100 ? message.substring(0, 100) : message;
+    }
+
+    @Override protected void onDestroy() {
+        worker.shutdownNow();
+        images.shutdownNow();
+        super.onDestroy();
+    }
+}
