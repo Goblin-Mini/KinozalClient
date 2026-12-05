@@ -406,6 +406,24 @@ public final class AfishaActivity extends Activity {
             }
         }
     }
+    private void appendTmdb(List<Release> out, JSONArray rows, boolean series) {
+        if (rows == null) return;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            Release item = new Release();
+            item.id = row.optInt("id");
+            item.series = series;
+            item.title = row.optString(series ? "name" : "title", "").trim();
+            item.originalTitle = row.optString(series ? "original_name" : "original_title", "");
+            item.date = row.optString(series ? "first_air_date" : "release_date", "");
+            item.poster = row.optString("poster_path", "");
+            item.backdrop = row.optString("backdrop_path", "");
+            item.overview = row.optString("overview", "");
+            item.source = "TMDB";
+            if (!series && isRussianTitle(item.title) && item.date.matches("\\d{4}-\\d{2}-\\d{2}")) out.add(item);
+        }
+    }
     private List<Release> loadTvdb(int year, int month) throws Exception {
         if (tvdbToken.isEmpty()) {
             JSONObject login = new JSONObject();
