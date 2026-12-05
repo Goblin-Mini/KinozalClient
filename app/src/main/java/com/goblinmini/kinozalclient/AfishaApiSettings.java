@@ -27,18 +27,21 @@ final class AfishaApiSettings {
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         return new String[] {
                 read(context, prefs.getString("tmdb_enc", "")),
-                read(context, prefs.getString("tvdb_enc", ""))
+                read(context, prefs.getString("tvdb_enc", "")),
+                read(context, prefs.getString("tvdb_pin_enc", ""))
         };
     }
 
-    static void save(Context context, String tmdbKey, String tvdbKey) throws Exception {
+    static void save(Context context, String tmdbKey, String tvdbKey, String tvdbPin) throws Exception {
         SharedPreferences prefs = context.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String tmdb = tmdbKey == null ? "" : tmdbKey.trim();
         String tvdb = tvdbKey == null ? "" : tvdbKey.trim();
+        String pin = tvdbPin == null ? "" : tvdbPin.trim();
         prefs.edit()
                 .putString("tmdb_enc", tmdb.isEmpty() ? "" : encrypt(tmdb))
                 .putString("tvdb_enc", tvdb.isEmpty() ? "" : encrypt(tvdb))
+                .putString("tvdb_pin_enc", pin.isEmpty() ? "" : encrypt(pin))
                 .apply();
     }
 
