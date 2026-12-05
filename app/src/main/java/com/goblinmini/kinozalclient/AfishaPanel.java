@@ -296,7 +296,7 @@ final class AfishaPanel extends LinearLayout {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(VERTICAL);
         card.setPadding(dp(3), dp(3), dp(3), dp(7));
-        card.setBackground(shape(CARD, TEAL));
+        card.setBackground(shape(CARD, accent));
         card.setFocusable(true);
         card.setFocusableInTouchMode(false);
         card.setClickable(searchListener != null);
@@ -305,20 +305,20 @@ final class AfishaPanel extends LinearLayout {
             if (searchListener != null && !query.isEmpty()) searchListener.search(query);
         });
         card.setOnFocusChangeListener((v, focused) ->
-                v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD,
-                        focused ? accent : TEAL)));
+                v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD, accent)));
         GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
         cp.width = Math.max(dp(100), widthPx - dp(7));
         cp.height = -2;
         cp.setMargins(dp(3), dp(2), dp(3), dp(6));
         grid.addView(card, cp);
 
+        int posterHeight = (int) ((widthPx - dp(16)) * 1.38f);
         FrameLayout imageFrame = new FrameLayout(activity);
         imageFrame.setBackground(shape(PANEL, 0));
         imageFrame.setClipToOutline(true);
-        card.addView(imageFrame, new LayoutParams(-1, (int) ((widthPx - dp(16)) * 1.38f)));
+        card.addView(imageFrame, new LayoutParams(-1, posterHeight));
         ImageView poster = new ImageView(activity);
-        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
         poster.setImageResource(R.drawable.kinozal_poster_placeholder);
         imageFrame.addView(poster, new FrameLayout.LayoutParams(-1, -1));
         String posterUrl = item.poster == null ? "" : item.poster.trim();
@@ -327,28 +327,47 @@ final class AfishaPanel extends LinearLayout {
         TextView name = text(item.title == null ? "" : item.title, 13, Color.WHITE, true);
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setPadding(dp(3), dp(6), dp(3), 0);
-        card.addView(name);
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        name.setPadding(dp(3), 0, dp(3), 0);
+        card.addView(name, new LayoutParams(-1, dp(36)));
 
-        if (filter == 2 && item.episodeInfo != null && !item.episodeInfo.trim().isEmpty()) {
-            TextView episode = text(item.episodeInfo, 13, accent, true);
-            episode.setMaxLines(2);
+        // Keep the same text slots on every card so cards in a row have equal height.
+        if (filter == 2) {
+            String episodeInfo = item.episodeInfo == null ? "" : item.episodeInfo.trim();
+            String[] episodeParts = episodeInfo.split("\\s+[—–-]\\s+", 2);
+            String seasonEpisode = episodeParts.length > 0 ? episodeParts[0].trim() : "";
+            String episodeTitle = episodeParts.length > 1 ? episodeParts[1].trim() : "";
+
+            TextView episode = text(seasonEpisode, 13, accent, true);
+            episode.setMaxLines(1);
             episode.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            episode.setPadding(dp(3), dp(5), dp(3), 0);
-            card.addView(episode);
-        } else if (filter == 1) {
-            TextView kind = text("Премьера сериала", 10, accent, true);
-            kind.setPadding(dp(3), dp(4), dp(3), 0);
-            card.addView(kind);
+            episode.setGravity(Gravity.CENTER_VERTICAL);
+            episode.setPadding(dp(3), 0, dp(3), 0);
+            card.addView(episode, new LayoutParams(-1, dp(22)));
+
+            TextView episodeName = text(episodeTitle, 13, TEAL, true);
+            episodeName.setMaxLines(2);
+            episodeName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            episodeName.setGravity(Gravity.TOP);
+            episodeName.setPadding(dp(3), dp(1), dp(3), 0);
+            card.addView(episodeName, new LayoutParams(-1, dp(36)));
+        } else {
+            TextView kind = text(filter == 1 ? "Премьера сериала" : "", 10, accent, true);
+            kind.setGravity(Gravity.CENTER_VERTICAL);
+            kind.setPadding(dp(3), 0, dp(3), 0);
+            card.addView(kind, new LayoutParams(-1, dp(22)));
+            View spacer = new View(activity);
+            card.addView(spacer, new LayoutParams(-1, dp(36)));
         }
 
-        if (item.description != null && !item.description.trim().isEmpty()) {
-            TextView details = text(item.description, 10, MUTED, false);
-            details.setMaxLines(3);
-            details.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            details.setPadding(dp(3), dp(4), dp(3), dp(1));
-            card.addView(details);
-        }
+        TextView details = text(item.description == null ? "" : item.description, 10, MUTED, false);
+        details.setMaxLines(3);
+        details.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        details.setGravity(Gravity.TOP);
+        details.setPadding(dp(3), dp(3), dp(3), 0);
+        card.addView(details, new LayoutParams(-1, dp(40)));
+
+        cp.height = posterHeight + dp(144);
     }
 
     private void loadPoster(ImageView view, String path, String referer) {
