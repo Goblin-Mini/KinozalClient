@@ -28,20 +28,25 @@ final class AfishaDnsResolver {
     private AfishaDnsResolver() { }
 
     static String get(String host, String pathAndQuery, String headerName, String headerValue) throws Exception {
-        return new String(requestRaw("GET", host, pathAndQuery, null, headerName, headerValue), StandardCharsets.UTF_8);
+        return new String(requestRaw("GET", host, pathAndQuery, null, headerName, headerValue, true, 4), StandardCharsets.UTF_8);
     }
 
     static byte[] getBytes(String host, String pathAndQuery) throws Exception {
-        return requestRaw("GET", host, pathAndQuery, null, null, null);
+        return requestRaw("GET", host, pathAndQuery, null, null, null, true, 4);
+    }
+
+    static byte[] getBytes(String host, String pathAndQuery, int dnsIndex) throws Exception {
+        return requestRaw("GET", host, pathAndQuery, null, null, null, false, dnsIndex);
     }
 
     static String post(String host, String path, String jsonBody) throws Exception {
-        return new String(requestRaw("POST", host, path, jsonBody, null, null), StandardCharsets.UTF_8);
+        return new String(requestRaw("POST", host, path, jsonBody, null, null, true, 4), StandardCharsets.UTF_8);
     }
 
     private static byte[] requestRaw(String method, String host, String path, String body,
-                                     String headerName, String headerValue) throws Exception {
-        List<InetAddress> addresses = resolveQuad9(host);
+                                     String headerName, String headerValue,
+                                     boolean forceQuad9, int dnsIndex) throws Exception {
+        List<InetAddress> addresses = resolve(host, forceQuad9, dnsIndex);
         Exception last = null;
         for (InetAddress address : addresses) {
             try {
@@ -52,11 +57,25 @@ final class AfishaDnsResolver {
         throw new java.io.IOException("Quad9 не вернул адрес для " + host);
     }
 
-    private static List<InetAddress> resolveQuad9(String host) throws Exception {
+    private static List<InetAddress> resolve(String host, boolean forceQuad9, int dnsIndex) throws Exception {
+        if (!forceQuad9 && dnsIndex == 0) {
+            List<InetAddress> system = new ArrayList<>();
+            java.util.Collections.addAll(system, InetAddress.getAllByName(host));
+            return system;
+        }
+        String[] servers;
+        if (forceQuad9 || dnsIndex == 4) servers = new String[]{"9.9.9.9", "149.112.112.112"};
+        else if (dnsIndex == 1) servers = new String[]{"8.8.8.8", "8.8.4.4"};
+        else if (dnsIndex == 2) servers = new String[]{"1.1.1.1", "1.0.0.1"};
+        else if (dnsIndex == 3) servers = new String[]{"77.88.8.8", "77.88.8.1"};
+        else servers = new String[]{"9.9.9.9", "149.112.112.112"};
+        return resolveWithServers(host, servers);
+    }
+
+    private static List<InetAddress> resolveWithServers(String host, String[] servers) throws Exception {
         byte[] query = makeQuery(host);
         byte[] answer = null;
         Exception last = null;
-        String[] servers = {"9.9.9.9", "149.112.112.112"};
         for (String server : servers) {
             try (DatagramSocket socket = new DatagramSocket()) {
                 socket.setSoTimeout(3500);
