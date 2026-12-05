@@ -3791,12 +3791,12 @@ public class MainActivity extends Activity {
                 .create();
         dialog.setOnShowListener(d -> {
             TextView note = new TextView(this);
-            note.setText("Для запросов к TMDB и TheTVDB всегда принудительно используется Quad9 (9.9.9.9).");
+            note.setText("Для TMDB и TheTVDB сначала используется DNS Android, затем выбранный DNS и Quad9 как резерв.");
             note.setTextColor(TEAL);
             note.setTextSize(12);
             note.setPadding(dp(20), dp(8), dp(20), dp(8));
             // Keep the DNS exception visible without changing the dialog's list.
-            dialog.setMessage("Выбранный DNS используется для остальных адресов афиши. API и постеры TMDB/TheTVDB всегда принудительно идут через Quad9 (9.9.9.9).");
+            dialog.setMessage("Для TMDB и TheTVDB сначала используется системный DNS Android. Если он недоступен, приложение пробует выбранный DNS и резервный Quad9.");
         });
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
