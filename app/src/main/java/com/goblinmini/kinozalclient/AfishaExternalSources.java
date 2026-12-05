@@ -83,7 +83,7 @@ final class AfishaExternalSources {
         }
         result.items.addAll(unique.values());
         result.items.sort((a, b) -> a.date.compareTo(b.date));
-        if (!result.items.isEmpty()) writeParsedCache(context, parsedKey, result);
+        if (result.errors.isEmpty()) writeParsedCache(context, parsedKey, result);
         return result;
     }
 
