@@ -744,6 +744,15 @@ public class MainActivity extends Activity {
         }
         String source = startupPrefs.getString("startup_source", "home");
         if ("collections".equals(source)) loadCollections();
+        else if ("afisha".equals(source)) {
+            if (PlusAccess.hasFeature(this, "afisha")) {
+                openAfisha();
+            } else {
+                // A saved Plus-only start page must never strand a non-Plus user.
+                startupPrefs.edit().putString("startup_source", "home").apply();
+                loadInitialCatalog();
+            }
+        }
         else if ("browse.php".equals(source)) load("browse.php", "Все раздачи");
         else if ("browse.php?c=1002".equals(source)) load(source, "Все фильмы");
         else if ("browse.php?c=1001".equals(source)) load(source, "Все сериалы");
@@ -3141,8 +3150,8 @@ public class MainActivity extends Activity {
         sidebar.addView(menuScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         addMenu("⌂", "Главная", () -> loadInitialCatalog());
         addMenu("▤", "Подборки", () -> loadCollections());
-        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));
         addMenu("✦", "Афиша", () -> openAfisha(), true);
+        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));
 
         Button categoriesButton = button("▦   Категории  ▾");
         categoriesButton.setText(menuIconText("▦   Категории  ▾"));
@@ -4415,17 +4424,30 @@ public class MainActivity extends Activity {
     }
 
     private void chooseStartupSource() {
-        String[] labels = {"Главная (Новинки и топы)", "Подборки", "Все раздачи", "Все фильмы",
-                "Все сериалы", "Зарубежные сериалы", "Российские сериалы"};
-        String[] values = {"home", "collections", "browse.php", "browse.php?c=1002", "browse.php?c=1001",
-                "browse.php?c=46", "browse.php?c=45"};
+        List<String> labels = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        labels.add("Главная (Новинки и топы)"); values.add("home");
+        labels.add("Подборки"); values.add("collections");
+        if (PlusAccess.hasFeature(this, "afisha")) {
+            labels.add("Афиша — Plus"); values.add("afisha");
+        }
+        labels.add("Все раздачи"); values.add("browse.php");
+        labels.add("Все фильмы"); values.add("browse.php?c=1002");
+        labels.add("Все сериалы"); values.add("browse.php?c=1001");
+        labels.add("Зарубежные сериалы"); values.add("browse.php?c=46");
+        labels.add("Российские сериалы"); values.add("browse.php?c=45");
+
+        String[] labelArray = labels.toArray(new String[0]);
+        String[] valueArray = values.toArray(new String[0]);
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("startup_source", "home");
         int selected = 0;
-        for (int i = 0; i < values.length; i++) if (values[i].equals(saved)) selected = i;
+        for (int i = 0; i < valueArray.length; i++) {
+            if (valueArray[i].equals(saved)) { selected = i; break; }
+        }
         new AlertDialog.Builder(this).setTitle("Открывать при запуске")
-                .setSingleChoiceItems(labels, selected, (d, which) -> {
+                .setSingleChoiceItems(labelArray, selected, (d, which) -> {
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putString("startup_source", values[which])
+                            .putString("startup_source", valueArray[which])
                             .putBoolean("startup_source_user_set", true).apply();
                     d.dismiss();
                     showMessage("Стартовый раздел сохранён");
