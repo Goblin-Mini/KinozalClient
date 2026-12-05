@@ -5558,7 +5558,7 @@ public class MainActivity extends Activity {
         b.setTextSize(fontSize(14));
         b.setPadding(dp(14), 0, dp(8), 0);
         final String feature = "Избранное".equals(label) ? "favorites"
-                : "Недавно смотрели".equals(label) ? "viewing_history" : null;
+                : "Недавно смотрели".equals(label) ? "viewing_history"\n                : "Афиша".equals(label) ? "afisha" : null;
         if (premium) {
             b.setTag("plus_menu_item");
             if (feature != null) registerPlusFeatureControl(b, feature);
