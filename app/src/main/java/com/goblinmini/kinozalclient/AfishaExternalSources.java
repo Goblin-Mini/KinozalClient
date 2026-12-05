@@ -51,15 +51,15 @@ final class AfishaExternalSources {
         boolean usedCache;
     }
 
-    static Result loadMonth(Context context, int year, int month) {
+    static Result loadMonth(Context context, int year, int month, int kind, boolean forceRefresh) {
         Result result = new Result();
         Map<String, Item> unique = new LinkedHashMap<>();
-        String[] paths = {"/?kind=movie", "/?kind=series", "/series/episodes?take=96"};
-        for (String path : paths) {
+        String path = kind == 0 ? "/?kind=movie" : kind == 1 ? "/?kind=series" : "/series/episodes";
+        {
             try {
-                String html = cachedText(context, path,
+                String html = cachedText(context, path, forceRefresh,
                         () -> AfishaDnsResolver.get(HOST, path, "Accept", "text/html,application/xhtml+xml"));
-                List<Item> parsed = parseCalendar(html, path, year, month);
+                List<Item> parsed = parseCalendar(html, path);
                 for (Item item : parsed) {
                     if (!inMonth(item.date, year, month)) continue;
                     String key = item.date + "|" + (item.series ? "s|" : "m|")
@@ -78,12 +78,12 @@ final class AfishaExternalSources {
 
     private interface Loader { String load() throws Exception; }
 
-    private static String cachedText(Context context, String path, Loader loader) throws Exception {
+    private static String cachedText(Context context, String path, boolean forceRefresh, Loader loader) throws Exception {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String key = "html:" + path;
         String cached = prefs.getString(key, null);
         long time = prefs.getLong(key + ":time", 0L);
-        if (cached != null && !cached.isEmpty() && System.currentTimeMillis() - time < CACHE_TTL_MS)
+        if (!forceRefresh && cached != null && !cached.isEmpty() && System.currentTimeMillis() - time < CACHE_TTL_MS)
             return cached;
         String fresh = loader.load();
         if (fresh == null || fresh.trim().isEmpty()) {
@@ -100,26 +100,25 @@ final class AfishaExternalSources {
                 && System.currentTimeMillis() - prefs.getLong("html:" + path + ":time", 0L) < CACHE_TTL_MS;
     }
 
-    private static List<Item> parseCalendar(String html, String path, int year, int month) {
+    private static List<Item> parseCalendar(String html, String path) {
         List<Item> out = new ArrayList<>();
         Document doc = Jsoup.parse(html, "https://" + HOST);
         int[] pageMonthYear = readMonthYear(doc);
-        int pageMonth = pageMonthYear[0] > 0 ? pageMonthYear[0] : month;
-        int pageYear = pageMonthYear[1] > 0 ? pageMonthYear[1] : year;
+        Calendar today = Calendar.getInstance();
+        int pageMonth = pageMonthYear[0] > 0 ? pageMonthYear[0] : today.get(Calendar.MONTH) + 1;
+        int pageYear = pageMonthYear[1] > 0 ? pageMonthYear[1] : today.get(Calendar.YEAR);
         boolean episodesPage = path.startsWith("/series/episodes");
         boolean moviesPage = path.contains("kind=movie");
-        for (Element section : doc.select("section[data-day]")) {
-            Element number = section.selectFirst("span.text-3xl");
-            if (number == null) continue;
-            int day = parseInt(number.text());
-            if (day < 1 || day > 31) continue;
-            Calendar check = Calendar.getInstance();
-            check.setLenient(false);
-            try { check.set(pageYear, pageMonth - 1, day); check.getTime(); }
-            catch (Exception invalidDate) { continue; }
-            String date = String.format(Locale.ROOT, "%04d-%02d-%02d", pageYear, pageMonth, day);
-            for (Element tile : section.select("[data-day-item]")) {
-                Element link = tile.selectFirst("article a[href]");
+        Elements sections = doc.select("section[data-day], [data-day-section]");
+        if (sections.isEmpty()) sections = doc.select("section:has(article a[href])");
+        for (Element section : sections) {
+            String date = sectionDate(section, pageYear, pageMonth);
+            if (date.isEmpty()) continue;
+            Elements tiles = section.select("[data-day-item]");
+            if (tiles.isEmpty()) tiles = section.select("article a[href]");
+            for (Element tile : tiles) {
+                Element link = tile.tagName().equals("a") ? tile : tile.selectFirst("article a[href]");
+                if (link == null) link = tile.selectFirst("a[href]");
                 if (link == null) continue;
                 Element image = link.selectFirst("img");
                 Element title = link.selectFirst("h3");
@@ -160,27 +159,58 @@ final class AfishaExternalSources {
         return new int[]{0, 0};
     }
 
-    private static String bestImage(Element image) {
-        String src = image.absUrl("src");
-        String srcset = image.attr("srcset");
-        if (!srcset.isEmpty()) {
-            String best = "";
-            int bestWidth = -1;
-            for (String candidate : srcset.split(",")) {
-                String[] parts = candidate.trim().split("\\s+");
-                if (parts.length == 0) continue;
-                int width = parts.length > 1 && parts[1].endsWith("w")
-                        ? parseInt(parts[1].substring(0, parts[1].length() - 1)) : 0;
-                if (width > bestWidth) {
-                    bestWidth = width;
-                    best = parts[0].startsWith("http") ? parts[0] : image.absUrl("src");
-                }
-            }
-            if (!best.isEmpty()) return best;
+    private static String sectionDate(Element section, int fallbackYear, int fallbackMonth) {
+        String[] attrs = {"data-date", "datetime", "data-day", "content"};
+        for (String attr : attrs) {
+            String value = section.attr(attr).trim();
+            Matcher full = Pattern.compile("(20\\\\d{2})[-/.](\\\\d{1,2})[-/.](\\\\d{1,2})").matcher(value);
+            if (full.find()) return String.format(Locale.ROOT, "%04d-%02d-%02d",
+                    parseInt(full.group(1)), parseInt(full.group(2)), parseInt(full.group(3)));
         }
-        if (!src.isEmpty()) return src;
-        String lazy = image.absUrl("data-src");
-        return lazy;
+        for (Element dateNode : section.select("[datetime],[data-date]")) {
+            String value = dateNode.hasAttr("datetime") ? dateNode.attr("datetime") : dateNode.attr("data-date");
+            Matcher full = Pattern.compile("(20\\\\d{2})[-/.](\\\\d{1,2})[-/.](\\\\d{1,2})").matcher(value);
+            if (full.find()) return String.format(Locale.ROOT, "%04d-%02d-%02d",
+                    parseInt(full.group(1)), parseInt(full.group(2)), parseInt(full.group(3)));
+        }
+        int day = parseInt(section.attr("data-day"));
+        if (day == 0) {
+            Element number = section.selectFirst("span.text-3xl");
+            if (number == null) number = section.selectFirst("[class*=text-3xl]");
+            if (number != null) day = parseInt(number.text());
+        }
+        if (day < 1 || day > 31) return "";
+        Calendar check = Calendar.getInstance();
+        check.setLenient(false);
+        try { check.set(fallbackYear, fallbackMonth - 1, day); check.getTime(); }
+        catch (Exception invalidDate) { return ""; }
+        return String.format(Locale.ROOT, "%04d-%02d-%02d", fallbackYear, fallbackMonth, day);
+    }
+
+    private static String bestImage(Element image) {
+        String[] lazyAttrs = {"data-src", "data-original", "data-lazy-src", "data-image", "src"};
+        for (String attr : lazyAttrs) {
+            String value = image.attr(attr).trim();
+            if (!value.isEmpty() && !value.startsWith("data:image")) {
+                String absolute = image.absUrl(attr);
+                if (!absolute.isEmpty()) return absolute;
+            }
+        }
+        String srcset = image.hasAttr("data-srcset") ? image.attr("data-srcset") : image.attr("srcset");
+        String best = "";
+        int bestWidth = -1;
+        for (String candidate : srcset.split(",")) {
+            String[] parts = candidate.trim().split("\\\\s+");
+            if (parts.length == 0 || parts[0].isEmpty()) continue;
+            int width = parts.length > 1 && parts[1].endsWith("w")
+                    ? parseInt(parts[1].substring(0, parts[1].length() - 1)) : 0;
+            if (width > bestWidth) {
+                bestWidth = width;
+                try { best = new URL(new URL(image.baseUri()), parts[0]).toString(); }
+                catch (Exception ignored) { }
+            }
+        }
+        return best;
     }
 
     private static int episodeNumber(String badge) {
