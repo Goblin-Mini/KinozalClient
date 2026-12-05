@@ -314,7 +314,10 @@ public final class AfishaActivity extends Activity {
                 if (selectedDay > 0) {
                     String selectedDate = String.format(Locale.ROOT, "%04d-%02d-%02d",
                             selectedYear, selectedMonth, selectedDay);
-                    releases.removeIf(item -> !selectedDate.equals(item.date));
+                    java.util.Iterator<Release> dateIterator = releases.iterator();
+                    while (dateIterator.hasNext()) {
+                        if (!selectedDate.equals(dateIterator.next().date)) dateIterator.remove();
+                    }
                 }
                 if (releases.isEmpty()) {
                     status.setText(errors.isEmpty() ? "Премьер за выбранный месяц не найдено."
