@@ -93,7 +93,7 @@ final class AfishaExternalSources {
         // KinoNews contributes film and season premiere metadata. It does not
         // replace the episode calendar from ВЫШЛО.
         String suffix = String.format(Locale.ROOT, "%04d/%02d/", year, month);
-        String[] pages = {"/premiers/" + suffix, "/premiers_serials/" + suffix};
+        String[] pages = {"/premiers/", "/premiers_serials/"};
         for (String path : pages) {
             try {
                 String html = cachedText(context, "html:" + path,
@@ -202,8 +202,7 @@ final class AfishaExternalSources {
             String href = anchor.absUrl("href");
             String title = anchor.text().trim();
             if (title.length() < 2 || href.isEmpty()) continue;
-            if (!(href.contains("/movie/") || href.contains("/serial/") || href.contains("/film/")))
-                continue;
+            if (href.contains("/premiers") || href.contains("/news/") || href.contains("/person/")) continue;
             Element block = anchor;
             for (int i = 0; i < 5 && block.parent() != null; i++) {
                 if (DATE.matcher(block.parent().text()).find()) { block = block.parent(); break; }
