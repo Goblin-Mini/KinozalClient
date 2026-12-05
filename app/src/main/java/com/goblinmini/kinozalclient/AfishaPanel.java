@@ -267,11 +267,11 @@ final class AfishaPanel extends LinearLayout {
         dateCol.setOrientation(VERTICAL);
         dateCol.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         row.addView(dateCol, new LayoutParams(dp(68), -2));
-        dateCol.addView(text(new SimpleDateFormat("EEE", new Locale("ru")).format(date.getTime()), 10, MUTED, true));
-        TextView day = text(String.valueOf(date.get(Calendar.DAY_OF_MONTH)), 30, Color.WHITE, true);
+        dateCol.addView(text(new SimpleDateFormat("EEE", new Locale("ru")).format(date.getTime()), 10, RED, true));
+        TextView day = text(String.valueOf(date.get(Calendar.DAY_OF_MONTH)), 30, RED, true);
         day.setPadding(0, dp(2), 0, 0);
         dateCol.addView(day);
-        dateCol.addView(text(monthShort(date.get(Calendar.MONTH)), 10, MUTED, true));
+        dateCol.addView(text(monthShort(date.get(Calendar.MONTH)), 10, RED, true));
 
         int availablePx = Math.max(dp(180), content.getWidth() - dp(76));
         int columns = Math.max(2, Math.min(5, availablePx / dp(190)));
@@ -324,26 +324,29 @@ final class AfishaPanel extends LinearLayout {
         String posterUrl = item.poster == null ? "" : item.poster.trim();
         if (!posterUrl.isEmpty()) loadPoster(poster, posterUrl, item.sourceUrl);
 
-        if (filter == 2 && item.episode > 0) {
-            TextView episode = text("Серия " + item.episode, 10, accent, true);
-            episode.setPadding(dp(2), dp(4), dp(2), dp(1));
+        TextView name = text(item.title == null ? "" : item.title, 13, Color.WHITE, true);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(dp(3), dp(6), dp(3), 0);
+        card.addView(name);
+
+        if (filter == 2 && item.episodeInfo != null && !item.episodeInfo.trim().isEmpty()) {
+            TextView episode = text(item.episodeInfo, 13, accent, true);
+            episode.setMaxLines(2);
+            episode.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            episode.setPadding(dp(3), dp(5), dp(3), 0);
             card.addView(episode);
-        } else if (filter != 0) {
-            TextView kind = text(filter == 1 ? "Премьера сериала" : "Дата серии", 10, MUTED, true);
-            kind.setPadding(dp(2), dp(4), dp(2), dp(1));
+        } else if (filter == 1) {
+            TextView kind = text("Премьера сериала", 10, accent, true);
+            kind.setPadding(dp(3), dp(4), dp(3), 0);
             card.addView(kind);
         }
 
-        TextView name = text(item.title == null ? "" : item.title, 12, Color.WHITE, true);
-        name.setMaxLines(2);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setPadding(dp(2), dp(4), dp(2), 0);
-        card.addView(name);
         if (item.description != null && !item.description.trim().isEmpty()) {
-            TextView details = text(item.description, 9, MUTED, false);
+            TextView details = text(item.description, 10, MUTED, false);
             details.setMaxLines(3);
             details.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            details.setPadding(dp(2), dp(3), dp(2), 0);
+            details.setPadding(dp(3), dp(4), dp(3), dp(1));
             card.addView(details);
         }
     }
