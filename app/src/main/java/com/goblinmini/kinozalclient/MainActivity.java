@@ -3912,7 +3912,8 @@ public class MainActivity extends Activity {
 
         addSettingsAction(right, "Цвет акцента", () -> showAccentPicker());
         addSettingsAction(right, "TorrServe", () -> showTorrServeSettings());
-        addSettingsAction(right, "Афиша и API", () -> showAfishaApiSettings());\n        addSettingsAction(right, "DNS приложения", () -> showAfishaDnsSettings());
+        addSettingsAction(right, "Афиша и API", () -> showAfishaApiSettings());
+        addSettingsAction(right, "DNS приложения", () -> showAfishaDnsSettings());
         Button backupAction = addSettingsAction(right, "Резервная копия", () -> {
             if (!requirePlusFeature("backup")) return;
             new AlertDialog.Builder(this)
