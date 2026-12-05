@@ -398,8 +398,7 @@ final class AfishaPanel extends LinearLayout {
                             out.write(buffer, 0, n);
                         }
                         byte[] bytes = out.toByteArray();
-                        if (bytes.length > 0 && BitmapFactory.decodeByteArray(bytes, 0, bytes.length) != null)
-                            return bytes;
+                        if (bytes.length > 0 && isImageBytes(bytes)) return bytes;
                         throw new java.io.IOException("Ответ не является изображением");
                     }
                 }
@@ -421,14 +420,20 @@ final class AfishaPanel extends LinearLayout {
         try {
             URL url = new URL(path);
             byte[] bytes = AfishaDnsResolver.getBytes(url.getHost(), url.getFile());
-            if (bytes.length > 0 && BitmapFactory.decodeByteArray(bytes, 0, bytes.length) != null)
-                return bytes;
+            if (bytes.length > 0 && isImageBytes(bytes)) return bytes;
         } catch (Exception fallback) {
             if (last != null) fallback.addSuppressed(last);
             throw fallback;
         }
         if (last != null) throw last;
         throw new java.io.IOException("Не удалось загрузить постер");
+    }
+
+    private boolean isImageBytes(byte[] bytes) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        return options.outWidth > 0 && options.outHeight > 0;
     }
 
     private File posterCacheFile(String url) {
