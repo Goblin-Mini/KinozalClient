@@ -62,6 +62,7 @@ final class AfishaExternalSources {
         boolean series;
         int season;
         int episode;
+        String episodeInfo = "";
     }
 
     static final class Result {
@@ -82,7 +83,7 @@ final class AfishaExternalSources {
         final String path = sourceKind == 0 ? MOVIES_PATH
                 : sourceKind == 1 ? SERIES_PATH : EPISODES_PATH;
         final String sourceName = sourceKind == 2 ? "Когда серии" : "KinoNews";
-        final String parsedKey = "parsed:v2:" + sourceKind + ":" + year + ":" + month;
+        final String parsedKey = "parsed:v3:" + sourceKind + ":" + year + ":" + month;
 
         if (!forceRefresh) {
             Result cached = readParsedCache(context, parsedKey);
@@ -148,6 +149,7 @@ final class AfishaExternalSources {
                 item.series = o.optBoolean("series", false);
                 item.season = o.optInt("season", 0);
                 item.episode = o.optInt("episode", 0);
+                item.episodeInfo = o.optString("episodeInfo", "");
                 result.items.add(item);
             }
             return result;
@@ -173,6 +175,7 @@ final class AfishaExternalSources {
                 o.put("series", item.series);
                 o.put("season", item.season);
                 o.put("episode", item.episode);
+                o.put("episodeInfo", item.episodeInfo);
                 array.put(o);
             }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -210,9 +213,10 @@ final class AfishaExternalSources {
         Document doc = Jsoup.parse(html, "https://" + KINONEWS_HOST + path);
         Elements links = doc.select(
                 "a[href*='movie_'], a[href*='serial_'], a[href*='series_'], a[href*='tvshow_']");
+        java.util.Set<String> seenUrls = new java.util.HashSet<>();
         for (Element link : links) {
             String href = link.absUrl("href");
-            if (href.isEmpty()) continue;
+            if (href.isEmpty() || seenUrls.contains(href)) continue;
 
             Element card = nearestDateContainer(link);
             if (card == null) continue;
@@ -221,6 +225,8 @@ final class AfishaExternalSources {
             if (date.isEmpty()) continue;
 
             String title = clean(link.text());
+            // Poster-caption links are not separate premiere records.
+            if (title.matches("(?iu)^постер\\s+к\\s+.*")) title = "";
             if (isGenericImageLabel(title)) title = "";
             Element image = link.selectFirst("img");
             if (title.isEmpty() && image != null) {
@@ -244,6 +250,7 @@ final class AfishaExternalSources {
                 if (heading != null) title = clean(heading.text());
             }
             if (title.isEmpty() || title.length() > 180) continue;
+            if (title.matches("(?iu)^постер\\s+к\\s+.*")) continue;
 
             Item item = new Item();
             item.title = title;
@@ -253,6 +260,7 @@ final class AfishaExternalSources {
             item.source = "KinoNews";
             item.sourceUrl = "https://" + KINONEWS_HOST + path;
             item.uid = href;
+            seenUrls.add(href);
             if (image == null) image = card.selectFirst("img");
             if (image != null) item.poster = bestImage(image);
 
@@ -341,10 +349,10 @@ final class AfishaExternalSources {
 
                 Element run = card.selectFirst(".ktv-run");
                 if (run != null) {
-                    item.description = clean(run.text());
-                    Matcher season = SEASON_NUMBER.matcher(item.description);
+                    item.episodeInfo = clean(run.text());
+                    Matcher season = SEASON_NUMBER.matcher(item.episodeInfo);
                     if (season.find()) item.season = parseInt(season.group(1));
-                    Matcher episode = EPISODE_NUMBER.matcher(item.description);
+                    Matcher episode = EPISODE_NUMBER.matcher(item.episodeInfo);
                     if (episode.find()) item.episode = parseInt(episode.group(1));
                 }
                 Element meta = card.selectFirst(".ktv-meta:not(.ktv-run)");
@@ -387,14 +395,7 @@ final class AfishaExternalSources {
     }
 
     private static String bestImage(Element image) {
-        String[] attrs = {"data-src", "data-original", "data-lazy-src", "data-image", "data-original-src"};
-        for (String attr : attrs) {
-            String value = image.attr(attr).trim();
-            if (!value.isEmpty() && !value.startsWith("data:image")) {
-                String absolute = image.absUrl(attr);
-                if (!absolute.isEmpty()) return absolute;
-            }
-        }
+        // Prefer responsive image candidates, which usually include larger poster sizes.
         String srcset = image.hasAttr("data-srcset") ? image.attr("data-srcset") : image.attr("srcset");
         String best = "";
         int bestWidth = -1;
@@ -411,6 +412,17 @@ final class AfishaExternalSources {
             }
         }
         if (!best.isEmpty()) return best;
+        String[] attrs = {"data-original", "data-original-src", "data-full", "data-large",
+                "data-zoom-image", "data-image", "data-lazy-src", "data-src"};
+        for (String attr : attrs) {
+            String value = image.attr(attr).trim();
+            if (!value.isEmpty() && !value.startsWith("data:image")) {
+                String absolute = image.absUrl(attr);
+                if (!absolute.isEmpty()) return absolute;
+                try { return new URL(new URL(image.baseUri()), value).toString(); }
+                catch (Exception ignored) { }
+            }
+        }
         String src = image.absUrl("src");
         if (src.isEmpty()) {
             String raw = image.attr("src");
