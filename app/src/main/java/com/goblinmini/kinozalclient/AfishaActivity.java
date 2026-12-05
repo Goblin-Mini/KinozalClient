@@ -345,7 +345,7 @@ public final class AfishaActivity extends Activity {
             appendTmdb(result, movies.optJSONArray("results"), false);
             if (page >= movies.optInt("total_pages", 1)) break;
         }
-        for (int page = 1; page <= 3; page++) {
+        for (int page = 1; page <= 10; page++) {
             String query = "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false&page=" + page;
             String tvPath = "/3/discover/tv?" + query + "&sort_by=first_air_date.asc"
                     + "&first_air_date.gte=" + from + "&first_air_date.lte=" + to;
