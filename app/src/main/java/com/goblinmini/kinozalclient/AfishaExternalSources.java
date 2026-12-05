@@ -70,7 +70,7 @@ final class AfishaExternalSources {
                 "/calendar/episodes/turetskie.ics",
                 "/calendar/episodes/koreyskie.ics",
                 "/calendar/episodes/kitayskie.ics",
-                "/calendar/episodes/anime.ics"
+                "/calendar/episodes/yaponskie.ics"
         };
         for (String path : feeds) {
             try {
@@ -178,7 +178,7 @@ final class AfishaExternalSources {
         item.url = event.optString("URL", "");
         item.description = event.optString("DESCRIPTION", "");
         item.uid = event.optString("UID", "");
-        item.source = "ВЫШЛО";
+        item.source = "ВЫШЛО";\n        item.sourceUrl = "https://vyshlo.ru" + path;
         item.series = path.contains("/episodes/") || path.contains("series.ics");
         Matcher se = S_E.matcher(summary + " " + item.description);
         if (se.find()) { item.season = parseInt(se.group(1)); item.episode = parseInt(se.group(2)); }
