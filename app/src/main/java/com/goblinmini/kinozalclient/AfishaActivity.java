@@ -57,7 +57,7 @@ public final class AfishaActivity extends Activity {
     private Button allButton, seriesButton, moviesButton;
     private int selectedYear, selectedMonth, selectedFilter;
     private int requestGeneration;
-    private String tmdbKey = "", tvdbKey = "";
+    private String tmdbKey = "", tvdbKey = "", tvdbPin = "";
     private String tvdbToken = "";
 
     private static final class Release {
@@ -76,6 +76,7 @@ public final class AfishaActivity extends Activity {
         String[] keys = AfishaApiSettings.load(this);
         tmdbKey = keys[0];
         tvdbKey = keys[1];
+        tvdbPin = keys.length > 2 ? keys[2] : "";
         selectedYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
         selectedMonth = java.util.Calendar.getInstance().get(java.util.Calendar.MONTH) + 1;
         buildUi();
@@ -304,6 +305,7 @@ public final class AfishaActivity extends Activity {
         if (tvdbToken.isEmpty()) {
             JSONObject login = new JSONObject();
             login.put("apikey", tvdbKey.trim());
+            if (!tvdbPin.trim().isEmpty()) login.put("pin", tvdbPin.trim());
             JSONObject response = new JSONObject(AfishaDnsResolver.post(TVDB_HOST, "/v4/login", login.toString()));
             tvdbToken = response.optJSONObject("data") == null ? ""
                     : response.optJSONObject("data").optString("token", "");
