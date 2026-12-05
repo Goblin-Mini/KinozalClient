@@ -3782,7 +3782,11 @@ public class MainActivity extends Activity {
         if (activeAfishaPanel != null) activeAfishaPanel.dispose();
         if (browseList == null) return;
         browseList.removeAllViews();
-        activeAfishaPanel = new AfishaPanel(this);
+        activeAfishaPanel = new AfishaPanel(this, query -> {
+            if (search == null) return;
+            search.setText(query);
+            submitSearch();
+        });
         browseList.addView(activeAfishaPanel,
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
