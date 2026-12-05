@@ -45,6 +45,7 @@ final class AfishaExternalSources {
         String poster = "";
         String description = "";
         String source = "";
+        String sourceUrl = "";
         String uid = "";
         String country = "";
         boolean series;
