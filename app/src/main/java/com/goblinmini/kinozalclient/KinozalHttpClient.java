@@ -41,6 +41,8 @@ public final class KinozalHttpClient {
     private String baseUrl;
     private volatile String userAgent;
     private volatile java.net.Proxy networkProxy = java.net.Proxy.NO_PROXY;
+    private final CloudflareChallengeController cloudflareChallengeController =
+            new CloudflareChallengeController();
 
     public KinozalHttpClient(Context context, String mirror) {
         this.context = context.getApplicationContext();
@@ -69,6 +71,15 @@ public final class KinozalHttpClient {
     }
 
     public String getUserAgent() { return userAgent; }
+
+    /** Register the UI callback for native HTTP Cloudflare challenges. */
+    public void setCloudflareChallengeListener(CloudflareChallengeController.Listener listener) {
+        cloudflareChallengeController.setListener(listener);
+    }
+
+    public CloudflareChallengeController getCloudflareChallengeController() {
+        return cloudflareChallengeController;
+    }
 
     /** Route native HTTP requests through the app-owned local SOCKS5 bridge. */
     public void setProxy(java.net.Proxy proxy) {
@@ -215,6 +226,9 @@ public final class KinozalHttpClient {
             }
             int code = connection.getResponseCode();
             cookies.put(uri, connection.getHeaderFields());
+            String cfMitigated = connection.getHeaderField("cf-mitigated");
+            String serverHeader = connection.getHeaderField("Server");
+            String cfRay = connection.getHeaderField("cf-ray");
             String location = connection.getHeaderField("Location");
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 connection.disconnect();
@@ -223,7 +237,12 @@ public final class KinozalHttpClient {
                 continue;
             }
             if (code < 200 || code >= 300) {
+                InputStream error = connection.getErrorStream();
+                String errorBody = error == null ? "" : readAll(error, connection.getContentType());
                 connection.disconnect();
+                if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, errorBody)) {
+                    throw new CloudflareChallengeException(current, code);
+                }
                 throw new java.io.IOException("HTTP " + code + " при загрузке файла");
             }
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -283,6 +302,9 @@ public final class KinozalHttpClient {
             }
             int code = connection.getResponseCode();
             cookies.put(uri, connection.getHeaderFields());
+            String cfMitigated = connection.getHeaderField("cf-mitigated");
+            String serverHeader = connection.getHeaderField("Server");
+            String cfRay = connection.getHeaderField("cf-ray");
             String location = connection.getHeaderField("Location");
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 connection.disconnect();
@@ -295,6 +317,9 @@ public final class KinozalHttpClient {
             InputStream input = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String body = input == null ? "" : readAll(input, connection.getContentType());
             connection.disconnect();
+            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, body)) {
+                throw new CloudflareChallengeException(current, code);
+            }
             if (code < 200 || code >= 300) {
                 throw new java.io.IOException("HTTP " + code + ": "
                         + body.replaceAll("\\s+", " ").trim().substring(0,
@@ -354,9 +379,15 @@ public final class KinozalHttpClient {
                 continue;
             }
             String retryAfterHeader = connection.getHeaderField("Retry-After");
+            String cfMitigated = connection.getHeaderField("cf-mitigated");
+            String serverHeader = connection.getHeaderField("Server");
+            String cfRay = connection.getHeaderField("cf-ray");
             InputStream input = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String result = input == null ? "" : readAll(input, connection.getContentType());
             connection.disconnect();
+            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, result)) {
+                throw new CloudflareChallengeException(current, code);
+            }
             if (code == 429) {
                 String retryAfter = retryAfterHeader;
                 String wait = (retryAfter == null || retryAfter.trim().isEmpty())
@@ -387,6 +418,25 @@ public final class KinozalHttpClient {
             return result;
         }
         throw new java.io.IOException("Не удалось выполнить запрос к Kinozal");
+    }
+
+    /**
+     * TrackScout-style response gate for native requests. Do not classify an
+     * ordinary 403 as Cloudflare: require Cloudflare's challenge header or
+     * its server marker together with known challenge-page content.
+     */
+    private boolean reportCloudflareChallenge(String url, int statusCode,
+            String mitigated, String server, String ray, String body) {
+        if (statusCode != 403 && statusCode != 503) return false;
+        String lower = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
+        boolean explicitChallenge = "challenge".equalsIgnoreCase(mitigated);
+        boolean cloudflarePage = server != null && server.toLowerCase(java.util.Locale.ROOT).contains("cloudflare")
+                && (lower.contains("_cf_chl_opt") || lower.contains("cf-chl-")
+                    || lower.contains("challenge-platform") || lower.contains("just a moment")
+                    || lower.contains("checking your browser"));
+        if (!explicitChallenge && !cloudflarePage) return false;
+        cloudflareChallengeController.report(url, statusCode, ray);
+        return true;
     }
 
     private boolean isLoginPage(String html) {
