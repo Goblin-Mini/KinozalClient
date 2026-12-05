@@ -24,8 +24,6 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -250,7 +248,7 @@ public final class AfishaActivity extends Activity {
                 try { loaded.addAll(loadTvdb(year, month)); }
                 catch (Exception e) { errors.add("TheTVDB: " + friendly(e)); }
             }
-            Collections.sort(loaded, Comparator.comparing(a -> a.date == null ? "9999" : a.date));
+            Collections.sort(loaded, Comparator.comparing((Release item) -> item.date == null ? "9999" : item.date));
             runOnUiThread(() -> {
                 if (isFinishing() || generation != requestGeneration) return;
                 releases.clear();
