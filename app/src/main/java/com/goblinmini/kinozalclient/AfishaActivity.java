@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** Native Android TV Afisha calendar. */
 public final class AfishaActivity extends Activity {
@@ -348,19 +349,41 @@ public final class AfishaActivity extends Activity {
             appendTmdb(result, movies.optJSONArray("results"), false);
             if (page >= movies.optInt("total_pages", 1)) break;
         }
-        int resolvedShows = 0;
-        for (int page = 1; page <= 10 && resolvedShows < 40; page++) {
+        // Resolve candidate series concurrently. Previously every show and every
+        // season was requested serially, making a busy month take several minutes.
+        List<JSONObject> candidates = new ArrayList<>();
+        for (int page = 1; page <= 10 && candidates.size() < 40; page++) {
             String tvPath = "/3/discover/tv?" + query + "&page=" + page
                     + "&sort_by=first_air_date.asc&air_date.gte=" + from + "&air_date.lte=" + to;
             JSONObject tv = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, tvPath, null, null));
             JSONArray rows = tv.optJSONArray("results");
-            if (rows != null) for (int i = 0; i < rows.length() && resolvedShows < 40; i++) {
+            if (rows != null) for (int i = 0; i < rows.length() && candidates.size() < 40; i++) {
                 JSONObject row = rows.optJSONObject(i);
-                if (row == null || row.optInt("id") <= 0 || !isRussianTitle(row.optString("name", ""))) continue;
-                appendTmdbEpisodes(result, row, from, to, year, query);
-                resolvedShows++;
+                if (row != null && row.optInt("id") > 0 && isRussianTitle(row.optString("name", ""))) {
+                    candidates.add(row);
+                }
             }
             if (page >= tv.optInt("total_pages", 1)) break;
+        }
+        ExecutorService showWorkers = Executors.newFixedThreadPool(6);
+        try {
+            List<Future<List<Release>>> tasks = new ArrayList<>();
+            for (JSONObject candidate : candidates) {
+                tasks.add(showWorkers.submit(() -> {
+                    List<Release> showReleases = new ArrayList<>();
+                    appendTmdbEpisodes(showReleases, candidate, from, to, year, query);
+                    return showReleases;
+                }));
+            }
+            for (Future<List<Release>> task : tasks) {
+                try {
+                    result.addAll(task.get());
+                } catch (Exception ignored) {
+                    // One unavailable series must not cancel the rest of the calendar.
+                }
+            }
+        } finally {
+            showWorkers.shutdownNow();
         }
         return result;
     }
