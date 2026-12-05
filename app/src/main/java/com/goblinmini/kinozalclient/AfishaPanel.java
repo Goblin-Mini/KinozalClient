@@ -46,7 +46,7 @@ final class AfishaPanel extends LinearLayout {
         @Override protected int sizeOf(String key, Bitmap value) { return Math.max(1, value.getByteCount() / 1024); }
     };
 
-    private final Activity activity;
+    private final Activity activity;\n    interface SearchListener { void search(String query); }\n    private final SearchListener searchListener;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService images = Executors.newFixedThreadPool(5);
     private final List<AfishaExternalSources.Item> items = new ArrayList<>();
@@ -201,7 +201,8 @@ final class AfishaPanel extends LinearLayout {
     private void load(boolean forceRefresh) {
         final int request = ++generation;
         final int year = selectedYear, month = selectedMonth, kind = filter;
-        status.setText(forceRefresh ? "Обновление с ВЫШЛО…" : "Загрузка с ВЫШЛО…");
+        String provider = kind == 1 ? "Когда серии" : "ВЫШЛО";
+        status.setText((forceRefresh ? "Обновление с " : "Загрузка с ") + provider + "…");
         content.removeAllViews();
         worker.execute(() -> {
             AfishaExternalSources.Result result =
@@ -290,7 +291,16 @@ final class AfishaPanel extends LinearLayout {
         card.setOrientation(VERTICAL);
         card.setPadding(dp(3), dp(3), dp(3), dp(7));
         card.setBackground(shape(CARD, TEAL));
-        card.setFocusable(false);
+        card.setFocusable(true);
+        card.setFocusableInTouchMode(false);
+        card.setClickable(searchListener != null);
+        card.setOnClickListener(v -> {
+            String query = item.title == null ? "" : item.title.trim();
+            if (searchListener != null && !query.isEmpty()) searchListener.search(query);
+        });
+        card.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD,
+                        focused ? accent : TEAL)));
         GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
         cp.width = Math.max(dp(100), widthPx - dp(7));
         cp.height = -2;
