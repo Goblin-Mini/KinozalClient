@@ -52,7 +52,7 @@ jobs:
           test -d "$ANDROID_HOME/cmake/3.22.1"
 
       - name: Build debug APK for pull requests
-        if: github.event_name == 'pull_request' || (github.ref_name == 'feature/magnet-playback' || github.ref_name == 'feature/performance' || github.ref_name == 'feature/screen-cache-background-refresh' || github.ref_name == 'feature/sidebar-login-status-stable-restore' || github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'feature/plus-premium-feature-gates' || github.ref_name == 'security/plus-signed-entitlements' || github.ref_name == 'security/apk-file-signature-verifier' || github.ref_name == 'feature/public-update-repository' || github.ref_name == 'release/1.0.6-7-main-promotion')
+        if: github.event_name == 'pull_request' || (github.ref_name == 'feature/magnet-playback' || github.ref_name == 'feature/performance' || github.ref_name == 'feature/screen-cache-background-refresh' || github.ref_name == 'feature/sidebar-login-status-stable-restore' || github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'feature/plus-premium-feature-gates' || github.ref_name == 'security/plus-signed-entitlements' || github.ref_name == 'security/apk-file-signature-verifier' || github.ref_name == 'feature/public-update-repository' || github.ref_name == 'release/1.0.6-7-main-promotion' || github.ref_name == 'feature/afisha-vyshlo-kinonews-prototype')
         run: gradle --no-daemon assembleDebug
 
       - name: Upload debug APK
