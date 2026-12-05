@@ -1,7 +1,6 @@
 package com.goblinmini.kinozalclient;
 
 import android.app.Activity;
-import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -9,7 +8,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
+import android.view.KeyEvent;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
@@ -22,37 +22,42 @@ import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Афиша встроенная в основную область Kinozal TV. */
 final class AfishaPanel extends LinearLayout {
     private static final int BG = Color.rgb(16, 19, 23);
-    private static final int PANEL = Color.rgb(29, 34, 40);
-    private static final int CARD = Color.rgb(31, 36, 42);
-    private static final int GOLD = Color.rgb(238, 190, 83);
-    private static final int OUTLINE = Color.rgb(83, 112, 121);
+    private static final int PANEL = Color.rgb(29, 34, 39);
+    private static final int CARD = Color.rgb(29, 34, 39);
+    private static final int RED = Color.rgb(174, 55, 18);
+    private static final int TEAL = Color.rgb(115, 164, 170);
     private static final int MUTED = Color.rgb(160, 169, 178);
 
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final ExecutorService images = Executors.newFixedThreadPool(4);
+    private final ExecutorService images = Executors.newFixedThreadPool(5);
     private final List<AfishaExternalSources.Item> items = new ArrayList<>();
+    private final int accent;
     private LinearLayout content;
     private TextView status;
     private Spinner monthSpinner, yearSpinner;
-    private int selectedYear, selectedMonth, filter;
+    private int selectedYear, selectedMonth, filter = 0;
     private int generation;
+    private TextView[] filterButtons = new TextView[3];
 
     AfishaPanel(Activity activity) {
         super(activity);
         this.activity = activity;
+        String accentName = activity.getSharedPreferences("kinozal_settings", 0)
+                .getString("accent_color", "gold");
+        accent = "silver".equals(accentName) ? Color.rgb(214, 219, 224)
+                : "bronze".equals(accentName) ? Color.rgb(205, 145, 96)
+                : "olive".equals(accentName) ? Color.rgb(133, 173, 73)
+                : Color.rgb(251, 226, 173);
         setOrientation(VERTICAL);
         setBackgroundColor(BG);
         setPadding(dp(4), dp(2), dp(4), dp(10));
@@ -60,7 +65,7 @@ final class AfishaPanel extends LinearLayout {
         selectedYear = now.get(Calendar.YEAR);
         selectedMonth = now.get(Calendar.MONTH) + 1;
         build();
-        load();
+        load(false);
     }
 
     private int dp(float v) {
@@ -70,7 +75,7 @@ final class AfishaPanel extends LinearLayout {
     private GradientDrawable shape(int color, int stroke) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
-        d.setCornerRadius(dp(8));
+        d.setCornerRadius(dp(7));
         if (stroke != 0) d.setStroke(dp(1), stroke);
         return d;
     }
@@ -85,15 +90,14 @@ final class AfishaPanel extends LinearLayout {
     }
 
     private void build() {
-        LinearLayout heading = new LinearLayout(activity);
-        heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text("Афиша", 24, GOLD, true);
-        heading.addView(title, new LayoutParams(0, -2, 1f));
-        addView(heading, new LayoutParams(-1, dp(42)));
+        TextView title = text("Афиша", 24, accent, true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        addView(title, new LayoutParams(-1, dp(42)));
 
-        LinearLayout filters = new LinearLayout(activity);
-        filters.setGravity(Gravity.CENTER_VERTICAL);
-        filters.setPadding(0, dp(4), 0, dp(8));
+        LinearLayout dateControls = new LinearLayout(activity);
+        dateControls.setGravity(Gravity.CENTER_VERTICAL);
+        dateControls.setOrientation(HORIZONTAL);
+        dateControls.setPadding(0, dp(4), 0, dp(5));
         String[] months = {"Январь","Февраль","Март","Апрель","Май","Июнь",
                 "Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"};
         monthSpinner = new Spinner(activity);
@@ -101,19 +105,27 @@ final class AfishaPanel extends LinearLayout {
                 android.R.layout.simple_spinner_dropdown_item, months));
         monthSpinner.setSelection(selectedMonth - 1);
         ArrayList<String> years = new ArrayList<>();
-        for (int y = selectedYear - 4; y <= selectedYear + 3; y++) years.add(String.valueOf(y));
+        for (int y = selectedYear - 4; y <= selectedYear + 5; y++) years.add(String.valueOf(y));
         yearSpinner = new Spinner(activity);
         yearSpinner.setAdapter(new ArrayAdapter<>(activity,
                 android.R.layout.simple_spinner_dropdown_item, years));
         yearSpinner.setSelection(years.indexOf(String.valueOf(selectedYear)));
-        filters.addView(monthSpinner, new LayoutParams(dp(142), dp(42)));
-        filters.addView(yearSpinner, new LayoutParams(dp(92), dp(42)));
-        addFilter(filters, "Все", 0);
-        addFilter(filters, "Сериалы", 1);
-        addFilter(filters, "Фильмы", 2);
-        addView(filters, new LayoutParams(-1, dp(54)));
+        dateControls.addView(monthSpinner, new LayoutParams(dp(164), dp(44)));
+        dateControls.addView(yearSpinner, new LayoutParams(dp(116), dp(44)));
+        addAction(dateControls, "Показать", accent, BG, this::applyDate);
+        addAction(dateControls, "Обновить", PANEL, accent, () -> load(true));
+        addView(dateControls, new LayoutParams(-1, dp(52)));
 
-        status = text("Загрузка афиши ВЫШЛО…", 12, MUTED, false);
+        LinearLayout tabs = new LinearLayout(activity);
+        tabs.setOrientation(HORIZONTAL);
+        tabs.setGravity(Gravity.CENTER_VERTICAL);
+        tabs.setPadding(0, dp(2), 0, dp(7));
+        addTab(tabs, "Фильмы", 0);
+        addTab(tabs, "Сериалы", 1);
+        addTab(tabs, "Новые серии", 2);
+        addView(tabs, new LayoutParams(-1, dp(48)));
+
+        status = text("Загрузка…", 12, MUTED, false);
         status.setPadding(dp(3), 0, 0, dp(8));
         addView(status, new LayoutParams(-1, -2));
 
@@ -122,53 +134,73 @@ final class AfishaPanel extends LinearLayout {
         content.setClipChildren(false);
         content.setClipToPadding(false);
         addView(content, new LayoutParams(-1, -2));
-
-        monthSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
-                if (selectedMonth != pos + 1) { selectedMonth = pos + 1; load(); }
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
-        });
-        yearSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
-                int year = Integer.parseInt(yearSpinner.getSelectedItem().toString());
-                if (selectedYear != year) { selectedYear = year; load(); }
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
-        });
     }
 
-    private void addFilter(LinearLayout row, String caption, int value) {
-        TextView b = text(caption, 12, value == filter ? BG : GOLD, true);
+    private void addAction(LinearLayout row, String caption, int background, int foreground, Runnable action) {
+        TextView b = text(caption, 12, foreground, true);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(9), 0, dp(9), 0);
+        b.setPadding(dp(10), 0, dp(10), 0);
         b.setFocusable(true);
-        b.setBackground(shape(value == filter ? GOLD : PANEL, value == filter ? GOLD : 0));
+        b.setBackground(shape(background, 0));
         LayoutParams p = new LayoutParams(-2, dp(36));
         p.leftMargin = dp(5);
         row.addView(b, p);
-        b.setOnClickListener(v -> {
-            filter = value;
-            for (int i = 0; i < row.getChildCount(); i++) {
-                View child = row.getChildAt(i);
-                if (child instanceof TextView && child.getTag() instanceof Integer) {
-                    int f = (Integer) child.getTag();
-                    ((TextView) child).setTextColor(f == filter ? BG : GOLD);
-                    child.setBackground(shape(f == filter ? GOLD : PANEL, f == filter ? GOLD : 0));
-                }
-            }
-            render();
-        });
-        b.setTag(value);
+        b.setOnClickListener(v -> action.run());
+        b.setOnFocusChangeListener((v, focused) ->
+                b.setBackground(shape(focused ? Color.rgb(55, 65, 72) : background, focused ? accent : 0)));
+        b.setOnKeyListener((v, keyCode, event) -> keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                && event.getAction() == KeyEvent.ACTION_UP);
     }
 
-    private void load() {
+    private void addTab(LinearLayout row, String caption, int value) {
+        TextView b = text(caption, 13, value == filter ? BG : accent, true);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(14), 0, dp(14), 0);
+        b.setFocusable(true);
+        b.setBackground(shape(value == filter ? accent : PANEL, value == filter ? accent : 0));
+        LayoutParams p = new LayoutParams(-2, dp(38));
+        p.leftMargin = dp(5);
+        row.addView(b, p);
+        filterButtons[value] = b;
+        b.setOnClickListener(v -> selectFilter(value));
+        b.setOnFocusChangeListener((v, focused) -> {
+            if (focused) b.setBackground(shape(value == filter ? accent : Color.rgb(55, 65, 72), accent));
+            else updateTabStyles();
+        });
+        b.setOnKeyListener((v, keyCode, event) -> keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                && event.getAction() == KeyEvent.ACTION_UP);
+    }
+
+    private void selectFilter(int value) {
+        filter = value;
+        updateTabStyles();
+        load(false);
+    }
+
+    private void updateTabStyles() {
+        for (int i = 0; i < filterButtons.length; i++) {
+            TextView b = filterButtons[i];
+            if (b == null) continue;
+            boolean selected = i == filter;
+            b.setTextColor(selected ? BG : accent);
+            b.setBackground(shape(selected ? accent : PANEL, selected ? accent : 0));
+        }
+    }
+
+    private void applyDate() {
+        selectedMonth = monthSpinner.getSelectedItemPosition() + 1;
+        selectedYear = Integer.parseInt(yearSpinner.getSelectedItem().toString());
+        load(false);
+    }
+
+    private void load(boolean forceRefresh) {
         final int request = ++generation;
-        final int year = selectedYear, month = selectedMonth;
-        status.setText("Загрузка афиши ВЫШЛО…");
+        final int year = selectedYear, month = selectedMonth, kind = filter;
+        status.setText(forceRefresh ? "Обновление с ВЫШЛО…" : "Загрузка с ВЫШЛО…");
         content.removeAllViews();
         worker.execute(() -> {
-            AfishaExternalSources.Result result = AfishaExternalSources.loadMonth(activity, year, month);
+            AfishaExternalSources.Result result =
+                    AfishaExternalSources.loadMonth(activity, year, month, kind, forceRefresh);
             List<AfishaExternalSources.Item> loaded = new ArrayList<>(result.items);
             loaded.sort(Comparator.comparing(i -> i.date == null ? "9999" : i.date));
             activity.runOnUiThread(() -> {
@@ -186,20 +218,18 @@ final class AfishaPanel extends LinearLayout {
         content.removeAllViews();
         LinkedHashMap<String, List<AfishaExternalSources.Item>> dates = new LinkedHashMap<>();
         for (AfishaExternalSources.Item item : items) {
-            if (filter == 1 && !item.series) continue;
-            if (filter == 2 && item.series) continue;
             if (item.date == null || !item.date.matches("\\d{4}-\\d{2}-\\d{2}")) continue;
             List<AfishaExternalSources.Item> day = dates.get(item.date);
             if (day == null) { day = new ArrayList<>(); dates.put(item.date, day); }
             day.add(item);
         }
-        TextView monthTitle = text(monthName(selectedMonth) + " " + selectedYear, 17, Color.WHITE, true);
-        monthTitle.setPadding(dp(2), dp(4), 0, dp(8));
+        TextView monthTitle = text(monthName(selectedMonth) + " " + selectedYear, 18, Color.WHITE, true);
+        monthTitle.setPadding(dp(2), dp(5), 0, dp(9));
         content.addView(monthTitle);
         for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet())
             addDay(entry.getKey(), entry.getValue());
         if (dates.isEmpty()) {
-            TextView empty = text("Для выбранного месяца событий нет.", 14, MUTED, false);
+            TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
             content.addView(empty);
         }
@@ -224,22 +254,21 @@ final class AfishaPanel extends LinearLayout {
         LinearLayout dateCol = new LinearLayout(activity);
         dateCol.setOrientation(VERTICAL);
         dateCol.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        row.addView(dateCol, new LayoutParams(dp(62), -2));
+        row.addView(dateCol, new LayoutParams(dp(68), -2));
         dateCol.addView(text(new SimpleDateFormat("EEE", new Locale("ru")).format(date.getTime()), 10, MUTED, true));
-        TextView day = text(String.valueOf(date.get(Calendar.DAY_OF_MONTH)), 28, Color.WHITE, true);
+        TextView day = text(String.valueOf(date.get(Calendar.DAY_OF_MONTH)), 30, Color.WHITE, true);
         day.setPadding(0, dp(2), 0, 0);
         dateCol.addView(day);
         dateCol.addView(text(monthShort(date.get(Calendar.MONTH)), 10, MUTED, true));
 
-        int available = (int) (getResources().getDisplayMetrics().widthPixels
-                / getResources().getDisplayMetrics().density) - 92;
-        int columns = Math.max(2, Math.min(7, available / 118));
+        int availablePx = Math.max(dp(180), content.getWidth() - dp(76));
+        int columns = Math.max(2, Math.min(5, availablePx / dp(190)));
         GridLayout grid = new GridLayout(activity);
         grid.setColumnCount(columns);
         grid.setUseDefaultMargins(false);
         row.addView(grid, new LayoutParams(0, -2, 1f));
-        int width = Math.max(dp(76), (int) (available / (float) columns * getResources().getDisplayMetrics().density));
-        for (AfishaExternalSources.Item item : dayItems) addCard(grid, item, width);
+        int cardWidthPx = availablePx / columns;
+        for (AfishaExternalSources.Item item : dayItems) addCard(grid, item, cardWidthPx);
 
         View line = new View(activity);
         line.setBackgroundColor(Color.rgb(48, 54, 61));
@@ -251,13 +280,14 @@ final class AfishaPanel extends LinearLayout {
         return m[Math.max(0, Math.min(11, month))];
     }
 
-    private void addCard(GridLayout grid, AfishaExternalSources.Item item, int width) {
+    private void addCard(GridLayout grid, AfishaExternalSources.Item item, int widthPx) {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(VERTICAL);
         card.setPadding(dp(3), dp(3), dp(3), dp(7));
-        card.setBackground(shape(CARD, OUTLINE));
+        card.setBackground(shape(CARD, TEAL));
+        card.setFocusable(false);
         GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
-        cp.width = width - dp(6);
+        cp.width = Math.max(dp(100), widthPx - dp(7));
         cp.height = -2;
         cp.setMargins(dp(3), dp(2), dp(3), dp(6));
         grid.addView(card, cp);
@@ -265,7 +295,7 @@ final class AfishaPanel extends LinearLayout {
         FrameLayout imageFrame = new FrameLayout(activity);
         imageFrame.setBackground(shape(PANEL, 0));
         imageFrame.setClipToOutline(true);
-        card.addView(imageFrame, new LayoutParams(-1, (int) ((width - dp(12)) * 1.45f)));
+        card.addView(imageFrame, new LayoutParams(-1, (int) ((widthPx - dp(16)) * 1.38f)));
         ImageView poster = new ImageView(activity);
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         poster.setImageResource(R.drawable.kinozal_poster_placeholder);
@@ -273,17 +303,17 @@ final class AfishaPanel extends LinearLayout {
         String posterUrl = item.poster == null ? "" : item.poster.trim();
         if (!posterUrl.isEmpty()) loadPoster(poster, posterUrl);
 
-        if (item.series && item.episode > 0) {
-            TextView episode = text("Серия " + item.episode, 10, GOLD, true);
+        if (filter == 2 && item.episode > 0) {
+            TextView episode = text("Серия " + item.episode, 10, accent, true);
             episode.setPadding(dp(2), dp(4), dp(2), dp(1));
             card.addView(episode);
-        } else if (item.series) {
-            TextView series = text("Сериал", 10, MUTED, true);
-            series.setPadding(dp(2), dp(4), dp(2), dp(1));
-            card.addView(series);
+        } else if (filter != 0) {
+            TextView kind = text(filter == 1 ? "Сериал" : "Новая серия", 10, MUTED, true);
+            kind.setPadding(dp(2), dp(4), dp(2), dp(1));
+            card.addView(kind);
         }
 
-        TextView name = text(item.title == null ? "" : item.title, 11, Color.WHITE, true);
+        TextView name = text(item.title == null ? "" : item.title, 12, Color.WHITE, true);
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setPadding(dp(2), dp(4), dp(2), 0);
@@ -291,7 +321,7 @@ final class AfishaPanel extends LinearLayout {
     }
 
     private void loadPoster(ImageView view, String path) {
-        final int tag = path.hashCode();
+        final String tag = path;
         view.setTag(tag);
         images.execute(() -> {
             Bitmap bitmap = null;
@@ -310,8 +340,7 @@ final class AfishaPanel extends LinearLayout {
             } catch (Exception ignored) { }
             final Bitmap loaded = bitmap;
             activity.runOnUiThread(() -> {
-                if (loaded != null && Integer.valueOf(tag).equals(view.getTag())) view.setImageBitmap(loaded);
-                // On network or decode failure the built-in Kinozal poster placeholder stays visible.
+                if (loaded != null && tag.equals(view.getTag())) view.setImageBitmap(loaded);
             });
         });
     }
