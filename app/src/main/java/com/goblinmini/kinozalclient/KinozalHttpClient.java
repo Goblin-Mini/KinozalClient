@@ -209,8 +209,10 @@ public final class KinozalHttpClient {
             connection.setRequestProperty("Referer",
                     referer == null || referer.trim().isEmpty() ? baseUrl + "/" : referer);
             URI uri = URI.create(current);
-            List<String> cookieHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
-            if (cookieHeaders != null && !cookieHeaders.isEmpty()) connection.setRequestProperty("Cookie", cookieHeaders.get(0));
+            String cookieHeader = getCookieHeaderForRequest(uri);
+            if (cookieHeader != null && !cookieHeader.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookieHeader);
+            }
             int code = connection.getResponseCode();
             cookies.put(uri, connection.getHeaderFields());
             String location = connection.getHeaderField("Location");
@@ -275,9 +277,9 @@ public final class KinozalHttpClient {
             connection.setRequestProperty("Referer",
                     referer == null || referer.trim().isEmpty() ? baseUrl + "/" : referer);
             URI uri = URI.create(current);
-            List<String> cookieHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
-            if (cookieHeaders != null && !cookieHeaders.isEmpty()) {
-                connection.setRequestProperty("Cookie", cookieHeaders.get(0));
+            String cookieHeader = getCookieHeaderForRequest(uri);
+            if (cookieHeader != null && !cookieHeader.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookieHeader);
             }
             int code = connection.getResponseCode();
             cookies.put(uri, connection.getHeaderFields());
@@ -326,8 +328,10 @@ public final class KinozalHttpClient {
             connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
             connection.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.7");
             URI uri = URI.create(current);
-            List<String> cookieHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
-            if (cookieHeaders != null && !cookieHeaders.isEmpty()) connection.setRequestProperty("Cookie", cookieHeaders.get(0));
+            String cookieHeader = getCookieHeaderForRequest(uri);
+            if (cookieHeader != null && !cookieHeader.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookieHeader);
+            }
             if ("POST".equals(currentMethod) && currentBody != null) {
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
@@ -399,6 +403,47 @@ public final class KinozalHttpClient {
                     || text.contains("login")) return true;
         }
         return false;
+    }
+
+    /**
+     * Prefer cookies selected by WebView for the exact request URL. This keeps
+     * domain, path, Secure, SameSite and expiry decisions in Chromium instead of
+     * flattening browser cookies into java.net.HttpCookie objects. Merge native
+     * cookies only when WebView does not currently expose a cookie with that name.
+     */
+    private String getCookieHeaderForRequest(URI uri) {
+        java.util.LinkedHashMap<String, String> merged = new java.util.LinkedHashMap<>();
+        try {
+            String browserHeader = android.webkit.CookieManager.getInstance().getCookie(uri.toString());
+            addCookiePairs(merged, browserHeader, true);
+        } catch (Exception ignored) { }
+        try {
+            List<String> nativeHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
+            if (nativeHeaders != null) {
+                for (String header : nativeHeaders) addCookiePairs(merged, header, false);
+            }
+        } catch (Exception ignored) { }
+        if (merged.isEmpty()) return null;
+        StringBuilder result = new StringBuilder();
+        for (java.util.Map.Entry<String, String> entry : merged.entrySet()) {
+            if (result.length() > 0) result.append("; ");
+            result.append(entry.getKey()).append("=").append(entry.getValue());
+        }
+        return result.toString();
+    }
+
+    private static void addCookiePairs(java.util.Map<String, String> target,
+            String header, boolean replaceExisting) {
+        if (header == null || header.trim().isEmpty()) return;
+        for (String part : header.split(";")) {
+            String item = part.trim();
+            int equals = item.indexOf('=');
+            if (equals <= 0) continue;
+            String name = item.substring(0, equals).trim();
+            String value = item.substring(equals + 1).trim();
+            if (name.isEmpty()) continue;
+            if (replaceExisting || !target.containsKey(name)) target.put(name, value);
+        }
     }
 
     /** Import cookies created by the browser-based Cloudflare check. */
