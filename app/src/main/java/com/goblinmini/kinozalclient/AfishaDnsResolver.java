@@ -92,8 +92,71 @@ final class AfishaDnsResolver {
                 break;
             } catch (Exception e) { last = e; }
         }
-        if (answer == null) throw last == null ? new java.io.IOException("DNS Quad9 недоступен") : last;
+        // Some Android networks and TV boxes block outbound UDP/53. Retry through
+        // Quad9 DNS-over-HTTPS on TCP/443 using its well-known bootstrap address.
+        // TLS is still verified against dns.quad9.net; only the bootstrap IP is fixed.
+        if (answer == null) {
+            try {
+                answer = resolveOverHttps(query);
+            } catch (Exception dohError) {
+                if (last != null) dohError.addSuppressed(last);
+                throw new java.io.IOException("Quad9 DNS недоступен по UDP и HTTPS: "
+                        + dohError.getMessage(), dohError);
+            }
+        }
         return parseAddresses(answer);
+    }
+
+    private static byte[] resolveOverHttps(byte[] query) throws Exception {
+        final String dohHost = "dns.quad9.net";
+        final String bootstrapIp = "9.9.9.9";
+        Socket raw = new Socket();
+        raw.connect(new InetSocketAddress(InetAddress.getByName(bootstrapIp), 443), 8000);
+        raw.setSoTimeout(10000);
+        SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                .createSocket(raw, dohHost, 443, true);
+        ssl.setSoTimeout(10000);
+        ssl.startHandshake();
+        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(dohHost, ssl.getSession())) {
+            ssl.close();
+            throw new javax.net.ssl.SSLPeerUnverifiedException("Quad9 DoH TLS hostname verification failed");
+        }
+        OutputStream out = ssl.getOutputStream();
+        String headers = "POST /dns-query HTTP/1.1\\r\\n"
+                + "Host: " + dohHost + "\\r\\n"
+                + "Accept: application/dns-message\\r\\n"
+                + "Content-Type: application/dns-message\\r\\n"
+                + "Content-Length: " + query.length + "\\r\\n"
+                + "Connection: close\\r\\n"
+                + "User-Agent: KinozalTV-Afisha/1.0\\r\\n\\r\\n";
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        out.write(query);
+        out.flush();
+
+        InputStream in = ssl.getInputStream();
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int n;
+        while ((n = in.read(buffer)) != -1) response.write(buffer, 0, n);
+        ssl.close();
+        byte[] rawResponse = response.toByteArray();
+        int bodyStart = -1;
+        for (int i = 0; i + 3 < rawResponse.length; i++) {
+            if (rawResponse[i] == 13 && rawResponse[i + 1] == 10
+                    && rawResponse[i + 2] == 13 && rawResponse[i + 3] == 10) {
+                bodyStart = i + 4;
+                break;
+            }
+        }
+        if (bodyStart < 0) throw new java.io.IOException("Некорректный ответ Quad9 DoH");
+        String responseHeaders = new String(rawResponse, 0, bodyStart, StandardCharsets.ISO_8859_1);
+        if (!responseHeaders.startsWith("HTTP/1.1 200")
+                && !responseHeaders.startsWith("HTTP/1.0 200")) {
+            throw new java.io.IOException("Quad9 DoH " + firstLine(responseHeaders));
+        }
+        byte[] dns = new byte[rawResponse.length - bodyStart];
+        System.arraycopy(rawResponse, bodyStart, dns, 0, dns.length);
+        return dns;
     }
 
     private static byte[] makeQuery(String host) throws Exception {
