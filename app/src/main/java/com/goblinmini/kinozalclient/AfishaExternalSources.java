@@ -75,16 +75,18 @@ final class AfishaExternalSources {
         Map<String, Item> unique = new LinkedHashMap<>();
         {
             try {
-                String html = cachedText(context, path, forceRefresh,
-                        () -> AfishaDnsResolver.get(HOST, path, "Accept", "text/html,application/xhtml+xml"));
-                List<Item> parsed = parseCalendar(html, path);
+                String html = cachedText(context, host, path, forceRefresh,
+                        () -> AfishaDnsResolver.get(host, path, "Accept", "text/html,application/xhtml+xml"));
+                List<Item> parsed = kind == 1
+                        ? parseKogdaseriiPremieres(html, path)
+                        : parseCalendar(html, path);
                 for (Item item : parsed) {
                     if (!inMonth(item.date, year, month)) continue;
                     String key = item.date + "|" + (item.series ? "s|" : "m|")
                             + item.title.toLowerCase(Locale.ROOT) + "|" + item.episode;
                     if (!unique.containsKey(key)) unique.put(key, item);
                 }
-                if (isCached(context, path)) result.usedCache = true;
+                if (isCached(context, host, path)) result.usedCache = true;
             } catch (Exception e) {
                 result.errors.add((kind == 1 ? "Когда серии " : "ВЫШЛО ") + path + ": " + shortError(e));
             }
@@ -154,7 +156,7 @@ final class AfishaExternalSources {
 
     private static String cachedText(Context context, String path, boolean forceRefresh, Loader loader) throws Exception {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String key = "html:" + path;
+        String key = "html:" + host + ":" + path;
         String cached = prefs.getString(key, null);
         long time = prefs.getLong(key + ":time", 0L);
         if (!forceRefresh && cached != null && !cached.isEmpty() && System.currentTimeMillis() - time < CACHE_TTL_MS)
@@ -168,10 +170,10 @@ final class AfishaExternalSources {
         return fresh;
     }
 
-    private static boolean isCached(Context context, String path) {
+    private static boolean isCached(Context context, String host, String path) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return prefs.contains("html:" + path)
-                && System.currentTimeMillis() - prefs.getLong("html:" + path + ":time", 0L) < CACHE_TTL_MS;
+        return prefs.contains("html:" + host + ":" + path)
+                && System.currentTimeMillis() - prefs.getLong("html:" + host + ":" + path + ":time", 0L) < CACHE_TTL_MS;
     }
 
     private static List<Item> parseKogdaseriiPremieres(String html, String path) {
