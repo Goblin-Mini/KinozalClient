@@ -130,7 +130,7 @@ final class AfishaPanel extends LinearLayout {
         tabs.setOrientation(HORIZONTAL);
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setPadding(0, dp(2), 0, dp(7));
-        addTab(tabs, "Даты серий", 2);
+        addTab(tabs, "Выход серий", 2);
         addTab(tabs, "Премьеры сериалов", 1);
         addTab(tabs, "Премьеры фильмов", 0);
         addView(tabs, new LayoutParams(-1, dp(48)));
