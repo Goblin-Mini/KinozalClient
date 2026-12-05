@@ -123,6 +123,7 @@ public class MainActivity extends Activity {
     private ScrollView collectionsScrollView;
     private ScrollView browseScrollView;
     private LinearLayout browseList;
+    private AfishaPanel activeAfishaPanel;
     private LinearLayout homeList, collectionsList;
     private ViewGroup feedScreenParent;
     private ScrollView activeFeedScrollView;
@@ -743,6 +744,15 @@ public class MainActivity extends Activity {
         }
         String source = startupPrefs.getString("startup_source", "home");
         if ("collections".equals(source)) loadCollections();
+        else if ("afisha".equals(source)) {
+            if (PlusAccess.hasFeature(this, "afisha")) {
+                openAfisha();
+            } else {
+                // A saved Plus-only start page must never strand a non-Plus user.
+                startupPrefs.edit().putString("startup_source", "home").apply();
+                loadInitialCatalog();
+            }
+        }
         else if ("browse.php".equals(source)) load("browse.php", "Все раздачи");
         else if ("browse.php?c=1002".equals(source)) load(source, "Все фильмы");
         else if ("browse.php?c=1001".equals(source)) load(source, "Все сериалы");
@@ -3140,8 +3150,8 @@ public class MainActivity extends Activity {
         sidebar.addView(menuScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         addMenu("⌂", "Главная", () -> loadInitialCatalog());
         addMenu("▤", "Подборки", () -> loadCollections());
-        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));
         addMenu("✦", "Афиша", () -> openAfisha(), true);
+        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));
 
         Button categoriesButton = button("▦   Категории  ▾");
         categoriesButton.setText(menuIconText("▦   Категории  ▾"));
@@ -3420,6 +3430,7 @@ public class MainActivity extends Activity {
     /** Keep Home and Collections as two distinct live view trees. */
     /** Browse/category pages use their own temporary host and cannot erase feed screens. */
     private void activateBrowseScreen() {
+        if (activeAfishaPanel != null) { activeAfishaPanel.dispose(); activeAfishaPanel = null; }
         if (mainSearchBar != null) mainSearchBar.setVisibility(View.VISIBLE);
         if (localListSearchBar != null) localListSearchBar.setVisibility(View.GONE);
         if (feedScreenParent == null) return;
@@ -3449,6 +3460,7 @@ public class MainActivity extends Activity {
     }
 
     private void activateFeedScreen(String screen) {
+        if (activeAfishaPanel != null) { activeAfishaPanel.dispose(); activeAfishaPanel = null; }
         if (mainSearchBar != null) mainSearchBar.setVisibility(View.VISIBLE);
         if (localListSearchBar != null) localListSearchBar.setVisibility(View.GONE);
         if (feedScreenParent == null || homeScrollView == null) return;
@@ -3775,96 +3787,21 @@ public class MainActivity extends Activity {
 
     private void openAfisha() {
         if (!requirePlusFeature("afisha")) return;
-        startActivity(new Intent(this, AfishaActivity.class));
-    }
-
-    private void showAfishaDnsSettings() {
-        int selected = AfishaApiSettings.getDnsIndex(this);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("DNS приложения")
-                .setSingleChoiceItems(AfishaApiSettings.DNS_LABELS, selected, (d, which) -> {
-                    AfishaApiSettings.setDnsIndex(this, which);
-                    d.dismiss();
-                    showMessage("Выбор DNS сохранён");
-                })
-                .setNegativeButton("Закрыть", null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            TextView note = new TextView(this);
-            note.setText("Для TMDB и TheTVDB сначала используется DNS Android, затем выбранный DNS и Quad9 как резерв.");
-            note.setTextColor(TEAL);
-            note.setTextSize(12);
-            note.setPadding(dp(20), dp(8), dp(20), dp(8));
-            // Keep the DNS exception visible without changing the dialog's list.
-            dialog.setMessage("Для TMDB и TheTVDB сначала используется системный DNS Android. Если он недоступен, приложение пробует выбранный DNS и резервный Quad9.");
+        activateBrowseScreen();
+        heading.setText("Афиша");
+        if (activeAfishaPanel != null) activeAfishaPanel.dispose();
+        if (browseList == null) return;
+        browseList.removeAllViews();
+        activeAfishaPanel = new AfishaPanel(this, query -> {
+            if (search == null) return;
+            search.setText(query);
+            submitSearch();
         });
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
-    }
-
-    private void showAfishaApiSettings() {
-        String[] saved = AfishaApiSettings.load(this);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(18), dp(12), dp(18), dp(8));
-
-        TextView note = text("Ключи сохраняются в зашифрованном виде с использованием Android Keystore.",
-                12, TEAL, false);
-        note.setPadding(0, 0, 0, dp(10));
-        panel.addView(note);
-
-        EditText tmdb = proxyField("Ключ API TMDB", saved[0],
-                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText tvdb = proxyField("Ключ API TheTVDB", saved[1],
-                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText tvdbPin = proxyField("PIN TheTVDB (если требуется)", saved.length > 2 ? saved[2] : "",
-                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        addProxyField(panel, "TMDB API key", tmdb);
-        addProxyField(panel, "TheTVDB API key", tvdb);
-        addProxyField(panel, "TheTVDB subscriber PIN (необязательно)", tvdbPin);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Афиша — API")
-                .setView(panel)
-                .setNegativeButton("Отмена", null)
-                .setNeutralButton("Очистить ключи", null)
-                .setPositiveButton("Сохранить", null)
-                .create();
-        dialog.setOnShowListener(ignored -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                try {
-                    AfishaApiSettings.save(this, tmdb.getText().toString(), tvdb.getText().toString(), tvdbPin.getText().toString());
-                    dialog.dismiss();
-                    showMessage("Ключи API сохранены");
-                } catch (Exception error) {
-                    showMessage("Не удалось сохранить ключи API: " + safe(error.getMessage()));
-                }
-            });
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-                new AlertDialog.Builder(this)
-                        .setTitle("Удалить ключи API?")
-                        .setMessage("Ключи TMDB и TheTVDB будут удалены с этого устройства.")
-                        .setNegativeButton("Отмена", null)
-                        .setPositiveButton("Удалить", (d, which) -> {
-                            try {
-                                AfishaApiSettings.save(this, "", "", "");
-                                tmdb.setText("");
-                                tvdb.setText("");
-                                tvdbPin.setText("");
-                                showMessage("Ключи API удалены");
-                            } catch (Exception error) {
-                                showMessage("Не удалось удалить ключи API: " + safe(error.getMessage()));
-                            }
-                        }).show();
-            });
-        });
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
-            dialog.getWindow().setLayout(Math.min(dp(620),
-                    getResources().getDisplayMetrics().widthPixels - dp(48)),
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
+        browseList.addView(activeAfishaPanel,
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        list = browseList;
+        activeFeedScreen = "afisha";
     }
 
     private void showSettings() {
@@ -3912,8 +3849,6 @@ public class MainActivity extends Activity {
 
         addSettingsAction(right, "Цвет акцента", () -> showAccentPicker());
         addSettingsAction(right, "TorrServe", () -> showTorrServeSettings());
-        addSettingsAction(right, "Афиша и API", () -> showAfishaApiSettings());
-        addSettingsAction(right, "DNS приложения", () -> showAfishaDnsSettings());
         Button backupAction = addSettingsAction(right, "Резервная копия", () -> {
             if (!requirePlusFeature("backup")) return;
             new AlertDialog.Builder(this)
@@ -4490,17 +4425,30 @@ public class MainActivity extends Activity {
     }
 
     private void chooseStartupSource() {
-        String[] labels = {"Главная (Новинки и топы)", "Подборки", "Все раздачи", "Все фильмы",
-                "Все сериалы", "Зарубежные сериалы", "Российские сериалы"};
-        String[] values = {"home", "collections", "browse.php", "browse.php?c=1002", "browse.php?c=1001",
-                "browse.php?c=46", "browse.php?c=45"};
+        List<String> labels = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        labels.add("Главная (Новинки и топы)"); values.add("home");
+        labels.add("Подборки"); values.add("collections");
+        if (PlusAccess.hasFeature(this, "afisha")) {
+            labels.add("Афиша"); values.add("afisha");
+        }
+        labels.add("Все раздачи"); values.add("browse.php");
+        labels.add("Все фильмы"); values.add("browse.php?c=1002");
+        labels.add("Все сериалы"); values.add("browse.php?c=1001");
+        labels.add("Зарубежные сериалы"); values.add("browse.php?c=46");
+        labels.add("Российские сериалы"); values.add("browse.php?c=45");
+
+        String[] labelArray = labels.toArray(new String[0]);
+        String[] valueArray = values.toArray(new String[0]);
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("startup_source", "home");
         int selected = 0;
-        for (int i = 0; i < values.length; i++) if (values[i].equals(saved)) selected = i;
+        for (int i = 0; i < valueArray.length; i++) {
+            if (valueArray[i].equals(saved)) { selected = i; break; }
+        }
         new AlertDialog.Builder(this).setTitle("Открывать при запуске")
-                .setSingleChoiceItems(labels, selected, (d, which) -> {
+                .setSingleChoiceItems(labelArray, selected, (d, which) -> {
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putString("startup_source", values[which])
+                            .putString("startup_source", valueArray[which])
                             .putBoolean("startup_source_user_set", true).apply();
                     d.dismiss();
                     showMessage("Стартовый раздел сохранён");
