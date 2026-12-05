@@ -28,15 +28,19 @@ final class AfishaDnsResolver {
     private AfishaDnsResolver() { }
 
     static String get(String host, String pathAndQuery, String headerName, String headerValue) throws Exception {
-        return request("GET", host, pathAndQuery, null, headerName, headerValue);
+        return new String(requestRaw("GET", host, pathAndQuery, null, headerName, headerValue), StandardCharsets.UTF_8);
+    }
+
+    static byte[] getBytes(String host, String pathAndQuery) throws Exception {
+        return requestRaw("GET", host, pathAndQuery, null, null, null);
     }
 
     static String post(String host, String path, String jsonBody) throws Exception {
-        return request("POST", host, path, jsonBody, null, null);
+        return new String(requestRaw("POST", host, path, jsonBody, null, null), StandardCharsets.UTF_8);
     }
 
-    private static String request(String method, String host, String path, String body,
-                                  String headerName, String headerValue) throws Exception {
+    private static byte[] requestRaw(String method, String host, String path, String body,
+                                     String headerName, String headerValue) throws Exception {
         List<InetAddress> addresses = resolveQuad9(host);
         Exception last = null;
         for (InetAddress address : addresses) {
@@ -134,7 +138,7 @@ final class AfishaDnsResolver {
 
     private static int u16(byte[] b, int p) { return ((b[p] & 255) << 8) | (b[p + 1] & 255); }
 
-    private static String https(InetAddress address, String host, String method, String path,
+    private static byte[] https(InetAddress address, String host, String method, String path,
                                 String body, String headerName, String headerValue) throws Exception {
         Socket raw = new Socket();
         raw.connect(new InetSocketAddress(address, 443), 8000);
@@ -189,7 +193,7 @@ final class AfishaDnsResolver {
         byte[] bytes = response.toByteArray();
         if (headers.toLowerCase(java.util.Locale.ROOT).contains("transfer-encoding: chunked"))
             bytes = decodeChunked(bytes);
-        return new String(bytes, StandardCharsets.UTF_8);
+        return bytes;
     }
 
     private static String firstLine(String headers) {
