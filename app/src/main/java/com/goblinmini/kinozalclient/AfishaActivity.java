@@ -417,18 +417,10 @@ public final class AfishaActivity extends Activity {
                 boolean providerHost = "image.tmdb.org".equalsIgnoreCase(host)
                         || "thetvdb.com".equalsIgnoreCase(host)
                         || host.toLowerCase(Locale.ROOT).endsWith(".thetvdb.com");
-                if (providerHost) {
-                    byte[] bytes = AfishaDnsResolver.getBytes(host, requestPath);
-                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                } else {
-                    String url = path.startsWith("http") ? path : "https://image.tmdb.org/t/p/w342" + path;
-                    HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-                    connection.setConnectTimeout(7000);
-                    connection.setReadTimeout(9000);
-                    connection.setInstanceFollowRedirects(true);
-                    try (InputStream in = connection.getInputStream()) { bitmap = BitmapFactory.decodeStream(in); }
-                    connection.disconnect();
-                }
+                byte[] bytes = providerHost
+                        ? AfishaDnsResolver.getBytes(host, requestPath)
+                        : AfishaDnsResolver.getBytes(host, requestPath, AfishaApiSettings.getDnsIndex(this));
+                bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
             } catch (Exception ignored) { }
             final Bitmap loaded = bitmap;
             runOnUiThread(() -> {
