@@ -3796,7 +3796,7 @@ public class MainActivity extends Activity {
             note.setTextSize(12);
             note.setPadding(dp(20), dp(8), dp(20), dp(8));
             // Keep the DNS exception visible without changing the dialog's list.
-            dialog.setMessage("TMDB и TheTVDB всегда используют Quad9 независимо от выбранного DNS.");
+            dialog.setMessage("Выбранный DNS используется для остальных адресов афиши. API и постеры TMDB/TheTVDB всегда принудительно идут через Quad9 (9.9.9.9).");
         });
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
