@@ -63,8 +63,9 @@ public final class AfishaActivity extends Activity {
 
     private static final class Release {
         String title, originalTitle, date, poster, backdrop, overview, source;
+        String episodeTitle = "", searchTitle = "";
         boolean series;
-        int id;
+        int id, seasonNumber, episodeNumber;
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -339,45 +340,74 @@ public final class AfishaActivity extends Activity {
         cal.set(year, month - 1, 1);
         int days = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
         String to = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, days);
+        String query = "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false";
         List<Release> result = new ArrayList<>();
         for (int page = 1; page <= 10; page++) {
-            String query = "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false&page=" + page;
-            String moviePath = "/3/discover/movie?" + query + "&sort_by=primary_release_date.asc"
-                    + "&primary_release_date.gte=" + from + "&primary_release_date.lte=" + to;
+            String moviePath = "/3/discover/movie?" + query + "&page=" + page
+                    + "&sort_by=primary_release_date.asc&primary_release_date.gte=" + from
+                    + "&primary_release_date.lte=" + to;
             JSONObject movies = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, moviePath, null, null));
             appendTmdb(result, movies.optJSONArray("results"), false);
             if (page >= movies.optInt("total_pages", 1)) break;
         }
-        for (int page = 1; page <= 10; page++) {
-            String query = "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false&page=" + page;
-            String tvPath = "/3/discover/tv?" + query + "&sort_by=first_air_date.asc"
-                    + "&first_air_date.gte=" + from + "&first_air_date.lte=" + to;
+        int resolvedShows = 0;
+        for (int page = 1; page <= 10 && resolvedShows < 40; page++) {
+            String tvPath = "/3/discover/tv?" + query + "&page=" + page
+                    + "&sort_by=first_air_date.asc&air_date.gte=" + from + "&air_date.lte=" + to;
             JSONObject tv = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, tvPath, null, null));
-            appendTmdb(result, tv.optJSONArray("results"), true);
+            JSONArray rows = tv.optJSONArray("results");
+            if (rows != null) for (int i = 0; i < rows.length() && resolvedShows < 40; i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null || row.optInt("id") <= 0 || !isRussianTitle(row.optString("name", ""))) continue;
+                appendTmdbEpisodes(result, row, from, to, year, query);
+                resolvedShows++;
+            }
             if (page >= tv.optInt("total_pages", 1)) break;
         }
         return result;
     }
 
-    private void appendTmdb(List<Release> out, JSONArray rows, boolean series) {
-        if (rows == null) return;
-        for (int i = 0; i < rows.length(); i++) {
-            JSONObject row = rows.optJSONObject(i);
-            if (row == null) continue;
-            Release item = new Release();
-            item.id = row.optInt("id");
-            item.series = series;
-            item.title = row.optString(series ? "name" : "title", "").trim();
-            item.originalTitle = row.optString(series ? "original_name" : "original_title", "");
-            item.date = row.optString(series ? "first_air_date" : "release_date", "");
-            item.poster = row.optString("poster_path", "");
-            item.backdrop = row.optString("backdrop_path", "");
-            item.overview = row.optString("overview", "");
-            item.source = "TMDB";
-            if (isRussianTitle(item.title) && item.date.matches("\\d{4}-\\d{2}-\\d{2}")) out.add(item);
+    private void appendTmdbEpisodes(List<Release> out, JSONObject discovery, String from, String to, int year, String query) throws Exception {
+        int showId = discovery.optInt("id");
+        JSONObject details = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, "/3/tv/" + showId + "?" + query, null, null));
+        String showTitle = details.optString("name", discovery.optString("name", "")).trim();
+        if (!isRussianTitle(showTitle)) return;
+        String original = details.optString("original_name", "");
+        String poster = details.optString("poster_path", discovery.optString("poster_path", ""));
+        String backdrop = details.optString("backdrop_path", discovery.optString("backdrop_path", ""));
+        String overview = details.optString("overview", discovery.optString("overview", ""));
+        JSONArray seasons = details.optJSONArray("seasons");
+        if (seasons == null) return;
+        for (int s = 0; s < seasons.length(); s++) {
+            JSONObject season = seasons.optJSONObject(s);
+            if (season == null) continue;
+            int seasonNumber = season.optInt("season_number", -1);
+            if (seasonNumber <= 0) continue;
+            String seasonDate = season.optString("air_date", "");
+            if (seasonDate.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                int seasonYear = Integer.parseInt(seasonDate.substring(0, 4));
+                if (seasonYear < year - 1 || seasonYear > year + 1) continue;
+            }
+            JSONObject seasonData = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, "/3/tv/" + showId + "/season/" + seasonNumber + "?" + query, null, null));
+            JSONArray episodes = seasonData.optJSONArray("episodes");
+            if (episodes == null) continue;
+            for (int e = 0; e < episodes.length(); e++) {
+                JSONObject episode = episodes.optJSONObject(e);
+                if (episode == null) continue;
+                String airDate = episode.optString("air_date", "");
+                if (airDate.compareTo(from) < 0 || airDate.compareTo(to) > 0) continue;
+                Release item = new Release();
+                item.id = showId; item.series = true; item.title = showTitle; item.originalTitle = original;
+                item.searchTitle = showTitle; item.date = airDate; item.poster = poster; item.backdrop = backdrop;
+                item.overview = episode.optString("overview", "");
+                if (item.overview.trim().isEmpty()) item.overview = overview;
+                item.source = "TMDB"; item.seasonNumber = seasonNumber; item.episodeNumber = episode.optInt("episode_number");
+                String episodeName = episode.optString("name", "").trim();
+                item.episodeTitle = isRussianTitle(episodeName) ? episodeName : "";
+                out.add(item);
+            }
         }
     }
-
     private List<Release> loadTvdb(int year, int month) throws Exception {
         if (tvdbToken.isEmpty()) {
             JSONObject login = new JSONObject();
@@ -432,7 +462,8 @@ public final class AfishaActivity extends Activity {
         List<Release> result = new ArrayList<>();
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (Release r : input) {
-            String key = (r.series ? "tv|" : "movie|") + r.date + "|" + r.title.toLowerCase(Locale.ROOT);
+            String key = (r.series ? "tv|" : "movie|") + r.date + "|" + r.title.toLowerCase(Locale.ROOT)
+                    + (r.series ? "|" + r.seasonNumber + "|" + r.episodeNumber : "");
             if (seen.add(key)) result.add(r);
         }
         return result;
@@ -480,7 +511,13 @@ public final class AfishaActivity extends Activity {
         card.addView(info, new LinearLayout.LayoutParams(0, -1, 1f));
         TextView date = label(formatDate(r.date), 14, GOLD, true);
         info.addView(date);
-        TextView name = label(r.title, 18, Color.WHITE, true);
+        String cardTitle = r.title;
+        if (r.series && r.episodeNumber > 0) {
+            String episodeCode = String.format(Locale.ROOT, "S%02dE%02d", r.seasonNumber, r.episodeNumber);
+            cardTitle += " · " + episodeCode;
+            if (!r.episodeTitle.isEmpty()) cardTitle += " — " + r.episodeTitle;
+        }
+        TextView name = label(cardTitle, 18, Color.WHITE, true);
         name.setMaxLines(2);
         name.setPadding(0, dp(4), 0, dp(2));
         info.addView(name);
@@ -492,8 +529,28 @@ public final class AfishaActivity extends Activity {
             overview.setPadding(0, dp(6), 0, 0);
             info.addView(overview);
         }
+        card.setOnClickListener(v -> openTrackerSearch(r));
+        card.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP
+                    && (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                    || keyCode == android.view.KeyEvent.KEYCODE_ENTER)) {
+                openTrackerSearch(r);
+                return true;
+            }
+            return false;
+        });
         card.setOnFocusChangeListener((v, focus) -> v.setBackground(bg(
                 focus ? Color.rgb(49, 57, 63) : PANEL, focus ? GOLD : 0)));
+    }
+
+    private void openTrackerSearch(Release release) {
+        String query = release.searchTitle == null || release.searchTitle.trim().isEmpty() ? release.title : release.searchTitle;
+        if (query == null || query.trim().isEmpty()) return;
+        android.content.Intent intent = new android.content.Intent(this, MainActivity.class);
+        intent.setData(android.net.Uri.parse("kinozal://search?q=" + android.net.Uri.encode(query.trim())));
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        startActivity(intent);
+        finish();
     }
 
     private void loadPoster(ImageView view, String path) {
