@@ -291,7 +291,7 @@ public final class AfishaActivity extends Activity {
             cards.addView(settings, new LinearLayout.LayoutParams(dp(230), dp(48)));
             settings.setOnClickListener(v -> new AlertDialog.Builder(this)
                     .setTitle("Ключи API")
-                    .setMessage("Откройте Настройки → Афиша и API, сохраните ключ TMDB или TheTVDB и вернитесь в Афишу.")
+                    .setMessage("Для календаря премьер фильмов и дат выхода отдельных серий необходим TMDB API key. Сохраните его в Настройки → Афиша и API.")
                     .setPositiveButton("Понятно", null).show());
             return;
         }
@@ -519,7 +519,7 @@ public final class AfishaActivity extends Activity {
         name.setMaxLines(2);
         name.setPadding(0, dp(4), 0, dp(2));
         info.addView(name);
-        TextView type = label((r.series ? "Сериал" : "Фильм") + " • " + r.source, 12, MUTED, false);
+        TextView type = label((r.series ? "Новая серия" : "Премьера фильма") + " • " + r.source, 12, MUTED, false);
         info.addView(type);
         if (r.overview != null && !r.overview.trim().isEmpty()) {
             TextView overview = label(r.overview, 12, Color.rgb(195, 201, 207), false);
