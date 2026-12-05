@@ -8,7 +8,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
-import android.view.KeyEvent;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
@@ -148,8 +147,6 @@ final class AfishaPanel extends LinearLayout {
         b.setOnClickListener(v -> action.run());
         b.setOnFocusChangeListener((v, focused) ->
                 b.setBackground(shape(focused ? Color.rgb(55, 65, 72) : background, focused ? accent : 0)));
-        b.setOnKeyListener((v, keyCode, event) -> keyCode == KeyEvent.KEYCODE_DPAD_CENTER
-                && event.getAction() == KeyEvent.ACTION_UP);
     }
 
     private void addTab(LinearLayout row, String caption, int value) {
@@ -164,11 +161,9 @@ final class AfishaPanel extends LinearLayout {
         filterButtons[value] = b;
         b.setOnClickListener(v -> selectFilter(value));
         b.setOnFocusChangeListener((v, focused) -> {
-            if (focused) b.setBackground(shape(value == filter ? accent : Color.rgb(55, 65, 72), accent));
+            if (focused) b.setBackground(shape(value == filter ? accent : Color.rgb(55, 65, 72), Color.WHITE));
             else updateTabStyles();
         });
-        b.setOnKeyListener((v, keyCode, event) -> keyCode == KeyEvent.KEYCODE_DPAD_CENTER
-                && event.getAction() == KeyEvent.ACTION_UP);
     }
 
     private void selectFilter(int value) {
