@@ -63,7 +63,7 @@ public final class AfishaActivity extends Activity {
     private String tvdbToken = "";
 
     private static final class Release {
-        String title, originalTitle, date, poster, backdrop, overview, source;
+        String title, originalTitle, date, poster, backdrop, overview, source, sourceUrl;
         String episodeTitle = "", searchTitle = "";
         boolean series;
         int id, seasonNumber, episodeNumber;
@@ -298,7 +298,7 @@ public final class AfishaActivity extends Activity {
                 item.date = sourceItem.date;
                 item.poster = sourceItem.poster;
                 item.overview = sourceItem.description;
-                item.source = sourceItem.source;
+                item.source = sourceItem.source;\n                item.sourceUrl = sourceItem.sourceUrl;
                 item.series = sourceItem.series;
                 item.seasonNumber = sourceItem.season;
                 item.episodeNumber = sourceItem.episode;
