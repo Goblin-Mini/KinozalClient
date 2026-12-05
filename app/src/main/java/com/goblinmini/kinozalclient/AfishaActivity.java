@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ImageView;
+import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -197,11 +198,8 @@ public final class AfishaActivity extends Activity {
         scroll.addView(cards, new ScrollView.LayoutParams(-1, -2));
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView attribution = label("Источники календаря: ВЫШЛО и KinoNews. Откройте источник в карточке проекта.",
-                10, MUTED, false);
+        TextView attribution = label("Источник календаря: ВЫШЛО", 10, MUTED, false);
         attribution.setPadding(dp(3), dp(8), 0, 0);
-        attribution.setOnClickListener(v -> startActivity(new android.content.Intent(
-                android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://thetvdb.com"))));
         page.addView(attribution);
         setContentView(page);
 
@@ -285,7 +283,7 @@ public final class AfishaActivity extends Activity {
     private void loadCalendar() {
         final int generation = ++requestGeneration;
         final int year = selectedYear, month = selectedMonth;
-        status.setText("Загрузка календаря ВЫШЛО и премьер KinoNews…");
+        status.setText("Загрузка календаря ВЫШЛО…");
         cards.removeAllViews();
         worker.execute(() -> {
             AfishaExternalSources.Result external = AfishaExternalSources.loadMonth(this, year, month);
@@ -294,10 +292,10 @@ public final class AfishaActivity extends Activity {
                 Release item = new Release();
                 item.title = sourceItem.title;
                 item.originalTitle = sourceItem.title;
-                item.searchTitle = sourceItem.title;
+                item.searchTitle = "";
                 item.date = sourceItem.date;
                 item.poster = sourceItem.poster;
-                item.overview = sourceItem.description;
+                item.overview = "";
                 item.source = sourceItem.source;
                 item.sourceUrl = sourceItem.url != null && !sourceItem.url.trim().isEmpty()
                         ? sourceItem.url : sourceItem.sourceUrl;
@@ -321,7 +319,7 @@ public final class AfishaActivity extends Activity {
                 }
                 if (releases.isEmpty()) {
                     String detail = external.errors.isEmpty() ? "" : " Ошибки: " + external.errors.get(0);
-                    status.setText("В выбранном месяце события не найдены." + detail);
+                    status.setText("В выбранном месяце событий не найдено." + detail);
                 } else {
                     String message = "Загружено событий: " + releases.size()
                             + (selectedDay > 0 ? " за " + String.format(Locale.ROOT, "%02d.%02d.%04d",
@@ -560,86 +558,129 @@ public final class AfishaActivity extends Activity {
 
     private void render() {
         cards.removeAllViews();
-        int count = 0;
+        java.util.LinkedHashMap<String, List<Release>> byDate = new java.util.LinkedHashMap<>();
         for (Release r : releases) {
             if (selectedFilter == 1 && !r.series) continue;
             if (selectedFilter == 2 && r.series) continue;
-            addReleaseCard(r);
-            count++;
+            if (r.date == null || !r.date.matches("\\d{4}-\\d{2}-\\d{2}")) continue;
+            List<Release> day = byDate.get(r.date);
+            if (day == null) { day = new ArrayList<>(); byDate.put(r.date, day); }
+            day.add(r);
         }
-        if (count == 0) {
-            TextView empty = label("Для выбранного фильтра премьер нет.", 16, MUTED, false);
+        TextView monthTitle = label(monthTitle(selectedYear, selectedMonth) + "  •  " + releases.size(),
+                18, Color.WHITE, true);
+        monthTitle.setPadding(0, dp(2), 0, dp(12));
+        cards.addView(monthTitle);
+        for (java.util.Map.Entry<String, List<Release>> entry : byDate.entrySet()) {
+            addDayRow(entry.getKey(), entry.getValue());
+        }
+        if (byDate.isEmpty()) {
+            TextView empty = label("Для выбранного месяца премьер нет.", 16, MUTED, false);
             empty.setPadding(dp(8), dp(20), dp(8), dp(20));
             cards.addView(empty);
         }
     }
 
-    private void addReleaseCard(Release r) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setPadding(dp(10), dp(10), dp(10), dp(10));
-        card.setBackground(bg(PANEL, 0));
-        card.setFocusable(true);
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, dp(188));
-        cp.bottomMargin = dp(9);
-        cards.addView(card, cp);
+    private String monthTitle(int year, int month) {
+        String[] names = {"Январь","Февраль","Март","Апрель","Май","Июнь",
+                "Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"};
+        return names[Math.max(0, Math.min(11, month - 1))] + " " + year;
+    }
+
+    private void addDayRow(String isoDate, List<Release> dayItems) {
+        java.util.Calendar date = java.util.Calendar.getInstance();
+        try {
+            Date parsed = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(isoDate);
+            date.setTime(parsed);
+        } catch (Exception ignored) { return; }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+        row.setPadding(0, dp(12), 0, dp(18));
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+        cards.addView(row, rowParams);
+
+        LinearLayout dateColumn = new LinearLayout(this);
+        dateColumn.setOrientation(LinearLayout.VERTICAL);
+        dateColumn.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        dateColumn.setPadding(0, dp(2), dp(8), 0);
+        row.addView(dateColumn, new LinearLayout.LayoutParams(dp(76), -2));
+
+        TextView month = label(monthShort(date.get(java.util.Calendar.MONTH)), 12, Color.WHITE, true);
+        dateColumn.addView(month);
+        TextView dayNumber = label(String.valueOf(date.get(java.util.Calendar.DAY_OF_MONTH)),
+                32, Color.WHITE, true);
+        dayNumber.setPadding(0, dp(3), 0, 0);
+        dateColumn.addView(dayNumber);
+        String weekday = new SimpleDateFormat("EE", new Locale("ru")).format(date.getTime());
+        TextView weekdayView = label(weekday, 11, MUTED, true);
+        dateColumn.addView(weekdayView);
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        if (today.get(java.util.Calendar.YEAR) == date.get(java.util.Calendar.YEAR)
+                && today.get(java.util.Calendar.DAY_OF_YEAR) == date.get(java.util.Calendar.DAY_OF_YEAR)) {
+            TextView todayView = label("сегодня", 10, GOLD, false);
+            dateColumn.addView(todayView);
+        }
+
+        int available = (int) (getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density) - 112;
+        int columns = Math.max(3, Math.min(8, available / 112));
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(columns);
+        grid.setUseDefaultMargins(false);
+        row.addView(grid, new LinearLayout.LayoutParams(0, -2, 1f));
+        int cardWidth = Math.max(dp(72), (int) (available / (float) columns * getResources().getDisplayMetrics().density));
+        for (Release release : dayItems) addPosterTile(grid, release, cardWidth);
+        View separator = new View(this);
+        separator.setBackgroundColor(Color.rgb(48, 54, 61));
+        LinearLayout.LayoutParams sep = new LinearLayout.LayoutParams(-1, dp(1));
+        cards.addView(separator, sep);
+    }
+
+    private String monthShort(int month) {
+        String[] names = {"янв.","фев.","мар.","апр.","май","июн.",
+                "июл.","авг.","сен.","окт.","ноя.","дек."};
+        return names[Math.max(0, Math.min(11, month))];
+    }
+
+    private void addPosterTile(GridLayout grid, Release r, int width) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(3), dp(2), dp(3), dp(8));
+        tile.setFocusable(false);
+        GridLayout.LayoutParams tileParams = new GridLayout.LayoutParams();
+        tileParams.width = width;
+        tileParams.height = -2;
+        grid.addView(tile, tileParams);
+
+        android.widget.FrameLayout posterFrame = new android.widget.FrameLayout(this);
+        posterFrame.setBackground(bg(Color.rgb(40, 45, 51), 0));
+        posterFrame.setClipToOutline(true);
+        tile.addView(posterFrame, new LinearLayout.LayoutParams(-1, (int)(width * 1.5f)));
 
         ImageView poster = new ImageView(this);
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        poster.setBackground(bg(Color.rgb(40, 45, 51), 0));
-        card.addView(poster, new LinearLayout.LayoutParams(dp(112), dp(168)));
+        posterFrame.addView(poster, new android.widget.FrameLayout.LayoutParams(-1, -1));
         String posterSource = r.poster;
         if (posterSource == null || posterSource.trim().isEmpty()) posterSource = r.backdrop;
         poster.setTag(posterSource);
-        poster.setImageDrawable(bg(Color.rgb(40, 45, 51), 0));
         loadPoster(poster, posterSource);
 
-        LinearLayout info = new LinearLayout(this);
-        info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(dp(14), dp(2), dp(6), 0);
-        card.addView(info, new LinearLayout.LayoutParams(0, -1, 1f));
-        TextView date = label(formatDate(r.date), 14, GOLD, true);
-        info.addView(date);
-        String cardTitle = r.title;
         if (r.series && r.episodeNumber > 0) {
-            String episodeCode = String.format(Locale.ROOT, "S%02dE%02d", r.seasonNumber, r.episodeNumber);
-            cardTitle += " · " + episodeCode;
-            if (!r.episodeTitle.isEmpty()) cardTitle += " — " + r.episodeTitle;
+            TextView badge = label("серия " + r.episodeNumber, 10, Color.WHITE, true);
+            badge.setBackground(bg(Color.argb(220, 0, 0, 0), 0));
+            badge.setPadding(dp(5), dp(3), dp(5), dp(3));
+            android.widget.FrameLayout.LayoutParams badgeParams = new android.widget.FrameLayout.LayoutParams(
+                    -2, -2, Gravity.RIGHT | Gravity.BOTTOM);
+            badgeParams.setMargins(0, 0, dp(4), dp(4));
+            posterFrame.addView(badge, badgeParams);
         }
-        TextView name = label(cardTitle, 18, Color.WHITE, true);
-        name.setMaxLines(2);
-        name.setPadding(0, dp(4), 0, dp(2));
-        info.addView(name);
-        TextView type = label((r.series ? "Новая серия" : "Премьера фильма") + " • " + r.source, 12, MUTED, false);
-        info.addView(type);
-        if (r.overview != null && !r.overview.trim().isEmpty()) {
-            TextView overview = label(r.overview, 12, Color.rgb(195, 201, 207), false);
-            overview.setMaxLines(3);
-            overview.setPadding(0, dp(6), 0, 0);
-            info.addView(overview);
-        }
-        card.setOnClickListener(v -> openTrackerSearch(r));
-        card.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == android.view.KeyEvent.ACTION_UP
-                    && (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-                    || keyCode == android.view.KeyEvent.KEYCODE_ENTER)) {
-                openTrackerSearch(r);
-                return true;
-            }
-            return false;
-        });
-        card.setOnFocusChangeListener((v, focus) -> v.setBackground(bg(
-                focus ? Color.rgb(49, 57, 63) : PANEL, focus ? GOLD : 0)));
-    }
 
-    private void openTrackerSearch(Release release) {
-        String query = release.searchTitle == null || release.searchTitle.trim().isEmpty() ? release.title : release.searchTitle;
-        if (query == null || query.trim().isEmpty()) return;
-        android.content.Intent intent = new android.content.Intent(this, MainActivity.class);
-        intent.setData(android.net.Uri.parse("kinozal://search?q=" + android.net.Uri.encode(query.trim())));
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        startActivity(intent);
-        finish();
+        TextView name = label(r.title == null ? "" : r.title, 11, Color.WHITE, true);
+        name.setMaxLines(2);
+        name.setPadding(0, dp(5), 0, 0);
+        tile.addView(name);
     }
 
     private void loadPoster(ImageView view, String path) {
