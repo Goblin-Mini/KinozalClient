@@ -20,6 +20,10 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.net.URL;
+import java.net.HttpURLConnection;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import android.util.LruCache;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -38,6 +42,9 @@ final class AfishaPanel extends LinearLayout {
     private static final int RED = Color.rgb(174, 55, 18);
     private static final int TEAL = Color.rgb(115, 164, 170);
     private static final int MUTED = Color.rgb(160, 169, 178);
+    private static final LruCache<String, Bitmap> MEMORY_POSTERS = new LruCache<String, Bitmap>(12 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) { return Math.max(1, value.getByteCount() / 1024); }
+    };
 
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -321,6 +328,11 @@ final class AfishaPanel extends LinearLayout {
     private void loadPoster(ImageView view, String path) {
         final String tag = path;
         view.setTag(tag);
+        Bitmap inMemory = MEMORY_POSTERS.get(path);
+        if (inMemory != null && !inMemory.isRecycled()) {
+            view.setImageBitmap(inMemory);
+            return;
+        }
         images.execute(() -> {
             Bitmap bitmap = null;
             File cached = posterCacheFile(path);
@@ -329,31 +341,94 @@ final class AfishaPanel extends LinearLayout {
                     bitmap = BitmapFactory.decodeFile(cached.getAbsolutePath());
                 }
                 if (bitmap == null) {
-                    URL url = new URL(path);
-                    String host = url.getHost();
-                    String requestPath = url.getFile();
-                    boolean providerHost = "image.tmdb.org".equalsIgnoreCase(host)
-                            || "thetvdb.com".equalsIgnoreCase(host)
-                            || host.toLowerCase(Locale.ROOT).endsWith(".thetvdb.com")
-                            || "vyshlo.ru".equalsIgnoreCase(host);
-                    byte[] bytes = providerHost
-                            ? AfishaDnsResolver.getBytes(host, requestPath)
-                            : AfishaDnsResolver.getBytes(host, requestPath, AfishaApiSettings.getDnsIndex(activity));
-                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                    if (bitmap != null && bytes.length > 0) {
-                        File parent = cached.getParentFile();
-                        if (parent != null) parent.mkdirs();
-                        try (FileOutputStream out = new FileOutputStream(cached)) {
-                            out.write(bytes);
+                    byte[] bytes = downloadPoster(path);
+                    if (bytes != null && bytes.length > 0) {
+                        bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                        if (bitmap != null) {
+                            File parent = cached.getParentFile();
+                            if (parent != null) parent.mkdirs();
+                            File temp = new File(cached.getAbsolutePath() + ".tmp");
+                            try (FileOutputStream out = new FileOutputStream(temp)) {
+                                out.write(bytes);
+                                out.flush();
+                            }
+                            if (!temp.renameTo(cached)) {
+                                try (FileOutputStream out = new FileOutputStream(cached)) { out.write(bytes); }
+                                temp.delete();
+                            }
                         }
                     }
                 }
+                if (bitmap != null) MEMORY_POSTERS.put(path, bitmap);
             } catch (Exception ignored) { }
             final Bitmap loaded = bitmap;
             activity.runOnUiThread(() -> {
-                if (loaded != null && tag.equals(view.getTag())) view.setImageBitmap(loaded);
+                if (loaded != null && !loaded.isRecycled() && tag.equals(view.getTag())) {
+                    view.setImageBitmap(loaded);
+                }
             });
         });
+    }
+
+    private byte[] downloadPoster(String path) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL(path);
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setInstanceFollowRedirects(true);
+                connection.setConnectTimeout(12000);
+                connection.setReadTimeout(18000);
+                connection.setRequestProperty("User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14; TV) AppleWebKit/537.36 Chrome/120.0 Safari/537.36");
+                connection.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+                connection.setRequestProperty("Referer", "https://vyshlo.ru/");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                int code = connection.getResponseCode();
+                if (code >= 200 && code < 300) {
+                    try (InputStream in = connection.getInputStream();
+                         ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[8192];
+                        int n, total = 0;
+                        while ((n = in.read(buffer)) != -1) {
+                            total += n;
+                            if (total > 12 * 1024 * 1024)
+                                throw new java.io.IOException("Постер больше 12 МБ");
+                            out.write(buffer, 0, n);
+                        }
+                        byte[] bytes = out.toByteArray();
+                        if (bytes.length > 0 && BitmapFactory.decodeByteArray(bytes, 0, bytes.length) != null)
+                            return bytes;
+                        throw new java.io.IOException("Ответ не является изображением");
+                    }
+                }
+                throw new java.io.IOException("HTTP " + code + " при загрузке постера");
+            } catch (Exception e) {
+                last = e;
+                if (attempt < 2) {
+                    try { Thread.sleep(350L * (attempt + 1)); }
+                    catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw interrupted;
+                    }
+                }
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        // Fallback to the app's custom DNS/TLS transport if Android's HTTP stack failed.
+        try {
+            URL url = new URL(path);
+            byte[] bytes = AfishaDnsResolver.getBytes(url.getHost(), url.getFile());
+            if (bytes.length > 0 && BitmapFactory.decodeByteArray(bytes, 0, bytes.length) != null)
+                return bytes;
+        } catch (Exception fallback) {
+            if (last != null) fallback.addSuppressed(last);
+            throw fallback;
+        }
+        if (last != null) throw last;
+        throw new java.io.IOException("Не удалось загрузить постер");
     }
 
     private File posterCacheFile(String url) {
