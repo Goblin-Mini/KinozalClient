@@ -173,9 +173,11 @@ public final class AfishaActivity extends Activity {
         scroll.addView(cards, new ScrollView.LayoutParams(-1, -2));
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView attribution = label("Данные: TMDB и TheTVDB. Премьеры указаны по мировым датам релиза.",
-                11, MUTED, false);
+        TextView attribution = label("Данные предоставлены TMDB и TheTVDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Metadata provided by TheTVDB.",
+                10, MUTED, false);
         attribution.setPadding(dp(3), dp(8), 0, 0);
+        attribution.setOnClickListener(v -> startActivity(new android.content.Intent(
+                android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://thetvdb.com"))));
         page.addView(attribution);
         setContentView(page);
 
