@@ -123,6 +123,7 @@ public class MainActivity extends Activity {
     private ScrollView collectionsScrollView;
     private ScrollView browseScrollView;
     private LinearLayout browseList;
+    private AfishaPanel activeAfishaPanel;
     private LinearLayout homeList, collectionsList;
     private ViewGroup feedScreenParent;
     private ScrollView activeFeedScrollView;
@@ -3420,6 +3421,7 @@ public class MainActivity extends Activity {
     /** Keep Home and Collections as two distinct live view trees. */
     /** Browse/category pages use their own temporary host and cannot erase feed screens. */
     private void activateBrowseScreen() {
+        if (activeAfishaPanel != null) { activeAfishaPanel.dispose(); activeAfishaPanel = null; }
         if (mainSearchBar != null) mainSearchBar.setVisibility(View.VISIBLE);
         if (localListSearchBar != null) localListSearchBar.setVisibility(View.GONE);
         if (feedScreenParent == null) return;
@@ -3449,6 +3451,7 @@ public class MainActivity extends Activity {
     }
 
     private void activateFeedScreen(String screen) {
+        if (activeAfishaPanel != null) { activeAfishaPanel.dispose(); activeAfishaPanel = null; }
         if (mainSearchBar != null) mainSearchBar.setVisibility(View.VISIBLE);
         if (localListSearchBar != null) localListSearchBar.setVisibility(View.GONE);
         if (feedScreenParent == null || homeScrollView == null) return;
@@ -3775,7 +3778,16 @@ public class MainActivity extends Activity {
 
     private void openAfisha() {
         if (!requirePlusFeature("afisha")) return;
-        startActivity(new Intent(this, AfishaActivity.class));
+        activateBrowseScreen();
+        if (activeAfishaPanel != null) activeAfishaPanel.dispose();
+        if (browseList == null) return;
+        browseList.removeAllViews();
+        activeAfishaPanel = new AfishaPanel(this);
+        browseList.addView(activeAfishaPanel,
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        list = browseList;
+        activeFeedScreen = "afisha";
     }
 
     private void showAfishaDnsSettings() {
