@@ -306,13 +306,13 @@ final class AfishaPanel extends LinearLayout {
         });
         card.setOnFocusChangeListener((v, focused) ->
                 v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD, accent)));
+        int posterHeight = (int) ((widthPx - dp(16)) * 1.38f);
         GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
         cp.width = Math.max(dp(100), widthPx - dp(7));
-        cp.height = -2;
+        cp.height = posterHeight + dp(144);
         cp.setMargins(dp(3), dp(2), dp(3), dp(6));
         grid.addView(card, cp);
 
-        int posterHeight = (int) ((widthPx - dp(16)) * 1.38f);
         FrameLayout imageFrame = new FrameLayout(activity);
         imageFrame.setBackground(shape(PANEL, 0));
         imageFrame.setClipToOutline(true);
@@ -367,7 +367,6 @@ final class AfishaPanel extends LinearLayout {
         details.setPadding(dp(3), dp(3), dp(3), 0);
         card.addView(details, new LayoutParams(-1, dp(40)));
 
-        cp.height = posterHeight + dp(144);
     }
 
     private void loadPoster(ImageView view, String path, String referer) {
