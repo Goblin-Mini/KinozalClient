@@ -3,6 +3,8 @@ package com.goblinmini.kinozalclient;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -53,8 +55,16 @@ final class AfishaExternalSources {
 
     static Result loadMonth(Context context, int year, int month, int kind, boolean forceRefresh) {
         Result result = new Result();
-        Map<String, Item> unique = new LinkedHashMap<>();
         String path = kind == 0 ? "/?kind=movie" : kind == 1 ? "/?kind=series" : "/series/episodes";
+        String parsedKey = "parsed:" + path + ":" + year + ":" + month;
+        if (!forceRefresh) {
+            Result cachedResult = readParsedCache(context, parsedKey);
+            if (cachedResult != null) {
+                cachedResult.usedCache = true;
+                return cachedResult;
+            }
+        }
+        Map<String, Item> unique = new LinkedHashMap<>();
         {
             try {
                 String html = cachedText(context, path, forceRefresh,
@@ -73,7 +83,63 @@ final class AfishaExternalSources {
         }
         result.items.addAll(unique.values());
         result.items.sort((a, b) -> a.date.compareTo(b.date));
+        if (!result.items.isEmpty()) writeParsedCache(context, parsedKey, result);
         return result;
+    }
+
+    private static Result readParsedCache(Context context, String key) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String json = prefs.getString(key, null);
+            if (json == null || json.isEmpty()) return null;
+            JSONArray array = new JSONArray(json);
+            Result result = new Result();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) continue;
+                Item item = new Item();
+                item.title = o.optString("title", "");
+                item.date = o.optString("date", "");
+                item.url = o.optString("url", "");
+                item.poster = o.optString("poster", "");
+                item.description = o.optString("description", "");
+                item.source = o.optString("source", "ВЫШЛО");
+                item.sourceUrl = o.optString("sourceUrl", "");
+                item.uid = o.optString("uid", "");
+                item.country = o.optString("country", "");
+                item.series = o.optBoolean("series", false);
+                item.season = o.optInt("season", 0);
+                item.episode = o.optInt("episode", 0);
+                result.items.add(item);
+            }
+            return result;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static void writeParsedCache(Context context, String key, Result result) {
+        try {
+            JSONArray array = new JSONArray();
+            for (Item item : result.items) {
+                JSONObject o = new JSONObject();
+                o.put("title", item.title);
+                o.put("date", item.date);
+                o.put("url", item.url);
+                o.put("poster", item.poster);
+                o.put("description", item.description);
+                o.put("source", item.source);
+                o.put("sourceUrl", item.sourceUrl);
+                o.put("uid", item.uid);
+                o.put("country", item.country);
+                o.put("series", item.series);
+                o.put("season", item.season);
+                o.put("episode", item.episode);
+                array.put(o);
+            }
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(key, array.toString()).apply();
+        } catch (Exception ignored) { }
     }
 
     private interface Loader { String load() throws Exception; }
