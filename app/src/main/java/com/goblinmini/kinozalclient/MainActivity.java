@@ -3140,7 +3140,8 @@ public class MainActivity extends Activity {
         sidebar.addView(menuScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         addMenu("⌂", "Главная", () -> loadInitialCatalog());
         addMenu("▤", "Подборки", () -> loadCollections());
-        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));\n        addMenu("✦", "Афиша", () -> openAfisha(), true);
+        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));
+        addMenu("✦", "Афиша", () -> openAfisha(), true);
 
         Button categoriesButton = button("▦   Категории  ▾");
         categoriesButton.setText(menuIconText("▦   Категории  ▾"));
