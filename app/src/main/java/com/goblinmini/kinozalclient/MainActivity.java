@@ -3817,8 +3817,11 @@ public class MainActivity extends Activity {
                 android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         EditText tvdb = proxyField("Ключ API TheTVDB", saved[1],
                 android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText tvdbPin = proxyField("PIN TheTVDB (если требуется)", saved.length > 2 ? saved[2] : "",
+                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         addProxyField(panel, "TMDB API key", tmdb);
         addProxyField(panel, "TheTVDB API key", tvdb);
+        addProxyField(panel, "TheTVDB subscriber PIN (необязательно)", tvdbPin);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Афиша — API")
@@ -3830,7 +3833,7 @@ public class MainActivity extends Activity {
         dialog.setOnShowListener(ignored -> {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 try {
-                    AfishaApiSettings.save(this, tmdb.getText().toString(), tvdb.getText().toString());
+                    AfishaApiSettings.save(this, tmdb.getText().toString(), tvdb.getText().toString(), tvdbPin.getText().toString());
                     dialog.dismiss();
                     showMessage("Ключи API сохранены");
                 } catch (Exception error) {
@@ -3844,9 +3847,10 @@ public class MainActivity extends Activity {
                         .setNegativeButton("Отмена", null)
                         .setPositiveButton("Удалить", (d, which) -> {
                             try {
-                                AfishaApiSettings.save(this, "", "");
+                                AfishaApiSettings.save(this, "", "", "");
                                 tmdb.setText("");
                                 tvdb.setText("");
+                                tvdbPin.setText("");
                                 showMessage("Ключи API удалены");
                             } catch (Exception error) {
                                 showMessage("Не удалось удалить ключи API: " + safe(error.getMessage()));
