@@ -197,7 +197,7 @@ public final class AfishaActivity extends Activity {
         scroll.addView(cards, new ScrollView.LayoutParams(-1, -2));
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView attribution = label("Данные предоставлены TMDB и TheTVDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Metadata provided by TheTVDB.",
+        TextView attribution = label("Источники календаря: ВЫШЛО и KinoNews. Откройте источник в карточке проекта.",
                 10, MUTED, false);
         attribution.setPadding(dp(3), dp(8), 0, 0);
         attribution.setOnClickListener(v -> startActivity(new android.content.Intent(
@@ -284,29 +284,27 @@ public final class AfishaActivity extends Activity {
 
     private void loadCalendar() {
         final int generation = ++requestGeneration;
-        status.setText("Загрузка премьер за " + String.format(Locale.ROOT, "%02d.%04d", selectedMonth, selectedYear) + "…");
-        cards.removeAllViews();
-        if (tmdbKey.trim().isEmpty() && tvdbKey.trim().isEmpty()) {
-            status.setText("Добавьте API-ключ TMDB или TheTVDB в Настройки → Афиша и API.");
-            Button settings = makeButton("Как добавить ключи");
-            cards.addView(settings, new LinearLayout.LayoutParams(dp(230), dp(48)));
-            settings.setOnClickListener(v -> new AlertDialog.Builder(this)
-                    .setTitle("Ключи API")
-                    .setMessage("Для календаря премьер фильмов и дат выхода отдельных серий необходим TMDB API key. Сохраните его в Настройки → Афиша и API.")
-                    .setPositiveButton("Понятно", null).show());
-            return;
-        }
         final int year = selectedYear, month = selectedMonth;
+        status.setText("Загрузка календаря ВЫШЛО и премьер KinoNews…");
+        cards.removeAllViews();
         worker.execute(() -> {
+            AfishaExternalSources.Result external = AfishaExternalSources.loadMonth(this, year, month);
             List<Release> loaded = new ArrayList<>();
-            List<String> errors = new ArrayList<>();
-            if (!tmdbKey.trim().isEmpty()) {
-                try { loaded.addAll(loadTmdb(year, month)); }
-                catch (Exception e) { errors.add("TMDB: " + friendly(e)); }
+            for (AfishaExternalSources.Item sourceItem : external.items) {
+                Release item = new Release();
+                item.title = sourceItem.title;
+                item.originalTitle = sourceItem.title;
+                item.searchTitle = sourceItem.title;
+                item.date = sourceItem.date;
+                item.poster = sourceItem.poster;
+                item.overview = sourceItem.description;
+                item.source = sourceItem.source;
+                item.series = sourceItem.series;
+                item.seasonNumber = sourceItem.season;
+                item.episodeNumber = sourceItem.episode;
+                loaded.add(item);
             }
-            // TheTVDB's legacy series filter returns first-air dates, not episode air dates.
-            // Do not mix those misleading entries into the episode calendar.
-            Collections.sort(loaded, Comparator.comparing((Release item) -> item.date == null ? "9999" : item.date));
+            Collections.sort(loaded, Comparator.comparing(item -> item.date == null ? "9999" : item.date));
             runOnUiThread(() -> {
                 if (isFinishing() || generation != requestGeneration) return;
                 releases.clear();
@@ -320,13 +318,14 @@ public final class AfishaActivity extends Activity {
                     }
                 }
                 if (releases.isEmpty()) {
-                    status.setText(errors.isEmpty() ? "Премьер и новых серий за выбранный месяц не найдено."
-                            : "Не удалось загрузить данные. " + errors.get(0));
+                    String detail = external.errors.isEmpty() ? "" : " Ошибки: " + external.errors.get(0);
+                    status.setText("В выбранном месяце события не найдены." + detail);
                 } else {
-                    status.setText("Найдено премьер и новых серий: " + releases.size()
+                    String message = "Загружено событий: " + releases.size()
                             + (selectedDay > 0 ? " за " + String.format(Locale.ROOT, "%02d.%02d.%04d",
-                                    selectedDay, selectedMonth, selectedYear) : " за месяц")
-                            + (errors.isEmpty() ? "" : " • часть источников недоступна"));
+                                    selectedDay, selectedMonth, selectedYear) : " за месяц");
+                    if (!external.errors.isEmpty()) message += " • недоступно источников: " + external.errors.size();
+                    status.setText(message);
                     render();
                 }
             });
