@@ -419,7 +419,7 @@ public final class AfishaActivity extends Activity {
                 if (airDate.compareTo(from) < 0 || airDate.compareTo(to) > 0) continue;
                 Release item = new Release();
                 item.id = showId; item.series = true; item.title = showTitle; item.originalTitle = original;
-                item.searchTitle = showTitle; item.date = airDate; item.poster = poster; item.backdrop = backdrop;
+                item.searchTitle = preferredSearchTitle(original, showTitle); item.date = airDate; item.poster = poster; item.backdrop = backdrop;
                 item.overview = episode.optString("overview", "");
                 if (item.overview.trim().isEmpty()) item.overview = overview;
                 item.source = "TMDB"; item.seasonNumber = seasonNumber; item.episodeNumber = episode.optInt("episode_number");
@@ -439,6 +439,7 @@ public final class AfishaActivity extends Activity {
             item.series = series;
             item.title = row.optString(series ? "name" : "title", "").trim();
             item.originalTitle = row.optString(series ? "original_name" : "original_title", "");
+            item.searchTitle = preferredSearchTitle(item.originalTitle, item.title);
             item.date = row.optString(series ? "first_air_date" : "release_date", "");
             item.poster = row.optString("poster_path", "");
             item.backdrop = row.optString("backdrop_path", "");
@@ -480,6 +481,30 @@ public final class AfishaActivity extends Activity {
             if (isRussianTitle(item.title)) result.add(item);
         }
         return result;
+    }
+
+    // Prefer the original Latin-script title for tracker search when TMDB provides one.
+    // Keep the Russian display title as a fallback for non-Latin originals.
+    private String preferredSearchTitle(String originalTitle, String russianTitle) {
+        if (originalTitle == null || originalTitle.trim().isEmpty()) return russianTitle;
+        boolean hasLatin = false;
+        for (int offset = 0; offset < originalTitle.length();) {
+            int cp = originalTitle.codePointAt(offset);
+            offset += Character.charCount(cp);
+            Character.UnicodeBlock block = Character.UnicodeBlock.of(cp);
+            if (block == Character.UnicodeBlock.CYRILLIC
+                    || block == Character.UnicodeBlock.CYRILLIC_SUPPLEMENTARY
+                    || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS
+                    || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A
+                    || block == Character.UnicodeBlock.HIRAGANA
+                    || block == Character.UnicodeBlock.KATAKANA
+                    || block == Character.UnicodeBlock.HANGUL_SYLLABLES
+                    || block == Character.UnicodeBlock.ARABIC
+                    || block == Character.UnicodeBlock.ARABIC_PRESENTATION_FORMS_A
+                    || block == Character.UnicodeBlock.ARABIC_PRESENTATION_FORMS_B) return russianTitle;
+            if (Character.isLetter(cp) && block == Character.UnicodeBlock.BASIC_LATIN) hasLatin = true;
+        }
+        return hasLatin ? originalTitle.trim() : russianTitle;
     }
 
     private boolean isRussianTitle(String title) {
