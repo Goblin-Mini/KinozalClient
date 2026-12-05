@@ -419,7 +419,7 @@ public final class AfishaActivity extends Activity {
                 if (airDate.compareTo(from) < 0 || airDate.compareTo(to) > 0) continue;
                 Release item = new Release();
                 item.id = showId; item.series = true; item.title = showTitle; item.originalTitle = original;
-                item.searchTitle = preferredSearchTitle(original, showTitle); item.date = airDate; item.poster = poster; item.backdrop = backdrop;
+                item.searchTitle = resolveTrackerSearchTitle(true, showId, original, showTitle, query); item.date = airDate; item.poster = poster; item.backdrop = backdrop;
                 item.overview = episode.optString("overview", "");
                 if (item.overview.trim().isEmpty()) item.overview = overview;
                 item.source = "TMDB"; item.seasonNumber = seasonNumber; item.episodeNumber = episode.optInt("episode_number");
@@ -429,7 +429,7 @@ public final class AfishaActivity extends Activity {
             }
         }
     }
-    private void appendTmdb(List<Release> out, JSONArray rows, boolean series) {
+    private void appendTmdb(List<Release> out, JSONArray rows, boolean series) throws Exception {
         if (rows == null) return;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
@@ -445,7 +445,11 @@ public final class AfishaActivity extends Activity {
             item.backdrop = row.optString("backdrop_path", "");
             item.overview = row.optString("overview", "");
             item.source = "TMDB";
-            if (!series && isRussianTitle(item.title) && item.date.matches("\\d{4}-\\d{2}-\\d{2}")) out.add(item);
+            if (!series && isRussianTitle(item.title) && item.date.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                item.searchTitle = resolveTrackerSearchTitle(false, item.id, item.originalTitle, item.title,
+                        "api_key=" + enc(tmdbKey.trim()) + "&language=ru-RU&include_adult=false");
+                out.add(item);
+            }
         }
     }
     private List<Release> loadTvdb(int year, int month) throws Exception {
@@ -483,28 +487,48 @@ public final class AfishaActivity extends Activity {
         return result;
     }
 
-    // Prefer the original Latin-script title for tracker search when TMDB provides one.
-    // Keep the Russian display title as a fallback for non-Latin originals.
-    private String preferredSearchTitle(String originalTitle, String russianTitle) {
-        if (originalTitle == null || originalTitle.trim().isEmpty()) return russianTitle;
-        boolean hasLatin = false;
-        for (int offset = 0; offset < originalTitle.length();) {
-            int cp = originalTitle.codePointAt(offset);
-            offset += Character.charCount(cp);
-            Character.UnicodeBlock block = Character.UnicodeBlock.of(cp);
-            if (block == Character.UnicodeBlock.CYRILLIC
-                    || block == Character.UnicodeBlock.CYRILLIC_SUPPLEMENTARY
-                    || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS
-                    || block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A
-                    || block == Character.UnicodeBlock.HIRAGANA
-                    || block == Character.UnicodeBlock.KATAKANA
-                    || block == Character.UnicodeBlock.HANGUL_SYLLABLES
-                    || block == Character.UnicodeBlock.ARABIC
-                    || block == Character.UnicodeBlock.ARABIC_PRESENTATION_FORMS_A
-                    || block == Character.UnicodeBlock.ARABIC_PRESENTATION_FORMS_B) return russianTitle;
-            if (Character.isLetter(cp) && block == Character.UnicodeBlock.BASIC_LATIN) hasLatin = true;
+    // Use the English/original title whenever available. If TMDB's original title
+    // is non-Latin, look for an English alternative title before falling back to Russian.
+    private String resolveTrackerSearchTitle(boolean series, int id, String originalTitle,
+                                               String russianTitle, String query) throws Exception {
+        if (containsLatinLetters(originalTitle)) return originalTitle.trim();
+        if (id > 0) {
+            String endpoint = series ? "/3/tv/" + id + "/alternative_titles?"
+                    : "/3/movie/" + id + "/alternative_titles?";
+            JSONObject response = new JSONObject(AfishaDnsResolver.get(TMDB_HOST, endpoint + query, null, null));
+            JSONArray titles = response.optJSONArray(series ? "results" : "titles");
+            if (titles != null) {
+                for (int i = 0; i < titles.length(); i++) {
+                    JSONObject candidate = titles.optJSONObject(i);
+                    if (candidate == null) continue;
+                    String country = candidate.optString(series ? "iso_3166_1" : "iso_3166_1", "");
+                    String title = candidate.optString("title", "").trim();
+                    if ("US".equalsIgnoreCase(country) && containsLatinLetters(title)) return title;
+                }
+                for (int i = 0; i < titles.length(); i++) {
+                    JSONObject candidate = titles.optJSONObject(i);
+                    if (candidate == null) continue;
+                    String title = candidate.optString("title", "").trim();
+                    if (containsLatinLetters(title)) return title;
+                }
+            }
         }
-        return hasLatin ? originalTitle.trim() : russianTitle;
+        return russianTitle;
+    }
+
+    private String preferredSearchTitle(String originalTitle, String russianTitle) {
+        return containsLatinLetters(originalTitle) ? originalTitle.trim() : russianTitle;
+    }
+
+    private boolean containsLatinLetters(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        for (int offset = 0; offset < value.length();) {
+            int cp = value.codePointAt(offset);
+            offset += Character.charCount(cp);
+            if (Character.isLetter(cp)
+                    && Character.UnicodeBlock.of(cp) == Character.UnicodeBlock.BASIC_LATIN) return true;
+        }
+        return false;
     }
 
     private boolean isRussianTitle(String title) {
