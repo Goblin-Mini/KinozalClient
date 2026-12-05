@@ -56,7 +56,7 @@ final class AfishaPanel extends LinearLayout {
     private LinearLayout content;
     private TextView status;
     private Spinner monthSpinner, yearSpinner;
-    private int selectedYear, selectedMonth, filter = 2;
+    private int selectedYear, selectedMonth, filter = 0;
     private int generation;
     private TextView[] filterButtons = new TextView[3];
 
@@ -134,9 +134,9 @@ final class AfishaPanel extends LinearLayout {
         tabs.setOrientation(HORIZONTAL);
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setPadding(0, dp(2), 0, dp(7));
-        addTab(tabs, "Даты серий", 2);
+        addTab(tabs, "Фильмы", 0);
         addTab(tabs, "Премьеры сериалов", 1);
-        addTab(tabs, "Премьеры фильмов", 0);
+        addTab(tabs, "Новые серии", 2);
         addView(tabs, new LayoutParams(-1, dp(48)));
 
         status = text("Загрузка…", 12, MUTED, false);
@@ -328,10 +328,8 @@ final class AfishaPanel extends LinearLayout {
             TextView episode = text("Серия " + item.episode, 10, accent, true);
             episode.setPadding(dp(2), dp(4), dp(2), dp(1));
             card.addView(episode);
-        } else {
-            String kindLabel = filter == 0 ? "Премьера фильма"
-                    : filter == 1 ? "Премьера сериала" : "Дата серии";
-            TextView kind = text(kindLabel, 10, MUTED, true);
+        } else if (filter != 0) {
+            TextView kind = text(filter == 1 ? "Премьера сериала" : "Дата серии", 10, MUTED, true);
             kind.setPadding(dp(2), dp(4), dp(2), dp(1));
             card.addView(kind);
         }
@@ -366,7 +364,7 @@ final class AfishaPanel extends LinearLayout {
                     bitmap = BitmapFactory.decodeFile(cached.getAbsolutePath());
                 }
                 if (bitmap == null) {
-                    byte[] bytes = downloadPoster(path, referer);
+                    byte[] bytes = downloadPoster(path);
                     if (bytes != null && bytes.length > 0) {
                         bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                         if (bitmap != null) {
@@ -395,7 +393,7 @@ final class AfishaPanel extends LinearLayout {
         });
     }
 
-    private byte[] downloadPoster(String path, String referer) throws Exception {
+    private byte[] downloadPoster(String path) throws Exception {
         Exception last = null;
         for (int attempt = 0; attempt < 3; attempt++) {
             HttpURLConnection connection = null;

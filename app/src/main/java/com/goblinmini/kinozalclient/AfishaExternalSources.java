@@ -221,10 +221,25 @@ final class AfishaExternalSources {
             if (date.isEmpty()) continue;
 
             String title = clean(link.text());
+            if (isGenericImageLabel(title)) title = "";
             Element image = link.selectFirst("img");
-            if (title.isEmpty() && image != null) title = clean(image.attr("alt"));
+            if (title.isEmpty() && image != null) {
+                String alt = clean(image.attr("alt"));
+                if (!isGenericImageLabel(alt)) title = alt;
+            }
             if (title.isEmpty()) {
                 // Some layouts put the poster and title in separate links.
+                Elements relatedLinks = card.select(
+                        "a[href*='movie_'], a[href*='serial_'], a[href*='series_'], a[href*='tvshow_']");
+                for (Element related : relatedLinks) {
+                    String candidate = clean(related.text());
+                    if (!candidate.isEmpty() && !isGenericImageLabel(candidate)) {
+                        title = candidate;
+                        break;
+                    }
+                }
+            }
+            if (title.isEmpty()) {
                 Element heading = card.selectFirst("h1,h2,h3,h4,.title,.name");
                 if (heading != null) title = clean(heading.text());
             }
@@ -250,6 +265,13 @@ final class AfishaExternalSources {
             out.add(item);
         }
         return out;
+    }
+
+    private static boolean isGenericImageLabel(String value) {
+        String normalized = clean(value).toLowerCase(Locale.ROOT);
+        return normalized.isEmpty() || "image".equals(normalized)
+                || "img".equals(normalized) || "постер".equals(normalized)
+                || "изображение".equals(normalized);
     }
 
     private static Element nearestDateContainer(Element link) {
