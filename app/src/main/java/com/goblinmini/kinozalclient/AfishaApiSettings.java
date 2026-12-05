@@ -1,0 +1,82 @@
+package com.goblinmini.kinozalclient;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Stores Afisha provider API keys encrypted with a per-install Android Keystore key. */
+final class AfishaApiSettings {
+    private static final String PREFS = "kinozal_afisha_api";
+    private static final String KEY_ALIAS = "kinozal_afisha_api_aes";
+
+    private AfishaApiSettings() { }
+
+    static String[] load(Context context) {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return new String[] {
+                read(context, prefs.getString("tmdb_enc", "")),
+                read(context, prefs.getString("tvdb_enc", ""))
+        };
+    }
+
+    static void save(Context context, String tmdbKey, String tvdbKey) throws Exception {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String tmdb = tmdbKey == null ? "" : tmdbKey.trim();
+        String tvdb = tvdbKey == null ? "" : tvdbKey.trim();
+        prefs.edit()
+                .putString("tmdb_enc", tmdb.isEmpty() ? "" : encrypt(context, tmdb))
+                .putString("tvdb_enc", tvdb.isEmpty() ? "" : encrypt(context, tvdb))
+                .apply();
+    }
+
+    private static String read(Context context, String encrypted) {
+        if (encrypted == null || encrypted.isEmpty()) return "";
+        try {
+            byte[] input = Base64.decode(encrypted, Base64.NO_WRAP);
+            if (input.length < 29) return "";
+            byte[] iv = java.util.Arrays.copyOfRange(input, 0, 12);
+            byte[] data = java.util.Arrays.copyOfRange(input, 12, input.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getKey(), new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(data), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static String encrypt(Context context, String value) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, getKey());
+        byte[] iv = cipher.getIV();
+        byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+        byte[] result = new byte[iv.length + encrypted.length];
+        System.arraycopy(iv, 0, result, 0, iv.length);
+        System.arraycopy(encrypted, 0, result, iv.length, encrypted.length);
+        return Base64.encodeToString(result, Base64.NO_WRAP);
+    }
+
+    private static SecretKey getKey() throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        if (store.containsAlias(KEY_ALIAS)) return (SecretKey) store.getKey(KEY_ALIAS, null);
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build());
+        return generator.generateKey();
+    }
+}
