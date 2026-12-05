@@ -298,7 +298,7 @@ public final class AfishaActivity extends Activity {
                 item.date = sourceItem.date;
                 item.poster = sourceItem.poster;
                 item.overview = sourceItem.description;
-                item.source = sourceItem.source;\n                item.sourceUrl = sourceItem.sourceUrl;
+                item.source = sourceItem.source;\n                item.sourceUrl = sourceItem.url != null && !sourceItem.url.trim().isEmpty()\n                        ? sourceItem.url : sourceItem.sourceUrl;
                 item.series = sourceItem.series;
                 item.seasonNumber = sourceItem.season;
                 item.episodeNumber = sourceItem.episode;
