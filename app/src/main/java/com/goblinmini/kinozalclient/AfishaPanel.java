@@ -46,7 +46,9 @@ final class AfishaPanel extends LinearLayout {
         @Override protected int sizeOf(String key, Bitmap value) { return Math.max(1, value.getByteCount() / 1024); }
     };
 
-    private final Activity activity;\n    interface SearchListener { void search(String query); }\n    private final SearchListener searchListener;
+    private final Activity activity;
+    interface SearchListener { void search(String query); }
+    private final SearchListener searchListener;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService images = Executors.newFixedThreadPool(5);
     private final List<AfishaExternalSources.Item> items = new ArrayList<>();
@@ -58,9 +60,12 @@ final class AfishaPanel extends LinearLayout {
     private int generation;
     private TextView[] filterButtons = new TextView[3];
 
-    AfishaPanel(Activity activity) {
+    AfishaPanel(Activity activity) { this(activity, null); }
+
+    AfishaPanel(Activity activity, SearchListener searchListener) {
         super(activity);
         this.activity = activity;
+        this.searchListener = searchListener;
         String accentName = activity.getSharedPreferences("kinozal_settings", 0)
                 .getString("accent_color", "gold");
         accent = "silver".equals(accentName) ? Color.rgb(214, 219, 224)
