@@ -58,10 +58,15 @@ final class AfishaDnsResolver {
     }
 
     private static List<InetAddress> resolve(String host, boolean forceQuad9, int dnsIndex) throws Exception {
-        if (!forceQuad9 && dnsIndex == 0) {
+        // Android's resolver follows the device's active network and Private DNS
+        // configuration. Prefer it first: many TV networks block raw UDP/53 even
+        // when normal HTTPS traffic and Android's own DNS service work correctly.
+        try {
             List<InetAddress> system = new ArrayList<>();
             java.util.Collections.addAll(system, InetAddress.getAllByName(host));
-            return system;
+            if (!system.isEmpty()) return system;
+        } catch (Exception systemDnsError) {
+            // Continue with the explicitly selected public resolver below.
         }
         String[] servers;
         if (forceQuad9 || dnsIndex == 4) servers = new String[]{"9.9.9.9", "149.112.112.112"};
