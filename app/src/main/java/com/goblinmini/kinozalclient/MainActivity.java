@@ -3140,7 +3140,7 @@ public class MainActivity extends Activity {
         sidebar.addView(menuScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         addMenu("⌂", "Главная", () -> loadInitialCatalog());
         addMenu("▤", "Подборки", () -> loadCollections());
-        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));
+        addMenu("⇩", "Все раздачи", () -> load("browse.php", "Все раздачи"));\n        addMenu("✦", "Афиша", () -> openAfisha(), true);
 
         Button categoriesButton = button("▦   Категории  ▾");
         categoriesButton.setText(menuIconText("▦   Категории  ▾"));
@@ -3772,6 +3772,35 @@ public class MainActivity extends Activity {
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
     }
 
+    private void openAfisha() {
+        if (!requirePlusFeature("afisha")) return;
+        startActivity(new Intent(this, AfishaActivity.class));
+    }
+
+    private void showAfishaDnsSettings() {
+        int selected = AfishaApiSettings.getDnsIndex(this);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("DNS приложения")
+                .setSingleChoiceItems(AfishaApiSettings.DNS_LABELS, selected, (d, which) -> {
+                    AfishaApiSettings.setDnsIndex(this, which);
+                    d.dismiss();
+                    showMessage("Выбор DNS сохранён");
+                })
+                .setNegativeButton("Закрыть", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            TextView note = new TextView(this);
+            note.setText("Для запросов к TMDB и TheTVDB всегда принудительно используется Quad9 (9.9.9.9).");
+            note.setTextColor(TEAL);
+            note.setTextSize(12);
+            note.setPadding(dp(20), dp(8), dp(20), dp(8));
+            // Keep the DNS exception visible without changing the dialog's list.
+            dialog.setMessage("TMDB и TheTVDB всегда используют Quad9 независимо от выбранного DNS.");
+        });
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
+    }
+
     private void showAfishaApiSettings() {
         String[] saved = AfishaApiSettings.load(this);
         LinearLayout panel = new LinearLayout(this);
@@ -3878,7 +3907,7 @@ public class MainActivity extends Activity {
 
         addSettingsAction(right, "Цвет акцента", () -> showAccentPicker());
         addSettingsAction(right, "TorrServe", () -> showTorrServeSettings());
-        addSettingsAction(right, "Афиша и API", () -> showAfishaApiSettings());
+        addSettingsAction(right, "Афиша и API", () -> showAfishaApiSettings());\n        addSettingsAction(right, "DNS приложения", () -> showAfishaDnsSettings());
         Button backupAction = addSettingsAction(right, "Резервная копия", () -> {
             if (!requirePlusFeature("backup")) return;
             new AlertDialog.Builder(this)
