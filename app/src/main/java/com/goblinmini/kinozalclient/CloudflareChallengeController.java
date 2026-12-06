@@ -16,6 +16,7 @@ public final class CloudflareChallengeController {
     private volatile String pendingUrl;
     private volatile int pendingStatus;
     private volatile String pendingRay;
+    private volatile boolean lastChallengeSucceeded = false;
 
     public void setListener(Listener value) {
         listener = value;
@@ -24,6 +25,7 @@ public final class CloudflareChallengeController {
 
     public boolean report(String url, int statusCode, String cfRay) {
         if (!active.compareAndSet(false, true)) return false;
+        lastChallengeSucceeded = false;
         pendingUrl = url;
         pendingStatus = statusCode;
         pendingRay = cfRay;
@@ -47,6 +49,7 @@ public final class CloudflareChallengeController {
     public void onChallengeFinished() {
         pendingUrl = null;
         synchronized (this) {
+            lastChallengeSucceeded = true;
             active.set(false);
             notifyAll();
         }
@@ -68,11 +71,16 @@ public final class CloudflareChallengeController {
                 return false;
             }
         }
-        return true;
+        return lastChallengeSucceeded;
     }
 
-    /** Release the notification gate if the challenge UI could not be opened. */
+    /** Release waiting requests without retrying when the challenge UI failed. */
     public void onChallengeDismissed() {
-        onChallengeFinished();
+        pendingUrl = null;
+        synchronized (this) {
+            lastChallengeSucceeded = false;
+            active.set(false);
+            notifyAll();
+        }
     }
 }
