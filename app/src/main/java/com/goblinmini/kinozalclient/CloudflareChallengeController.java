@@ -46,7 +46,29 @@ public final class CloudflareChallengeController {
     /** Called when the browser has completed the challenge and cookies were flushed. */
     public void onChallengeFinished() {
         pendingUrl = null;
-        active.set(false);
+        synchronized (this) {
+            active.set(false);
+            notifyAll();
+        }
+    }
+
+    /**
+     * Native request workers wait here while the UI completes the browser
+     * challenge. Returning true means the original request may be retried.
+     */
+    public synchronized boolean awaitClearance(long timeoutMs) {
+        long deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs;
+        while (active.get()) {
+            long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+            if (remaining <= 0) return false;
+            try {
+                wait(remaining);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Release the notification gate if the challenge UI could not be opened. */
