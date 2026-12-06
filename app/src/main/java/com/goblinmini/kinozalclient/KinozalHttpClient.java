@@ -474,14 +474,16 @@ public final class KinozalHttpClient {
      */
     private boolean reportCloudflareChallenge(String url, int statusCode,
             String mitigated, String server, String ray, String body) {
-        if (statusCode != 403 && statusCode != 503) return false;
         String lower = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
         boolean explicitChallenge = "challenge".equalsIgnoreCase(mitigated);
         boolean cloudflarePage = server != null && server.toLowerCase(java.util.Locale.ROOT).contains("cloudflare")
                 && (lower.contains("_cf_chl_opt") || lower.contains("cf-chl-")
                     || lower.contains("challenge-platform") || lower.contains("just a moment")
                     || lower.contains("checking your browser"));
-        if (!explicitChallenge && !cloudflarePage) return false;
+        // Cloudflare may serve a challenge as HTTP 200 as well as 403/503.
+        // Keep ordinary 403/503 responses out unless they carry a challenge marker.
+        if (!explicitChallenge && !(cloudflarePage
+                && (statusCode == 200 || statusCode == 403 || statusCode == 503))) return false;
         cloudflareChallengeController.report(url, statusCode, ray);
         return true;
     }
