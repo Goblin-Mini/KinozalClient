@@ -360,6 +360,9 @@ public final class KinozalHttpClient {
             if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, body)) {
                 throw new CloudflareChallengeException(current, code);
             }
+            if (code >= 200 && code < 300 && isLoginPage(body)) {
+                throw new SecurityException("Это зеркало требует авторизацию для доступа к страницам сайта.");
+            }
             if (code < 200 || code >= 300) {
                 throw new java.io.IOException("HTTP " + code + ": "
                         + body.replaceAll("\\s+", " ").trim().substring(0,
