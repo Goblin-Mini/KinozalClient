@@ -86,7 +86,7 @@ public final class KinozalHttpClient {
         networkProxy = proxy == null ? java.net.Proxy.NO_PROXY : proxy;
     }
 
-    public synchronized boolean isAuthenticated() {
+    public boolean isAuthenticated() {
         try {
             String html = request(baseUrl + "/browse.php", "GET", null, false);
             return !isLoginPage(html) && !html.isEmpty();
@@ -95,7 +95,7 @@ public final class KinozalHttpClient {
         }
     }
 
-    public synchronized void login(String username, String password) throws Exception {
+    public void login(String username, String password) throws Exception {
         if (username == null || username.trim().isEmpty() || password == null || password.isEmpty()) {
             throw new IllegalArgumentException("Введите логин и пароль");
         }
@@ -202,12 +202,12 @@ public final class KinozalHttpClient {
     }
 
     /** Download a protected image or torrent using the same authenticated HTTP cookie jar. */
-    public synchronized byte[] fetchBytes(String target, String accept) throws Exception {
+    public byte[] fetchBytes(String target, String accept) throws Exception {
         return fetchBytes(target, accept, baseUrl + "/");
     }
 
     /** Download a protected file with the details page as Referer (Kinozal checks hotlink origin). */
-    public synchronized byte[] fetchBytes(String target, String accept, String referer) throws Exception {
+    public byte[] fetchBytes(String target, String accept, String referer) throws Exception {
         for (int attempt = 0; ; attempt++) {
             try {
                 return fetchBytesOnce(target, accept, referer);
@@ -275,7 +275,7 @@ public final class KinozalHttpClient {
         return request(target, "GET", null, false);
     }
 
-    public synchronized String fetch(String pathOrUrl) throws Exception {
+    public String fetch(String pathOrUrl) throws Exception {
         String target = pathOrUrl.startsWith("http") ? pathOrUrl : baseUrl + "/" + pathOrUrl.replaceFirst("^/+", "");
         String html = request(target, "GET", null, false);
         if (isLoginPage(html)) throw new SecurityException("Сессия Kinozal завершилась. Войдите снова.");
@@ -288,7 +288,7 @@ public final class KinozalHttpClient {
      * The details page is sent as Referer, matching Kinozal TV's native
      * request flow while avoiding WebView fetch stalls.
      */
-    public synchronized String fetchTextWithReferer(String target, String referer) throws Exception {
+    public String fetchTextWithReferer(String target, String referer) throws Exception {
         for (int attempt = 0; ; attempt++) {
             try {
                 return fetchTextWithRefererOnce(target, referer);
@@ -351,7 +351,7 @@ public final class KinozalHttpClient {
     }
 
     /** Submit a site category/filter form while preserving its original fields. */
-    public synchronized String fetchPost(String url, String body) throws Exception {
+    public String fetchPost(String url, String body) throws Exception {
         String target = url.startsWith("http") ? url : baseUrl + "/" + url.replaceFirst("^/+", "");
         String html = request(target, "POST", body, true);
         if (isLoginPage(html)) throw new SecurityException("Сессия Kinozal завершилась. Войдите снова.");
