@@ -89,7 +89,7 @@ public final class KinozalHttpClient {
     public boolean isAuthenticated() {
         try {
             String html = request(baseUrl + "/browse.php", "GET", null, false);
-            return !isLoginPage(html) && !html.isEmpty();
+            return hasAuthenticatedMarker(html);
         } catch (Exception e) {
             return false;
         }
@@ -129,9 +129,10 @@ public final class KinozalHttpClient {
         if (action.isEmpty()) action = loginUrl;
         String response = request(action, "POST", body.toString(), true);
         String probe = request(baseUrl + "/browse.php", "GET", null, false);
-        if (isLoginPage(probe) || probe.isEmpty()) {
-            cookies.getCookieStore().removeAll();
-            throw new SecurityException("Вход не подтверждён сайтом. Проверьте логин и пароль; возможно, зеркало требует дополнительную проверку.");
+        if (!hasAuthenticatedMarker(probe)) {
+            // Do not clear the cookie jar here: it also contains Cloudflare
+            // clearance cookies and a failed login must not discard them.
+            throw new SecurityException("Вход не подтверждён сайтом. Не найден признак onclick=\"return mess_out\"; проверьте логин и пароль.");
         }
         persistCookies();
     }
@@ -467,6 +468,17 @@ public final class KinozalHttpClient {
         if (!explicitChallenge && !cloudflarePage) return false;
         cloudflareChallengeController.report(url, statusCode, ray);
         return true;
+    }
+
+    /** Kinozal's authenticated-page marker; guest pages do not contain this handler. */
+    private boolean hasAuthenticatedMarker(String html) {
+        if (html == null || html.isEmpty()) return false;
+        org.jsoup.nodes.Document document = org.jsoup.Jsoup.parse(html);
+        for (org.jsoup.nodes.Element element : document.select("[onclick]")) {
+            String handler = element.attr("onclick").replaceAll("\\s+", "").toLowerCase(java.util.Locale.ROOT);
+            if (handler.contains("returnmess_out")) return true;
+        }
+        return false;
     }
 
     private boolean isLoginPage(String html) {
