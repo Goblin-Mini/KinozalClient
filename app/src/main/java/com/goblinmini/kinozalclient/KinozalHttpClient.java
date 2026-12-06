@@ -208,6 +208,16 @@ public final class KinozalHttpClient {
 
     /** Download a protected file with the details page as Referer (Kinozal checks hotlink origin). */
     public synchronized byte[] fetchBytes(String target, String accept, String referer) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return fetchBytesOnce(target, accept, referer);
+            } catch (CloudflareChallengeException challenge) {
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+            }
+        }
+    }
+
+    private byte[] fetchBytesOnce(String target, String accept, String referer) throws Exception {
         String current = target.startsWith("http") ? target : baseUrl + "/" + target.replaceFirst("^/+", "");
         for (int redirect = 0; redirect < 9; redirect++) {
             URL url = new URL(current);
@@ -279,6 +289,16 @@ public final class KinozalHttpClient {
      * request flow while avoiding WebView fetch stalls.
      */
     public synchronized String fetchTextWithReferer(String target, String referer) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return fetchTextWithRefererOnce(target, referer);
+            } catch (CloudflareChallengeException challenge) {
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+            }
+        }
+    }
+
+    private String fetchTextWithRefererOnce(String target, String referer) throws Exception {
         String current = target.startsWith("http") ? target
                 : baseUrl + "/" + target.replaceFirst("^/+", "");
         for (int redirect = 0; redirect < 9; redirect++) {
@@ -339,6 +359,16 @@ public final class KinozalHttpClient {
     }
 
     private String request(String target, String method, String body, boolean formPost) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return requestOnce(target, method, body, formPost);
+            } catch (CloudflareChallengeException challenge) {
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+            }
+        }
+    }
+
+    private String requestOnce(String target, String method, String body, boolean formPost) throws Exception {
         String current = target;
         String currentMethod = method;
         String currentBody = body;
