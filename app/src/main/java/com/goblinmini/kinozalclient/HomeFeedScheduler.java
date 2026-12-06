@@ -49,6 +49,25 @@ public final class HomeFeedScheduler {
 
     private HomeFeedScheduler() { }
 
+    /** Runs a silent authenticated browse.php request once per hour. */
+    public static void ensureSessionKeepAliveScheduled(Context context) {
+        androidx.work.Constraints constraints = new androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .build();
+        androidx.work.PeriodicWorkRequest request =
+                new androidx.work.PeriodicWorkRequest.Builder(
+                        KinozalSessionKeepAliveWorker.class, 1L, TimeUnit.HOURS)
+                        .setConstraints(constraints)
+                        .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL,
+                                15L, TimeUnit.MINUTES)
+                        .addTag("kinozal-session-keepalive")
+                        .build();
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                "kinozal-session-keepalive",
+                androidx.work.ExistingPeriodicWorkPolicy.KEEP,
+                request);
+    }
+
     public static void scheduleInitial(Context context, String group) {
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;

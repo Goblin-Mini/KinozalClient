@@ -41,6 +41,8 @@ public final class KinozalHttpClient {
     private String baseUrl;
     private volatile String userAgent;
     private volatile java.net.Proxy networkProxy = java.net.Proxy.NO_PROXY;
+    private final CloudflareChallengeController cloudflareChallengeController =
+            new CloudflareChallengeController();
 
     public KinozalHttpClient(Context context, String mirror) {
         this.context = context.getApplicationContext();
@@ -70,12 +72,21 @@ public final class KinozalHttpClient {
 
     public String getUserAgent() { return userAgent; }
 
+    /** Register the UI callback for native HTTP Cloudflare challenges. */
+    public void setCloudflareChallengeListener(CloudflareChallengeController.Listener listener) {
+        cloudflareChallengeController.setListener(listener);
+    }
+
+    public CloudflareChallengeController getCloudflareChallengeController() {
+        return cloudflareChallengeController;
+    }
+
     /** Route native HTTP requests through the app-owned local SOCKS5 bridge. */
     public void setProxy(java.net.Proxy proxy) {
         networkProxy = proxy == null ? java.net.Proxy.NO_PROXY : proxy;
     }
 
-    public synchronized boolean isAuthenticated() {
+    public boolean isAuthenticated() {
         try {
             String html = request(baseUrl + "/browse.php", "GET", null, false);
             return !isLoginPage(html) && !html.isEmpty();
@@ -84,7 +95,7 @@ public final class KinozalHttpClient {
         }
     }
 
-    public synchronized void login(String username, String password) throws Exception {
+    public void login(String username, String password) throws Exception {
         if (username == null || username.trim().isEmpty() || password == null || password.isEmpty()) {
             throw new IllegalArgumentException("Введите логин и пароль");
         }
@@ -191,12 +202,22 @@ public final class KinozalHttpClient {
     }
 
     /** Download a protected image or torrent using the same authenticated HTTP cookie jar. */
-    public synchronized byte[] fetchBytes(String target, String accept) throws Exception {
+    public byte[] fetchBytes(String target, String accept) throws Exception {
         return fetchBytes(target, accept, baseUrl + "/");
     }
 
     /** Download a protected file with the details page as Referer (Kinozal checks hotlink origin). */
-    public synchronized byte[] fetchBytes(String target, String accept, String referer) throws Exception {
+    public byte[] fetchBytes(String target, String accept, String referer) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return fetchBytesOnce(target, accept, referer);
+            } catch (CloudflareChallengeException challenge) {
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+            }
+        }
+    }
+
+    private byte[] fetchBytesOnce(String target, String accept, String referer) throws Exception {
         String current = target.startsWith("http") ? target : baseUrl + "/" + target.replaceFirst("^/+", "");
         for (int redirect = 0; redirect < 9; redirect++) {
             URL url = new URL(current);
@@ -209,10 +230,15 @@ public final class KinozalHttpClient {
             connection.setRequestProperty("Referer",
                     referer == null || referer.trim().isEmpty() ? baseUrl + "/" : referer);
             URI uri = URI.create(current);
-            List<String> cookieHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
-            if (cookieHeaders != null && !cookieHeaders.isEmpty()) connection.setRequestProperty("Cookie", cookieHeaders.get(0));
+            String cookieHeader = getCookieHeaderForRequest(uri);
+            if (cookieHeader != null && !cookieHeader.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookieHeader);
+            }
             int code = connection.getResponseCode();
             cookies.put(uri, connection.getHeaderFields());
+            String cfMitigated = connection.getHeaderField("cf-mitigated");
+            String serverHeader = connection.getHeaderField("Server");
+            String cfRay = connection.getHeaderField("cf-ray");
             String location = connection.getHeaderField("Location");
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 connection.disconnect();
@@ -221,7 +247,12 @@ public final class KinozalHttpClient {
                 continue;
             }
             if (code < 200 || code >= 300) {
+                InputStream error = connection.getErrorStream();
+                String errorBody = error == null ? "" : readAll(error, connection.getContentType());
                 connection.disconnect();
+                if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, errorBody)) {
+                    throw new CloudflareChallengeException(current, code);
+                }
                 throw new java.io.IOException("HTTP " + code + " при загрузке файла");
             }
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -244,7 +275,7 @@ public final class KinozalHttpClient {
         return request(target, "GET", null, false);
     }
 
-    public synchronized String fetch(String pathOrUrl) throws Exception {
+    public String fetch(String pathOrUrl) throws Exception {
         String target = pathOrUrl.startsWith("http") ? pathOrUrl : baseUrl + "/" + pathOrUrl.replaceFirst("^/+", "");
         String html = request(target, "GET", null, false);
         if (isLoginPage(html)) throw new SecurityException("Сессия Kinozal завершилась. Войдите снова.");
@@ -257,7 +288,17 @@ public final class KinozalHttpClient {
      * The details page is sent as Referer, matching Kinozal TV's native
      * request flow while avoiding WebView fetch stalls.
      */
-    public synchronized String fetchTextWithReferer(String target, String referer) throws Exception {
+    public String fetchTextWithReferer(String target, String referer) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return fetchTextWithRefererOnce(target, referer);
+            } catch (CloudflareChallengeException challenge) {
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+            }
+        }
+    }
+
+    private String fetchTextWithRefererOnce(String target, String referer) throws Exception {
         String current = target.startsWith("http") ? target
                 : baseUrl + "/" + target.replaceFirst("^/+", "");
         for (int redirect = 0; redirect < 9; redirect++) {
@@ -275,12 +316,15 @@ public final class KinozalHttpClient {
             connection.setRequestProperty("Referer",
                     referer == null || referer.trim().isEmpty() ? baseUrl + "/" : referer);
             URI uri = URI.create(current);
-            List<String> cookieHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
-            if (cookieHeaders != null && !cookieHeaders.isEmpty()) {
-                connection.setRequestProperty("Cookie", cookieHeaders.get(0));
+            String cookieHeader = getCookieHeaderForRequest(uri);
+            if (cookieHeader != null && !cookieHeader.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookieHeader);
             }
             int code = connection.getResponseCode();
             cookies.put(uri, connection.getHeaderFields());
+            String cfMitigated = connection.getHeaderField("cf-mitigated");
+            String serverHeader = connection.getHeaderField("Server");
+            String cfRay = connection.getHeaderField("cf-ray");
             String location = connection.getHeaderField("Location");
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 connection.disconnect();
@@ -293,6 +337,9 @@ public final class KinozalHttpClient {
             InputStream input = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String body = input == null ? "" : readAll(input, connection.getContentType());
             connection.disconnect();
+            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, body)) {
+                throw new CloudflareChallengeException(current, code);
+            }
             if (code < 200 || code >= 300) {
                 throw new java.io.IOException("HTTP " + code + ": "
                         + body.replaceAll("\\s+", " ").trim().substring(0,
@@ -304,7 +351,7 @@ public final class KinozalHttpClient {
     }
 
     /** Submit a site category/filter form while preserving its original fields. */
-    public synchronized String fetchPost(String url, String body) throws Exception {
+    public String fetchPost(String url, String body) throws Exception {
         String target = url.startsWith("http") ? url : baseUrl + "/" + url.replaceFirst("^/+", "");
         String html = request(target, "POST", body, true);
         if (isLoginPage(html)) throw new SecurityException("Сессия Kinozal завершилась. Войдите снова.");
@@ -312,6 +359,16 @@ public final class KinozalHttpClient {
     }
 
     private String request(String target, String method, String body, boolean formPost) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return requestOnce(target, method, body, formPost);
+            } catch (CloudflareChallengeException challenge) {
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+            }
+        }
+    }
+
+    private String requestOnce(String target, String method, String body, boolean formPost) throws Exception {
         String current = target;
         String currentMethod = method;
         String currentBody = body;
@@ -326,8 +383,10 @@ public final class KinozalHttpClient {
             connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
             connection.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.7");
             URI uri = URI.create(current);
-            List<String> cookieHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
-            if (cookieHeaders != null && !cookieHeaders.isEmpty()) connection.setRequestProperty("Cookie", cookieHeaders.get(0));
+            String cookieHeader = getCookieHeaderForRequest(uri);
+            if (cookieHeader != null && !cookieHeader.isEmpty()) {
+                connection.setRequestProperty("Cookie", cookieHeader);
+            }
             if ("POST".equals(currentMethod) && currentBody != null) {
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
@@ -350,9 +409,15 @@ public final class KinozalHttpClient {
                 continue;
             }
             String retryAfterHeader = connection.getHeaderField("Retry-After");
+            String cfMitigated = connection.getHeaderField("cf-mitigated");
+            String serverHeader = connection.getHeaderField("Server");
+            String cfRay = connection.getHeaderField("cf-ray");
             InputStream input = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String result = input == null ? "" : readAll(input, connection.getContentType());
             connection.disconnect();
+            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, result)) {
+                throw new CloudflareChallengeException(current, code);
+            }
             if (code == 429) {
                 String retryAfter = retryAfterHeader;
                 String wait = (retryAfter == null || retryAfter.trim().isEmpty())
@@ -385,6 +450,25 @@ public final class KinozalHttpClient {
         throw new java.io.IOException("Не удалось выполнить запрос к Kinozal");
     }
 
+    /**
+     * TrackScout-style response gate for native requests. Do not classify an
+     * ordinary 403 as Cloudflare: require Cloudflare's challenge header or
+     * its server marker together with known challenge-page content.
+     */
+    private boolean reportCloudflareChallenge(String url, int statusCode,
+            String mitigated, String server, String ray, String body) {
+        if (statusCode != 403 && statusCode != 503) return false;
+        String lower = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
+        boolean explicitChallenge = "challenge".equalsIgnoreCase(mitigated);
+        boolean cloudflarePage = server != null && server.toLowerCase(java.util.Locale.ROOT).contains("cloudflare")
+                && (lower.contains("_cf_chl_opt") || lower.contains("cf-chl-")
+                    || lower.contains("challenge-platform") || lower.contains("just a moment")
+                    || lower.contains("checking your browser"));
+        if (!explicitChallenge && !cloudflarePage) return false;
+        cloudflareChallengeController.report(url, statusCode, ray);
+        return true;
+    }
+
     private boolean isLoginPage(String html) {
         if (html == null || html.isEmpty()) return false;
         org.jsoup.nodes.Document document = org.jsoup.Jsoup.parse(html);
@@ -399,6 +483,47 @@ public final class KinozalHttpClient {
                     || text.contains("login")) return true;
         }
         return false;
+    }
+
+    /**
+     * Prefer cookies selected by WebView for the exact request URL. This keeps
+     * domain, path, Secure, SameSite and expiry decisions in Chromium instead of
+     * flattening browser cookies into java.net.HttpCookie objects. Merge native
+     * cookies only when WebView does not currently expose a cookie with that name.
+     */
+    private String getCookieHeaderForRequest(URI uri) {
+        java.util.LinkedHashMap<String, String> merged = new java.util.LinkedHashMap<>();
+        try {
+            String browserHeader = android.webkit.CookieManager.getInstance().getCookie(uri.toString());
+            addCookiePairs(merged, browserHeader, true);
+        } catch (Exception ignored) { }
+        try {
+            List<String> nativeHeaders = cookies.get(uri, new java.util.HashMap<>()).get("Cookie");
+            if (nativeHeaders != null) {
+                for (String header : nativeHeaders) addCookiePairs(merged, header, false);
+            }
+        } catch (Exception ignored) { }
+        if (merged.isEmpty()) return null;
+        StringBuilder result = new StringBuilder();
+        for (java.util.Map.Entry<String, String> entry : merged.entrySet()) {
+            if (result.length() > 0) result.append("; ");
+            result.append(entry.getKey()).append("=").append(entry.getValue());
+        }
+        return result.toString();
+    }
+
+    private static void addCookiePairs(java.util.Map<String, String> target,
+            String header, boolean replaceExisting) {
+        if (header == null || header.trim().isEmpty()) return;
+        for (String part : header.split(";")) {
+            String item = part.trim();
+            int equals = item.indexOf('=');
+            if (equals <= 0) continue;
+            String name = item.substring(0, equals).trim();
+            String value = item.substring(equals + 1).trim();
+            if (name.isEmpty()) continue;
+            if (replaceExisting || !target.containsKey(name)) target.put(name, value);
+        }
     }
 
     /** Import cookies created by the browser-based Cloudflare check. */

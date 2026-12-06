@@ -80,6 +80,15 @@ public class MainActivity extends Activity {
     private final ExecutorService imageIo = Executors.newFixedThreadPool(3);
     // Home refresh is isolated so nine feed requests cannot starve poster loading.
     private final ExecutorService homeRefreshIo = Executors.newFixedThreadPool(4);
+    // CookieManager.flush() can block while WebView persists its cookie database.
+    // Never run it from onPageFinished()/onPause on the Android main thread.
+    private final ExecutorService sessionPersistenceIo = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "KinozalSessionPersistence");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final java.util.concurrent.atomic.AtomicLong lastPageCookieSnapshotAt =
+            new java.util.concurrent.atomic.AtomicLong(0L);
 
     // WebView callbacks may arrive after Activity.onDestroy() has shut down
     // the executors. Ignore those late tasks instead of crashing the UI thread.
@@ -155,8 +164,28 @@ public class MainActivity extends Activity {
     private volatile String lastHtml = "";
     private WebView sessionWebView;
     private BrowserPageCallback pendingBrowserCallback;
+    private String activeBrowserRequestUrl = "";
+    private boolean browserRequestInFlight = false;
+    private boolean cloudflareWindowOpenPending = false;
+    // True while the shared WebView is displaying an active Cloudflare challenge.
+    // The user must be able to open the interactive window without navigating away.
+    private boolean cloudflareChallengeInProgress = false;
+    // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
+    private boolean browserResponseProcessing = false;
+    // Retry transient DNS lookup failures on the same mirror before failing the
+    // request. This does not change cookies, user-agent, or mirror selection.
+    private int browserDnsRetryCount = 0;
+    private final List<Runnable> browserRequestQueue = new ArrayList<>();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable browserRequestTimeout;
+    // Independent watchdog: the main-looper Handler can be delayed by a stalled WebView renderer.
+    private final java.util.concurrent.ScheduledExecutorService browserWatchdog =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread thread = new Thread(r, "KinozalBrowserWatchdog");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private java.util.concurrent.ScheduledFuture<?> browserWatchdogFuture;
     private boolean startupCatalogReady = false;
     private boolean firstLaunchAuthorizationPending = false;
     private boolean firstLaunchAuthorizationShown = false;
@@ -165,6 +194,12 @@ public class MainActivity extends Activity {
     private String pendingExternalSearchQuery = "";
     private boolean startupCatalogStarted = false;
     private boolean autoSessionRestoreInProgress = false;
+    private boolean sessionValidationInProgress = false;
+    // Re-check the authoritative profile page before treating a catalogue redirect as an expired session.
+    private boolean sessionRecheckInProgress = false;
+    private final List<Runnable> sessionRestoreWaiters = new ArrayList<>();
+    private boolean sessionRestoreFailed = false;
+    private int sessionValidationRetryCount = 0;
     private boolean automaticUpdateCheckScheduled = false;
     private boolean homeCacheDisplayed = false;
     private boolean homeCacheLoadFinished = false;
@@ -332,6 +367,7 @@ public class MainActivity extends Activity {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("mirror", mirror).apply();
         }
         client = new KinozalHttpClient(this, mirror);
+        client.setCloudflareChallengeListener(this::onNativeCloudflareChallenge);
         diskCache = new DiskCache(this, 200L * 1024L * 1024L);
         int bitmapCacheBytes = (int) Math.min(16L * 1024L * 1024L,
                 Math.max(2L * 1024L * 1024L, Runtime.getRuntime().maxMemory() / 8L));
@@ -434,8 +470,11 @@ public class MainActivity extends Activity {
             firstLaunchAuthorizationPending = true;
             return;
         }
-        if (savedBrowserCookies != null) restoreBrowserSession(savedBrowserCookies);
-        else markStartupCatalogReady();
+        // Always keep the authenticated WebView transport available, even when
+        // the saved cookie snapshot is empty or expired. This lets feed/category
+        // requests use the same credential-based session recovery path instead
+        // of silently falling back to native HTTP without automatic re-login.
+        restoreBrowserSession(savedBrowserCookies == null ? "" : savedBrowserCookies);
     }
 
     private void applyWebViewProxy(boolean enabled, Runnable callback) {
@@ -590,6 +629,67 @@ public class MainActivity extends Activity {
             }
             scheduleAutomaticUpdateCheck();
         }
+    }
+
+    /**
+     * Native HTTP equivalent of TrackScout's interceptor -> challenge controller
+     * -> browser flow. Reuses Kinozal's single WebView lane and its existing
+     * Cloudflare polling instead of creating a competing WebView.
+     */
+    private void onNativeCloudflareChallenge(String url, int statusCode, String cfRay) {
+        browserHandler.post(() -> {
+            if (isFinishing() || isDestroyed()) {
+                client.getCloudflareChallengeController().onChallengeDismissed();
+                return;
+            }
+            AuthDiagnostics.log(this, "NATIVE_CLOUDFLARE_CHALLENGE",
+                    "status=" + statusCode + ", cfRay=" + (cfRay == null ? "none" : cfRay)
+                    + ", url=" + url);
+            if (sessionWebView == null) {
+                restoreBrowserSession(client.getSavedBrowserCookies() == null
+                        ? "" : client.getSavedBrowserCookies());
+            }
+            if (sessionWebView == null) {
+                status.setText("Cloudflare заблокировал запрос. Браузерная сессия недоступна.");
+                client.getCloudflareChallengeController().onChallengeDismissed();
+                return;
+            }
+            fetchBrowserPage(url, null, html -> {
+                if (html == null || html.isEmpty()) {
+                    AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_FAILED",
+                            "error=" + (lastBrowserError == null ? "unknown" : lastBrowserError));
+                    status.setText("Проверка Cloudflare не завершена. Откройте Авторизация и повторите запрос.");
+                    client.getCloudflareChallengeController().onChallengeDismissed();
+                    return;
+                }
+                CookieManager manager = CookieManager.getInstance();
+                try {
+                    manager.flush();
+                    String fresh = manager.getCookie(client.getMirror());
+                    if (fresh != null && !fresh.trim().isEmpty()) {
+                        client.saveBrowserCookies(fresh);
+                        client.importBrowserCookies(fresh);
+                    }
+                } catch (Exception e) {
+                    AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_COOKIE_SYNC_FAILED",
+                            "reason=" + safe(e.getMessage()));
+                }
+                client.getCloudflareChallengeController().onChallengeFinished();
+                AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_RESOLVED",
+                        "url=" + url + ", cookiesFlushed=true");
+                status.setText("Проверка Cloudflare пройдена. Продолжаю прерванный запрос…");
+                // Native HTTP request threads are waiting in
+                // CloudflareChallengeController.awaitClearance(). They will
+                // retry their exact URL/method/body with the refreshed cookies.
+            });
+            // If the invisible WebView receives an interactive Turnstile page,
+            // expose that same WebView in the TV-friendly challenge window.
+            browserHandler.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
+                    openCloudflareWindow();
+                }
+            }, 1200L);
+        });
     }
 
     private void scheduleAutomaticUpdateCheck() {
@@ -1298,61 +1398,70 @@ public class MainActivity extends Activity {
                     org.json.JSONObject.quote(currentHtml));
             long batchStarted = android.os.SystemClock.elapsedRealtime();
             evaluateHomeParallelBatch(web, script, value -> {
-                try {
-                    String json = new org.json.JSONArray("[" + value + "]").getString(0);
-                    org.json.JSONArray results = new org.json.JSONArray(json);
-                    boolean batchOk = results.length() == batchEnd - feedIndex;
-                    for (int i = 0; i < results.length(); i++) {
-                        org.json.JSONObject result = results.optJSONObject(i);
-                        if (result == null || !result.optBoolean("ok", false)) {
-                            batchOk = false;
-                            continue;
+                // evaluateJavascript callbacks run on the main thread. Decoding the
+                // returned JSON, building feed models and DiskCache.put() (fsync +
+                // LRU trim) must stay off the UI thread, especially on TV-box storage.
+                executeSafely(io, () -> {
+                    boolean batchOk = false;
+                    String failure = "parallel batch incomplete";
+                    try {
+                        String json = new org.json.JSONArray("[" + value + "]").getString(0);
+                        org.json.JSONArray results = new org.json.JSONArray(json);
+                        batchOk = results.length() == batchEnd - feedIndex;
+                        for (int i = 0; i < results.length(); i++) {
+                            org.json.JSONObject result = results.optJSONObject(i);
+                            if (result == null || !result.optBoolean("ok", false)) {
+                                batchOk = false;
+                                continue;
+                            }
+                            int resultIndex = result.optInt("index", -1);
+                            if (resultIndex < feedIndex || resultIndex >= batchEnd) {
+                                batchOk = false;
+                                continue;
+                            }
+                            String resultPath = paths[resultIndex];
+                            String resultHtml = result.optString("html", "");
+                            if (isCloudflareChallengeHtml(resultHtml)) {
+                                batchOk = false;
+                                failure = "Cloudflare challenge";
+                                appendFeedDiagnostic("CLOUDFLARE_BATCH_BLOCKED",
+                                        resultPath + " response is a Cloudflare challenge; switching to real WebView navigation");
+                                continue;
+                            }
+                            org.json.JSONArray extractedItems = result.optJSONArray("items");
+                            appendHomeExtractorDiagnostics(extractedItems, resultPath);
+                            HomeSection section = new HomeSection(titles[resultIndex], resultPath);
+                            section.items.addAll(parseHomePostersFromJsonArray(extractedItems));
+                            if (!section.items.isEmpty()) {
+                                loaded.add(section);
+                                diskCache.put("home|" + client.getMirror() + "|" + resultPath,
+                                        resultHtml.getBytes(StandardCharsets.UTF_8));
+                            }
+                            appendFeedDiagnostic(resultIndex == feedIndex ? "PARSE_JS" : "PARSE_JS_PARALLEL",
+                                    resultPath + " durationMs="
+                                    + (android.os.SystemClock.elapsedRealtime() - batchStarted)
+                                    + ", cards=" + section.items.size()
+                                    + ", htmlChars=" + resultHtml.length());
                         }
-                        int resultIndex = result.optInt("index", -1);
-                        if (resultIndex < feedIndex || resultIndex >= batchEnd) {
-                            batchOk = false;
-                            continue;
-                        }
-                        String resultPath = paths[resultIndex];
-                        String resultHtml = result.optString("html", "");
-                        if (isCloudflareChallengeHtml(resultHtml)) {
-                            batchOk = false;
-                            appendFeedDiagnostic("CLOUDFLARE_BATCH_BLOCKED",
-                                    resultPath + " response is a Cloudflare challenge; switching to real WebView navigation");
-                            continue;
-                        }
-                        org.json.JSONArray extractedItems = result.optJSONArray("items");
-                        appendHomeExtractorDiagnostics(extractedItems, resultPath);
-                        HomeSection section = new HomeSection(titles[resultIndex], resultPath);
-                        section.items.addAll(parseHomePostersFromJsonArray(extractedItems));
-                        if (!section.items.isEmpty()) {
-                            loaded.add(section);
-                            diskCache.put("home|" + client.getMirror() + "|" + resultPath,
-                                    resultHtml.getBytes(StandardCharsets.UTF_8));
-                        }
-                        appendFeedDiagnostic(resultIndex == feedIndex ? "PARSE_JS" : "PARSE_JS_PARALLEL",
-                                resultPath + " durationMs="
-                                + (android.os.SystemClock.elapsedRealtime() - batchStarted)
-                                + ", cards=" + section.items.size()
-                                + ", htmlChars=" + resultHtml.length());
+                    } catch (Exception e) {
+                        batchOk = false;
+                        failure = "JS batch error: " + safe(e.getMessage());
                     }
-                    if (batchOk) {
-                        appendFeedDiagnostic("PARALLEL_BATCH", "feeds=" + (batchEnd - feedIndex - 1)
-                                + ", durationMs=" + (android.os.SystemClock.elapsedRealtime() - batchStarted));
-                        fetchAndParseHomeFeedsSequentially(paths, titles, batchEnd, loaded,
-                                fetchStarted, parseStarted, callback);
-                    } else {
-                        appendFeedDiagnostic("PARALLEL_FALLBACK", "batch incomplete; continue sequentially from "
-                                + (feedIndex + 1));
-                        fetchAndParseHomeFeedsSequentialFallback(paths, titles, feedIndex + 1, loaded,
-                                fetchStarted, parseStarted, callback, "parallel batch incomplete");
-                    }
-                } catch (Exception e) {
-                    appendFeedDiagnostic("PARALLEL_FALLBACK", path + " " + safe(e.getMessage()));
-                    // The current navigated page is retained; remaining feeds use the proven path.
-                    fetchAndParseHomeFeedsSequentialFallback(paths, titles, feedIndex + 1, loaded,
-                            fetchStarted, parseStarted, callback, "JS batch error");
-                }
+                    final boolean completed = batchOk;
+                    final String fallbackReason = failure;
+                    runOnUiThread(() -> {
+                        if (completed) {
+                            appendFeedDiagnostic("PARALLEL_BATCH", "feeds=" + (batchEnd - feedIndex - 1)
+                                    + ", durationMs=" + (android.os.SystemClock.elapsedRealtime() - batchStarted));
+                            fetchAndParseHomeFeedsSequentially(paths, titles, batchEnd, loaded,
+                                    fetchStarted, parseStarted, callback);
+                        } else {
+                            appendFeedDiagnostic("PARALLEL_FALLBACK", path + " " + fallbackReason);
+                            fetchAndParseHomeFeedsSequentialFallback(paths, titles, feedIndex + 1, loaded,
+                                    fetchStarted, parseStarted, callback, fallbackReason);
+                        }
+                    });
+                });
             });
         });
     }
@@ -1511,16 +1620,23 @@ public class MainActivity extends Activity {
                     + "function cell(k){return c.length>k?t(c[k]):'—';}out.push({title:n,href:u,image:q,size:cell(3),seeds:cell(4),leeches:cell(5),uploaded:cell(6)});}"
                     + "return JSON.stringify(out);}catch(e){return '[]';}})()";
             web.evaluateJavascript(currentScript, value -> {
-                List<HomePoster> posters = parseHomePostersJson(value);
-                HomeSection section = new HomeSection(titles[feedIndex], path);                section.items.addAll(posters);
-                if (!section.items.isEmpty()) {
-                    loaded.add(section);
-                    diskCache.put("home|" + client.getMirror() + "|" + path,
-                            html.getBytes(StandardCharsets.UTF_8));
-                }
-                appendFeedDiagnostic("PARSE_JS_FALLBACK", path + " cards=" + posters.size());
-                fetchAndParseHomeFeedsSequentiallyLegacy(paths, titles, feedIndex + 1, loaded,
-                        fetchStarted, parseStarted, callback);
+                // WebView result callbacks execute on the UI thread. Parse the
+                // JSON and persist its HTML on the I/O executor.
+                executeSafely(io, () -> {
+                    List<HomePoster> posters = parseHomePostersJson(value);
+                    HomeSection section = new HomeSection(titles[feedIndex], path);
+                    section.items.addAll(posters);
+                    if (!section.items.isEmpty()) {
+                        loaded.add(section);
+                        diskCache.put("home|" + client.getMirror() + "|" + path,
+                                html.getBytes(StandardCharsets.UTF_8));
+                    }
+                    runOnUiThread(() -> {
+                        appendFeedDiagnostic("PARSE_JS_FALLBACK", path + " cards=" + posters.size());
+                        fetchAndParseHomeFeedsSequentiallyLegacy(paths, titles, feedIndex + 1, loaded,
+                                fetchStarted, parseStarted, callback);
+                    });
+                });
             });
         });
     }
@@ -1571,12 +1687,12 @@ public class MainActivity extends Activity {
                 appendFeedDiagnostic("PARSE_ERROR", path + " " + safe(e.getMessage()));
             }
             long fallbackDuration = android.os.SystemClock.elapsedRealtime() - fallbackStarted;
+            if (!section.items.isEmpty()) {
+                diskCache.put("home|" + client.getMirror() + "|" + path,
+                        html.getBytes(StandardCharsets.UTF_8));
+            }
             runOnUiThread(() -> {
-                if (!section.items.isEmpty()) {
-                    loaded.add(section);
-                    diskCache.put("home|" + client.getMirror() + "|" + path,
-                            html.getBytes(StandardCharsets.UTF_8));
-                }
+                if (!section.items.isEmpty()) loaded.add(section);
                 appendFeedDiagnostic("PARSE_JS_FALLBACK_DONE", path + " durationMs="
                         + fallbackDuration + ", cards=" + section.items.size());
                 fetchAndParseHomeFeedsSequentially(paths, titles, feedIndex + 1, loaded,
@@ -3851,8 +3967,16 @@ public class MainActivity extends Activity {
         syncParams.topMargin = dp(8);
         panel.addView(sync, syncParams);
 
+        // The device list can grow beyond the visible dialog height. Keep the
+        // entire activation flow scrollable so DPAD users can reach Sync.
+        ScrollView activationScroll = new ScrollView(this);
+        activationScroll.setFillViewport(false);
+        activationScroll.setClipToPadding(false);
+        activationScroll.setVerticalScrollBarEnabled(true);
+        activationScroll.addView(panel, new ScrollView.LayoutParams(-1, -2));
+
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Активация и синхронизация")
-                .setView(panel).setNegativeButton("Закрыть", null).create();
+                .setView(activationScroll).setNegativeButton("Закрыть", null).create();
 
         final Runnable[] refreshDevices = new Runnable[1];
         refreshDevices[0] = () -> {
@@ -4004,6 +4128,15 @@ public class MainActivity extends Activity {
                 }
             });
         });
+        sync.setFocusable(true);
+        sync.setFocusableInTouchMode(false);
+        sync.setOnFocusChangeListener((view, focused) -> {
+            if (focused) activationScroll.post(() -> {
+                android.graphics.Rect visible = new android.graphics.Rect();
+                sync.getDrawingRect(visible);
+                activationScroll.requestChildRectangleOnScreen(sync, visible, true);
+            });
+        });
         sync.setOnClickListener(v -> {
             if (!CloudSyncManager.isActivated(this)) {
                 showMessage("Сначала активируйте устройство");
@@ -4014,6 +4147,10 @@ public class MainActivity extends Activity {
             executeSafely(io, () -> {
                 try {
                     CloudSyncManager.sync(this);
+                    // Cloud sync can add or remove local items from another device.
+                    // Refresh launcher channels from the just-merged local snapshot.
+                    TvHomeChannels.refreshFavorites(MainActivity.this);
+                    TvHomeChannels.refreshContinue(MainActivity.this);
                     runOnUiThread(() -> {
                         sync.setEnabled(true);
                         syncState.setText("Статус: синхронизировано");
@@ -4445,8 +4582,16 @@ public class MainActivity extends Activity {
         info.setLineSpacing(dp(4), 1f);
         panel.addView(info);
 
+        Button runtimeDiagButton = settingsPillButton("Диагностика зависаний");
         Button feedsButton = settingsPillButton("Диагностика лент");
+        Button authDiagButton = settingsPillButton("Диагностика авторизации");
         Button channelsDiagButton = settingsPillButton("Диагностика каналов Android TV");
+        LinearLayout.LayoutParams runtimeDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
+        runtimeDiagParams.topMargin = dp(8);
+        panel.addView(runtimeDiagButton, runtimeDiagParams);
+        LinearLayout.LayoutParams authDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
+        authDiagParams.topMargin = dp(8);
+        panel.addView(authDiagButton, authDiagParams);
         LinearLayout.LayoutParams channelsDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
         channelsDiagParams.topMargin = dp(8);
         panel.addView(channelsDiagButton, channelsDiagParams);
@@ -4461,6 +4606,14 @@ public class MainActivity extends Activity {
                 .setNeutralButton("Сохранить", null)
                 .create();
         dialog.setOnShowListener(d -> {
+            runtimeDiagButton.setOnClickListener(v -> {
+                dialog.dismiss();
+                showRuntimeDiagnostics();
+            });
+            authDiagButton.setOnClickListener(v -> {
+                dialog.dismiss();
+                showAuthDiagnostics();
+            });
             channelsDiagButton.setOnClickListener(v -> {
                 dialog.dismiss();
                 showTvChannelDiagnostics();
@@ -4482,6 +4635,70 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(Math.min(dp(520),
                     getResources().getDisplayMetrics().widthPixels - dp(48)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void showRuntimeDiagnostics() {
+        String report = RuntimeDiagnostics.read(this);
+        ScrollView scroll = new ScrollView(this);
+        TextView content = text(report.isEmpty()
+                ? "Диагностика пока пуста. Используйте приложение до зависания, затем откройте этот экран."
+                : report, 11, Color.WHITE, false);
+        content.setTextIsSelectable(true);
+        content.setTypeface(Typeface.MONOSPACE);
+        content.setPadding(dp(12), dp(10), dp(12), dp(10));
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Диагностика зависаний")
+                .setView(scroll)
+                .setPositiveButton("Закрыть", null)
+                .setNeutralButton("Сохранить в файл", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            save.setEnabled(!report.isEmpty());
+            save.setTextColor(GOLD);
+            save.setOnClickListener(v -> saveDiagnosticFile(RuntimeDiagnostics.fileName(), report));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(Math.min(dp(900),
+                    getResources().getDisplayMetrics().widthPixels - dp(48)),
+                    Math.min(dp(680), getResources().getDisplayMetrics().heightPixels - dp(100)));
+        }
+    }
+
+    private void showAuthDiagnostics() {
+        String report = AuthDiagnostics.read(this);
+        ScrollView scroll = new ScrollView(this);
+        TextView content = text(report.isEmpty()
+                ? "Событий авторизации пока нет. Используйте приложение, дождитесь сбоя входа или вернитесь в него после простоя."
+                : report, 12, Color.WHITE, false);
+        content.setTextIsSelectable(true);
+        content.setTypeface(android.graphics.Typeface.MONOSPACE);
+        content.setPadding(dp(12), dp(10), dp(12), dp(10));
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Диагностика авторизации")
+                .setView(scroll)
+                .setPositiveButton("Закрыть", null)
+                .setNeutralButton("Сохранить в файл", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            save.setEnabled(!report.isEmpty());
+            save.setTextColor(GOLD);
+            save.setOnClickListener(v -> saveDiagnosticFile("kinozal_auth_diagnostics.txt", report));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(Math.min(dp(760),
+                    getResources().getDisplayMetrics().widthPixels - dp(48)),
+                    Math.min(dp(620), getResources().getDisplayMetrics().heightPixels - dp(100)));
         }
     }
 
@@ -5329,8 +5546,11 @@ public class MainActivity extends Activity {
      */
     private void restoreExpiredSessionAndRetry(String path, String postBody,
             java.util.function.Consumer<String> callback) {
+        AuthDiagnostics.log(this, "RESTORE_REQUEST", "path=" + path + ", restoreInProgress=" + autoSessionRestoreInProgress);
         if (autoSessionRestoreInProgress) {
-            callback.accept(null);
+            enqueueSessionRestoreRequest(path, postBody, callback);
+            FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_QUEUED",
+                    "queuedRequests=" + sessionRestoreWaiters.size());
             return;
         }
         final String[] credentials = client.getSavedCredentials();
@@ -5338,28 +5558,35 @@ public class MainActivity extends Activity {
                 || credentials[0] == null || credentials[0].trim().isEmpty()
                 || credentials[1] == null || credentials[1].isEmpty()) {
             lastBrowserError = "Сессия Kinozal истекла. Откройте Настройки → Авторизация.";
+            AuthDiagnostics.log(this, "RESTORE_NO_CREDENTIALS", "savedCredentials=false");
             callback.accept(null);
             return;
         }
         final WebView web = sessionWebView;
         if (web == null) {
             lastBrowserError = "Браузерная сессия недоступна. Откройте Настройки → Авторизация.";
+            AuthDiagnostics.log(this, "RESTORE_NO_WEBVIEW", "sessionWebView=null");
             callback.accept(null);
             return;
         }
         autoSessionRestoreInProgress = true;
+        sessionRestoreFailed = false;
         status.setText("Сессия истекла. Повторный вход через браузер…");
         FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_START",
                 "transport=WebView, mirror=" + client.getMirror());
+        AuthDiagnostics.log(this, "RESTORE_START", "transport=WebView, mirror=" + client.getMirror());
 
         if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
+        browserRequestTimeout = null;
+        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+        browserWatchdogFuture = null;
         if (pendingBrowserCallback != null) {
             pendingBrowserCallback = null;
-            browserRequestTimeout = null;
         }
 
         final long startedAt = android.os.SystemClock.elapsedRealtime();
         final boolean[] submitted = {false};
+        final boolean[] verifyingProfile = {false};
         final boolean[] finished = {false};
         final Runnable[] poll = new Runnable[1];
 
@@ -5367,14 +5594,20 @@ public class MainActivity extends Activity {
             if (finished[0]) return;
             finished[0] = true;
             autoSessionRestoreInProgress = false;
+            sessionRestoreFailed = true;
             String message = "Не удалось автоматически восстановить авторизацию. "
                     + "Проверьте логин и пароль в Настройки → Авторизация.";
             lastBrowserError = message;
             status.setText(message);
             updateSidebarLoginStatus(false);
             FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_FAILED",
-                    "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                    "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                    + ", queuedRequests=" + sessionRestoreWaiters.size());
+            AuthDiagnostics.log(this, "RESTORE_FAILED", "durationMs="
+                    + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                    + ", queuedRequests=" + sessionRestoreWaiters.size() + ", reason=login_not_completed_or_challenge");
             callback.accept(null);
+            runNextSessionRestoreWaiter();
         };
 
         poll[0] = () -> {
@@ -5406,21 +5639,37 @@ public class MainActivity extends Activity {
                         + "}catch(e){return 'ERROR';}})()";
                 web.evaluateJavascript(script, value -> {
                     String result = value == null ? "" : value.replace("\"", "");
-                    if (result.contains("SUBMITTED")) submitted[0] = true;
-                    else if (result.contains("NO_USER_FIELD") || result.contains("NO_SUBMIT")
-                            || result.contains("ERROR")) finishFailure.run();
+                    if (result.contains("SUBMITTED")) {
+                        submitted[0] = true;
+                        AuthDiagnostics.log(MainActivity.this, "LOGIN_FORM_SUBMITTED", "automatic browser form submit");
+                    } else if (result.contains("NO_USER_FIELD") || result.contains("NO_SUBMIT")
+                            || result.contains("ERROR")) {
+                        AuthDiagnostics.log(MainActivity.this, "LOGIN_FORM_ERROR", "result=" + result);
+                        finishFailure.run();
+                    }
                     else browserHandler.postDelayed(poll[0], 350);
                 });
                 return;
             }
             web.evaluateJavascript("(function(){var p=document.querySelector('input[type=password]');"
                     + "var u=(location.href||'').toLowerCase();var challenge=document.querySelector('#challenge-form,.cf-challenge,iframe[src*=challenge],input[name=cf-turnstile-response]');"
-                    + "return p||u.indexOf('login.php')>=0||u.indexOf('takelogin.php')>=0?'LOGIN':(challenge?'CHALLENGE':'OK');})()", value -> {
+                    + "var a=[].some.call(document.querySelectorAll('a[href]'),function(e){return (e.getAttribute('href')||'').toLowerCase().indexOf('logout.php?hash4u=')>=0;});"
+                    + "return p||u.indexOf('login.php')>=0||u.indexOf('takelogin.php')>=0?'LOGIN':(challenge?'CHALLENGE':(a?'AUTHENTICATED':'OK'));})()", value -> {
                 String result = value == null ? "" : value.replace("\"", "");
-                if (result.contains("OK")) {
+                if (result.contains("OK") && !verifyingProfile[0]) {
+                    verifyingProfile[0] = true;
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PROFILE_CHECK_START", "requesting /my.php for authoritative session verification");
+                    web.loadUrl(client.getMirror() + "/my.php");
+                    browserHandler.postDelayed(poll[0], 700);
+                    return;
+                }
+                if (result.contains("AUTHENTICATED")) {
+                    AuthDiagnostics.log(MainActivity.this, "LOGIN_PAGE_VERIFIED", "my.php contains authenticated logout link");
                     CookieManager manager = CookieManager.getInstance();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
+                    AuthDiagnostics.log(MainActivity.this, "COOKIE_SNAPSHOT", "present=" + (cookies != null && !cookies.trim().isEmpty())
+                            + ", cookieCount=" + (cookies == null || cookies.trim().isEmpty() ? 0 : cookies.split(";").length));
                     if (cookies != null && !cookies.trim().isEmpty()) {
                         try {
                             client.saveBrowserCookies(cookies);
@@ -5431,10 +5680,15 @@ public class MainActivity extends Activity {
                         }
                     }
                     finished[0] = true;
+                    autoSessionRestoreInProgress = false;
+                    sessionRestoreFailed = false;
                     FeedDiagnostics.log(this, "auth", "SESSION_RESTORE_OK",
-                            "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                            "durationMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                            + ", queuedRequests=" + sessionRestoreWaiters.size());
+                    AuthDiagnostics.log(this, "RESTORE_OK", "durationMs="
+                            + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                            + ", queuedRequests=" + sessionRestoreWaiters.size());
                     fetchBrowserPage(path, postBody, html -> {
-                        autoSessionRestoreInProgress = false;
                         if (html == null || html.isEmpty()) {
                             lastBrowserError = "Вход выполнен, но запрошенная страница не загрузилась.";
                             updateSidebarLoginStatus(false);
@@ -5444,8 +5698,11 @@ public class MainActivity extends Activity {
                             updateSidebarLoginStatus(true);
                         }
                         callback.accept(html);
+                        runNextSessionRestoreWaiter();
                     });
                 } else {
+                    if (result.contains("CHALLENGE")) AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CHALLENGE", "waiting for browser challenge");
+                    else if (result.contains("LOGIN")) AuthDiagnostics.log(MainActivity.this, "LOGIN_STILL_REQUIRED", "login form remains after submit");
                     browserHandler.postDelayed(poll[0], result.contains("CHALLENGE") ? 1200 : 500);
                 }
             });
@@ -5454,6 +5711,94 @@ public class MainActivity extends Activity {
         web.stopLoading();
         web.loadUrl(client.getMirror() + "/login.php?m=5");
         browserHandler.postDelayed(poll[0], 500);
+    }
+
+    private void enqueueSessionRestoreRequest(String path, String postBody,
+            java.util.function.Consumer<String> callback) {
+        sessionRestoreWaiters.add(() -> {
+            if (sessionRestoreFailed) {
+                callback.accept(null);
+                runNextSessionRestoreWaiter();
+            } else {
+                fetchBrowserPage(path, postBody, html -> {
+                    callback.accept(html);
+                    runNextSessionRestoreWaiter();
+                });
+            }
+        });
+        AuthDiagnostics.log(this, "WEB_REQUEST_QUEUED_DURING_RESTORE",
+                "path=" + path + ", queuedRequests=" + sessionRestoreWaiters.size());
+    }
+
+    private void runNextSessionRestoreWaiter() {
+        if (autoSessionRestoreInProgress) return;
+        if (sessionRestoreWaiters.isEmpty()) {
+            sessionRestoreFailed = false;
+            runNextBrowserRequest();
+            return;
+        }
+        Runnable next = sessionRestoreWaiters.remove(0);
+        browserHandler.post(next);
+    }
+
+    /**
+     * Recover a transient catalogue failure without confusing Cloudflare/403 with
+     * an expired login. Verify the profile in the same WebView, then retry the
+     * original catalogue navigation once if the authenticated marker is present.
+     */
+    private void fetchCatalogPageWithRecovery(String path, String postBody, int retry,
+            java.util.function.Consumer<String> callback) {
+        fetchBrowserPage(path, postBody, html -> {
+            if (html != null && !html.trim().isEmpty()) {
+                callback.accept(html);
+                return;
+            }
+            final String requestError = lastBrowserError;
+            // Only an explicit redirect to the Kinozal login page proves that
+            // the browser session expired. DNS/TLS/HTTP errors and Cloudflare
+            // challenge timeouts must never trigger a second my.php navigation:
+            // that navigation can interrupt the original catalogue request.
+            boolean confirmedLoginRedirect = requestError != null
+                    && requestError.contains("перенаправил на авторизацию");
+            if (!confirmedLoginRedirect) {
+                AuthDiagnostics.log(this, "CATALOGUE_RECOVERY_SKIPPED",
+                        "path=" + path + ", reason=not_a_confirmed_login_redirect, error="
+                                + (requestError == null ? "unknown"
+                                        : requestError.replaceAll("[\\r\\n]+", " ")));
+                callback.accept(null);
+                return;
+            }
+            if (retry >= 1 || autoSessionRestoreInProgress || sessionRecheckInProgress) {
+                callback.accept(null);
+                return;
+            }
+            AuthDiagnostics.log(this, "CATALOGUE_RETRY_PROFILE_CHECK",
+                    "path=" + path + ", error=" + (requestError == null ? "unknown"
+                            : requestError.replaceAll("[\\r\\n]+", " ")));
+            fetchBrowserPage("my.php", null, profileHtml -> {
+                boolean authenticated = profileHtml != null
+                        && containsAuthenticatedLogoutLink(profileHtml);
+                if (!authenticated) {
+                    AuthDiagnostics.log(this, "CATALOGUE_RETRY_SKIPPED",
+                            "path=" + path + ", profileAuthenticated=false");
+                    callback.accept(null);
+                    return;
+                }
+                AuthDiagnostics.log(this, "CATALOGUE_RETRY_AFTER_PROFILE_CHECK",
+                        "path=" + path + ", profileAuthenticated=true");
+                browserHandler.postDelayed(() -> fetchBrowserPage(path, postBody, retryHtml -> {
+                    if (retryHtml == null || retryHtml.trim().isEmpty()) {
+                        AuthDiagnostics.log(this, "CATALOGUE_RETRY_FAILED",
+                                "path=" + path + ", error=" + (lastBrowserError == null ? "unknown"
+                                        : lastBrowserError.replaceAll("[\\r\\n]+", " ")));
+                    } else {
+                        AuthDiagnostics.log(this, "CATALOGUE_RETRY_OK",
+                                "path=" + path + ", htmlChars=" + retryHtml.length());
+                    }
+                    callback.accept(retryHtml);
+                }), 900L);
+            });
+        });
     }
 
     private void load(String path, String title, String postBody) {
@@ -5470,7 +5815,7 @@ public class MainActivity extends Activity {
         // their dedicated caches.
         showPageLoading("Загрузка каталога…");
         if (sessionWebView != null) {
-            fetchBrowserPage(path, postBody, html -> {
+            fetchCatalogPageWithRecovery(path, postBody, 0, html -> {
                 if (html != null && !html.isEmpty()) {
                     lastKinozalConnectionStatus = "установлено";
                     updateSidebarConnectionInfo();
@@ -5520,6 +5865,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Complete the browser-to-catalogue handoff only after WebView has flushed
+     * its authenticated cookie store. This prevents the first catalogue request
+     * from racing the login dialog dismissal / cookie persistence.
+     */
+    private void resumeCatalogAfterLogin(WebView web, boolean firstLaunch) {
+        executeSafely(sessionPersistenceIo, () -> {
+            CookieManager manager = CookieManager.getInstance();
+            String freshCookies = null;
+            try {
+                manager.flush();
+                freshCookies = manager.getCookie(client.getMirror());
+                if (freshCookies != null && !freshCookies.trim().isEmpty()) {
+                    client.saveBrowserCookies(freshCookies);
+                    client.importBrowserCookies(freshCookies);
+                }
+                AuthDiagnostics.log(MainActivity.this, "LOGIN_COOKIE_HANDOFF",
+                        "cookiesPresent=" + (freshCookies != null && !freshCookies.trim().isEmpty())
+                        + ", cookieCount=" + (freshCookies == null || freshCookies.trim().isEmpty()
+                            ? 0 : freshCookies.split(";").length)
+                        + ", firstLaunch=" + firstLaunch);
+            } catch (Exception e) {
+                AuthDiagnostics.log(MainActivity.this, "LOGIN_COOKIE_HANDOFF_FAILED",
+                        "reason=" + safe(e.getMessage()));
+            }
+
+            browserHandler.postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (web.getParent() == null && root != null) {
+                    web.setVisibility(View.INVISIBLE);
+                    root.addView(web, new LinearLayout.LayoutParams(1, 1));
+                }
+                configureSessionWebViewClient(web, manager);
+                AuthDiagnostics.log(MainActivity.this, "LOGIN_CATALOG_RESUME",
+                        "firstLaunch=" + firstLaunch
+                        + ", startupReadyBefore=" + startupCatalogReady
+                        + ", startupStartedBefore=" + startupCatalogStarted
+                        + ", windowFocus=" + hasWindowFocus()
+                        + ", webViewAttached=" + (web.getParent() != null)
+                        + ", browserBusy=" + (browserRequestInFlight || pendingBrowserCallback != null)
+                        + ", browserFeedLoading=" + browserFeedLoading);
+
+                if (firstLaunch) {
+                    startupCatalogReady = true;
+                    // The first attempt may have been consumed while the login
+                    // dialog owned the WebView. Re-arm the one-shot startup gate.
+                    startupCatalogStarted = false;
+                    startInitialCatalogWhenReady();
+                } else {
+                    // A manually opened login dialog must also leave the app on
+                    // a usable catalogue page after the session has been renewed.
+                    load("browse.php", "Все раздачи");
+                }
+            }, 250L);
+        });
+    }
+
     private void restoreBrowserSession(String cookieHeader) {
         WebView web = new WebView(this);
         sessionWebView = web;
@@ -5528,32 +5930,79 @@ public class MainActivity extends Activity {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setLoadsImagesAutomatically(false);
         web.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        // Cloudflare clearance is bound to the browser User-Agent. Persist the exact
-        // WebView UA so WorkManager does not present a different native fingerprint.
-        client.setUserAgent(web.getSettings().getUserAgentString());
+        // Use a Chrome-compatible HTTP User-Agent for the WebView navigation.
+        // Android WebView normally advertises both "Version/4.0" and the "; wv"
+        // marker; remove those WebView-specific tokens while retaining the actual
+        // Chromium major/minor version supplied by the installed Android WebView.
+        // This changes only the HTTP User-Agent, not the TLS/JA3 fingerprint.
+        String webViewUserAgent = web.getSettings().getUserAgentString();
+        String chromeCompatibleUserAgent = webViewUserAgent
+                .replace("; wv", "")
+                .replace("Version/4.0 ", "");
+        web.getSettings().setUserAgentString(chromeCompatibleUserAgent);
+        client.setUserAgent(chromeCompatibleUserAgent);
+        AuthDiagnostics.log(this, "WEBVIEW_USER_AGENT_CONFIGURED",
+                "webViewMarkerRemoved=" + !chromeCompatibleUserAgent.contains("; wv")
+                + ", versionMarkerRemoved=" + !chromeCompatibleUserAgent.contains("Version/4.0")
+                + ", chromeTokenPresent=" + chromeCompatibleUserAgent.contains("Chrome/")
+                + ", uaLength=" + chromeCompatibleUserAgent.length());
         CookieManager manager = CookieManager.getInstance();
         manager.setAcceptCookie(true);
         manager.setAcceptThirdPartyCookies(web, true);
-        String[] pairs = cookieHeader.split(";");
-        final int[] remaining = {0};
-        for (String pair : pairs) if (pair.trim().contains("=")) remaining[0]++;
-        final boolean noCookies = remaining[0] == 0;
+        // WebView persists cookie attributes across process restarts. Keep every
+        // existing cookie untouched and merge only names missing from this host.
+        // A single cf_clearance cookie is NOT proof that the Kinozal login cookie
+        // survived; the old "any cookie exists" check skipped the whole snapshot.
+        String existingBrowserCookies = manager.getCookie(client.getMirror());
+        java.util.Set<String> existingCookieNames = new java.util.HashSet<>();
+        if (existingBrowserCookies != null) {
+            for (String pair : existingBrowserCookies.split(";")) {
+                String item = pair.trim();
+                int equals = item.indexOf('=');
+                if (equals > 0) existingCookieNames.add(item.substring(0, equals).trim());
+            }
+        }
+        String[] pairs = cookieHeader == null ? new String[0] : cookieHeader.split(";");
+        java.util.List<String> missingCookiePairs = new java.util.ArrayList<>();
+        for (String pair : pairs) {
+            String item = pair.trim();
+            int equals = item.indexOf('=');
+            if (equals <= 0) continue;
+            String name = item.substring(0, equals).trim();
+            if (!name.isEmpty() && !existingCookieNames.contains(name)) {
+                missingCookiePairs.add(item);
+            }
+        }
+        AuthDiagnostics.log(this, "COOKIE_RESTORE_MERGE",
+                "existingCookieCount=" + existingCookieNames.size()
+                + ", savedCookieCount=" + pairs.length
+                + ", missingCookieCount=" + missingCookiePairs.size()
+                + ", mirrorHost=" + Uri.parse(client.getMirror()).getHost());
+        final int[] remaining = {missingCookiePairs.size()};
         final boolean[] started = {false};
         android.webkit.ValueCallback<Boolean> callback = accepted -> {
             remaining[0]--;
             if (remaining[0] <= 0 && !started[0]) {
                 started[0] = true;
-                manager.flush();
-                markStartupCatalogReady();
+                executeSafely(sessionPersistenceIo, () -> {
+                    manager.flush();
+                    browserHandler.post(this::markStartupCatalogReady);
+                });
             }
         };
-        if (!noCookies) {
-            for (String pair : pairs) {
-                String item = pair.trim();
-                if (!item.contains("=")) continue;
+        if (!missingCookiePairs.isEmpty()) {
+            for (String item : missingCookiePairs) {
                 manager.setCookie(client.getMirror(), item + "; Path=/; Secure; SameSite=Lax", callback);
             }
         }
+        configureSessionWebViewClient(web, manager);
+        web.setWebChromeClient(new WebChromeClient());
+        if (missingCookiePairs.isEmpty()) markStartupCatalogReady();
+    }
+
+
+    /** Restore the normal request-aware client after the interactive login window. */
+    private void configureSessionWebViewClient(WebView web, CookieManager manager) {
         web.setWebViewClient(new WebViewClient() {
             private boolean isMirror(Uri uri) {
                 return uri != null && uri.getHost() != null
@@ -5564,22 +6013,49 @@ public class MainActivity extends Activity {
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (request.isForMainFrame() && pendingBrowserCallback != null) {
+                if (request.isForMainFrame() && pendingBrowserCallback != null
+                        && isCurrentBrowserResponse(view, request.getUrl().toString())) {
+                    // Android reports DNS resolution failures as ERROR_HOST_LOOKUP
+                    // (net::ERR_NAME_NOT_RESOLVED). Retry the exact same navigation
+                    // twice with a short delay; never treat this as a login failure.
+                    if (error.getErrorCode() == WebViewClient.ERROR_HOST_LOOKUP
+                            && browserDnsRetryCount < 2) {
+                        final int attempt = ++browserDnsRetryCount;
+                        final BrowserPageCallback owner = pendingBrowserCallback;
+                        final String retryUrl = activeBrowserRequestUrl;
+                        long delayMs = attempt == 1 ? 1200L : 3000L;
+                        AuthDiagnostics.log(MainActivity.this, "WEB_DNS_RETRY",
+                                "attempt=" + attempt + ", delayMs=" + delayMs
+                                        + ", url=" + retryUrl);
+                        browserHandler.postDelayed(() -> {
+                            if (pendingBrowserCallback == owner
+                                    && browserRequestInFlight
+                                    && retryUrl.equals(activeBrowserRequestUrl)
+                                    && !isFinishing() && !isDestroyed()) {
+                                view.loadUrl(retryUrl);
+                            }
+                        }, delayMs);
+                        return;
+                    }
                     lastBrowserError = "Ошибка WebView: " + error.getErrorCode() + " "
                             + error.getDescription() + "; URL: " + request.getUrl();
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     cb.onPage(null, lastBrowserError);
                 }
             }
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceResponse response) {
                 super.onReceivedHttpError(view, request, response);
-                if (request.isForMainFrame() && pendingBrowserCallback != null) {
+                if (request.isForMainFrame() && pendingBrowserCallback != null
+                        && isCurrentBrowserResponse(view, request.getUrl().toString())) {
                     // Cloudflare commonly serves its JavaScript challenge with HTTP 403.
                     // Do not discard that document: onPageFinished must inspect it and
                     // give the existing WebView time to complete the browser challenge.
                     if (response.getStatusCode() == 403) {
+                        // Mark the challenge before onPageFinished. Cloudflare may redirect
+                        // the challenged catalogue request to login.php?m=5&__cf_chl_rt_tk=...
+                        // before the DOM callback has a chance to identify the challenge.
+                        cloudflareChallengeInProgress = true;
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
                                 "allowing WebView challenge document; url=" + request.getUrl());
                         return;
@@ -5587,29 +6063,31 @@ public class MainActivity extends Activity {
                     lastBrowserError = "HTTP " + response.getStatusCode() + " "
                             + response.getReasonPhrase() + "; URL: " + request.getUrl();
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     cb.onPage(null, lastBrowserError);
                 }
             }
             @Override public void onReceivedSslError(WebView view,
                     android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
                 handler.cancel();
-                if (pendingBrowserCallback != null) {
+                if (pendingBrowserCallback != null && isCurrentBrowserResponse(view, view.getUrl())) {
                     lastBrowserError = "Ошибка SSL: " + error.toString();
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     cb.onPage(null, lastBrowserError);
                 }
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (pendingBrowserCallback != null) {
+                if (pendingBrowserCallback != null && !browserResponseProcessing
+                        && isCurrentBrowserResponse(view, url)) {
+                    browserResponseProcessing = true;
                     long pageFinishedAt = android.os.SystemClock.elapsedRealtime();
                     logBrowsePerf("webview-page-finished",
                             browsePerfStartedAtMs > 0 ? pageFinishedAt - browsePerfStartedAtMs : -1,
                             "url=" + url);
+                    // Do not clear pendingBrowserCallback here: evaluateJavascript and
+                    // Cloudflare polling may still be running. The request timeout must
+                    // remain armed until the final callback is delivered.
                     BrowserPageCallback cb = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
                     final long evaluateStartedAt = android.os.SystemClock.elapsedRealtime();
                     view.evaluateJavascript("(document.documentElement ? document.documentElement.outerHTML : '')", value -> {
                         long evaluateDuration = android.os.SystemClock.elapsedRealtime() - evaluateStartedAt;
@@ -5622,6 +6100,7 @@ public class MainActivity extends Activity {
                             return;
                         }
                         if (isCloudflareChallengeHtml(html)) {
+                            cloudflareChallengeInProgress = true;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
                             waitForCloudflarePage(view, url, cb,
@@ -5631,27 +6110,53 @@ public class MainActivity extends Activity {
                         deliverBrowserPage(view, url, html, cb, evaluateDuration);
                     });
                 }
-                String currentCookies = manager.getCookie(client.getMirror());
-                if (currentCookies != null && !currentCookies.isEmpty()) {
-                    try {
-                        client.saveBrowserCookies(currentCookies);
-                        client.importBrowserCookies(currentCookies);
-                    } catch (Exception ignored) { }
-                }
+                persistBrowserSessionSnapshot("page_finished");
             }
         });
-        web.setWebChromeClient(new WebChromeClient());
-        if (noCookies) markStartupCatalogReady();
+    }
+
+    private boolean isCloudflareChallengeContinuation(String requestedUrl, String currentUrl) {
+        if (requestedUrl == null || currentUrl == null) return false;
+        Uri requested = Uri.parse(requestedUrl);
+        Uri current = Uri.parse(currentUrl);
+        String requestedHost = requested.getHost();
+        String currentHost = current.getHost();
+        String currentPath = current.getPath() == null ? "/" : current.getPath();
+        String query = current.getQuery() == null ? "" : current.getQuery();
+        return requestedHost != null && currentHost != null
+                && requestedHost.equalsIgnoreCase(currentHost)
+                && "/login.php".equalsIgnoreCase(currentPath)
+                && query.contains("__cf_chl");
     }
 
     private void waitForCloudflarePage(WebView view, String requestedUrl,
             BrowserPageCallback callback, long startedAt, int attempt) {
         if (view != sessionWebView || isFinishing() || isDestroyed()) {
+            cloudflareChallengeInProgress = false;
             callback.onPage(null, "Проверка Cloudflare прервана: браузерная сессия закрыта.");
             return;
         }
+        // A single WebView can be navigated by login/restore flows outside this
+        // polling callback. Never inspect or deliver the DOM of a newer request.
+        if (!isCurrentBrowserResponse(view, requestedUrl)) {
+            String currentUrl = view.getUrl();
+            if (isCloudflareChallengeContinuation(requestedUrl, currentUrl)) {
+                AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
+                        "stage=poll, from=" + requestedUrl + ", to=" + currentUrl);
+                waitForCloudflarePage(view, currentUrl, callback, startedAt, attempt + 1);
+                return;
+            }
+            cloudflareChallengeInProgress = false;
+            lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
+            AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
+                    "stage=cloudflare_poll, expected=" + requestedUrl + ", actual=" + currentUrl);
+            callback.onPage(null, lastBrowserError);
+            return;
+        }
         if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
-            lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Kinozal в браузере и завершите проверку.";
+            cloudflareChallengeInProgress = false;
+            client.getCloudflareChallengeController().onChallengeDismissed();
+            lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
             appendFeedDiagnostic("CLOUDFLARE_WAIT_TIMEOUT", "url=" + requestedUrl);
             callback.onPage(null, lastBrowserError);
             return;
@@ -5665,11 +6170,28 @@ public class MainActivity extends Activity {
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
                 + "return JSON.stringify({html:h,url:l,challenge:c,login:login});})()",
                 value -> {
+                    if (!isCurrentBrowserResponse(view, requestedUrl)) {
+                        String currentUrl = view.getUrl();
+                        if (isCloudflareChallengeContinuation(requestedUrl, currentUrl)) {
+                            AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
+                                    "stage=result, from=" + requestedUrl + ", to=" + currentUrl);
+                            waitForCloudflarePage(view, currentUrl, callback, startedAt, attempt + 1);
+                            return;
+                        }
+                        cloudflareChallengeInProgress = false;
+                        lastBrowserError = "Навигация WebView изменилась во время проверки Cloudflare.";
+                        AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
+                                "stage=cloudflare_result, expected=" + requestedUrl + ", actual=" + currentUrl);
+                        callback.onPage(null, lastBrowserError);
+                        return;
+                    }
                     try {
                         String json = new org.json.JSONArray("[" + value + "]").getString(0);
                         org.json.JSONObject state = new org.json.JSONObject(json);
                         String html = state.optString("html", "");
                         if (!state.optBoolean("challenge", true) && html.length() > 1000) {
+                            cloudflareChallengeInProgress = false;
+                            client.getCloudflareChallengeController().onChallengeFinished();
                             CookieManager manager = CookieManager.getInstance();
                             String currentCookies = manager.getCookie(client.getMirror());
                             if (currentCookies != null && !currentCookies.isEmpty()) {
@@ -5690,6 +6212,7 @@ public class MainActivity extends Activity {
                             return;
                         }
                         if (state.optBoolean("login", false)) {
+                            cloudflareChallengeInProgress = false;
                             lastBrowserError = "Kinozal перенаправил на авторизацию после проверки Cloudflare.";
                             callback.onPage(null, lastBrowserError);
                             return;
@@ -5701,7 +6224,14 @@ public class MainActivity extends Activity {
 
     private void deliverBrowserPage(WebView view, String url, String html,
             BrowserPageCallback callback, long evaluateDuration) {
-        String pageUrl = view.getUrl() == null ? "" : view.getUrl().toLowerCase(java.util.Locale.ROOT);
+        if (!isCurrentBrowserResponse(view, url)) {
+            lastBrowserError = "Получен устаревший ответ WebView; результат запроса отброшен.";
+            AuthDiagnostics.log(this, "WEB_RESPONSE_STALE",
+                    "stage=deliver, expected=" + url + ", actual=" + view.getUrl());
+            callback.onPage(null, lastBrowserError);
+            return;
+        }
+        String pageUrl = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
         final String loadedHtml = html;
         final String loadedUrl = pageUrl;
         logBrowsePerf("dom-extract", evaluateDuration, "htmlChars=" + loadedHtml.length());
@@ -5715,8 +6245,27 @@ public class MainActivity extends Activity {
             final boolean redirectedToLogin = loginForm
                     || loadedUrl.contains("login.php")
                     || loadedUrl.contains("takelogin.php");
+            final boolean profileSessionPage = loadedUrl.matches(".*?/my\\.php(?:[?#].*)?$");
+            final boolean authenticatedProfile = profileSessionPage
+                    && containsAuthenticatedLogoutLink(loadedHtml);
             runOnUiThread(() -> {
-                updateSidebarLoginStatus(!redirectedToLogin);
+                // The I/O-thread login check may finish after another navigation
+                // has started. Do not let its stale result update auth state.
+                if (!isCurrentBrowserResponse(view, url)) {
+                    lastBrowserError = "Получен устаревший ответ WebView; результат запроса отброшен.";
+                    AuthDiagnostics.log(MainActivity.this, "WEB_RESPONSE_STALE",
+                            "stage=login_check, expected=" + loadedUrl + ", actual=" + view.getUrl());
+                    callback.onPage(null, lastBrowserError);
+                    return;
+                }
+                // my.php is the authoritative session probe: an arbitrary
+                // non-login page is not sufficient evidence of authentication.
+                if (profileSessionPage) {
+                    if (authenticatedProfile) updateSidebarLoginStatus(true);
+                    else if (redirectedToLogin) updateSidebarLoginStatus(false);
+                } else {
+                    updateSidebarLoginStatus(!redirectedToLogin);
+                }
                 if (redirectedToLogin) {
                     lastBrowserError = "Сайт перенаправил на авторизацию. URL: " + view.getUrl();
                     callback.onPage(null, lastBrowserError);
@@ -5727,6 +6276,18 @@ public class MainActivity extends Activity {
                 callback.onPage(loadedHtml, null);
             });
         });
+    }
+
+    private boolean containsAuthenticatedLogoutLink(String html) {
+        if (html == null || html.isEmpty()) return false;
+        try {
+            Document document = Jsoup.parse(html);
+            for (Element link : document.select("a[href]")) {
+                String href = link.attr("href").toLowerCase(java.util.Locale.ROOT);
+                if (href.contains("logout.php?hash4u=")) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
     }
 
     // Fast equivalent of form:has(input[type=password]) for login detection.
@@ -5765,54 +6326,192 @@ public class MainActivity extends Activity {
 
     private void fetchBrowserPage(String path, String postBody,
             java.util.function.Consumer<String> callback) {
+        final long webRequestStartedAt = RuntimeDiagnostics.now();
+        RuntimeDiagnostics.event("WEB_REQUEST_START", "path=" + path + ", queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
         WebView web = sessionWebView;
-        if (web == null) { callback.accept(null); return; }
-        // Complete any previous request before starting another one. A stale
-        // WebView callback must never leave the UI waiting indefinitely.
-        if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
-        if (pendingBrowserCallback != null) {
-            BrowserPageCallback previous = pendingBrowserCallback;
-            pendingBrowserCallback = null;
-            previous.onPage(null, "Предыдущий запрос отменён");
+        if (web == null) {
+            lastBrowserError = "Браузерная сессия недоступна.";
+            callback.accept(null);
+            return;
+        }
+        if (autoSessionRestoreInProgress) {
+            enqueueSessionRestoreRequest(path, postBody, callback);
+            return;
+        }
+        // The hidden WebView is a single navigation lane. Never cancel an active
+        // request just because another screen/feed asks for a page.
+        if (browserRequestInFlight || pendingBrowserCallback != null) {
+            // A stalled site must not let background refreshes build an unlimited
+            // backlog behind the single WebView navigation lane. Keep a small,
+            // bounded queue; reject excess work explicitly so callers can stop
+            // their refresh sequence instead of replaying stale catalogue loads.
+            final int maxQueuedBrowserRequests = 6;
+            if (browserRequestQueue.size() >= maxQueuedBrowserRequests) {
+                AuthDiagnostics.log(this, "WEB_REQUEST_REJECTED",
+                        "path=" + path + ", reason=queue_limit, queuedRequests="
+                                + browserRequestQueue.size());
+                callback.accept(null);
+                return;
+            }
+            browserRequestQueue.add(() -> fetchBrowserPage(path, postBody, callback));
+            AuthDiagnostics.log(this, "WEB_REQUEST_QUEUED",
+                    "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
+            return;
         }
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
         web.setVisibility(View.INVISIBLE);
         if (web.getParent() == null) root.addView(web, new LinearLayout.LayoutParams(1, 1));
         String target = path.startsWith("http") ? path
                 : client.getMirror() + "/" + path.replaceFirst("^/+", "");
-        pendingBrowserCallback = (html, error) -> {
+        activeBrowserRequestUrl = target;
+        browserDnsRetryCount = 0;
+        browserRequestInFlight = true;
+        browserResponseProcessing = false;
+        // The diagnostic belongs to this request only. Clear the previous
+        // request's error before navigation so it cannot trigger a false relogin.
+        lastBrowserError = null;
+        // Each navigation owns exactly one completion callback. WebView can deliver
+        // delayed evaluateJavascript / Cloudflare callbacks after timeout or after a
+        // newer request has started; those callbacks must never complete the newer request.
+        final boolean[] requestCompleted = {false};
+        final BrowserPageCallback[] requestCallback = new BrowserPageCallback[1];
+        requestCallback[0] = (html, error) -> {
+            if (requestCompleted[0] || pendingBrowserCallback != requestCallback[0]) {
+                AuthDiagnostics.log(MainActivity.this, "WEB_CALLBACK_IGNORED",
+                        "path=" + path + ", reason=already_completed_or_superseded");
+                return;
+            }
+            requestCompleted[0] = true;
+            RuntimeDiagnostics.event("WEB_REQUEST_END", "path=" + path + ", durationMs=" + (RuntimeDiagnostics.now() - webRequestStartedAt) + ", error=" + (error == null ? "none" : error.getClass().getSimpleName()) + ", htmlChars=" + (html == null ? 0 : html.length()));
+            if (error != null) lastBrowserError = error;
+            pendingBrowserCallback = null;
+            browserResponseProcessing = false;
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
             browserRequestTimeout = null;
+            if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+            browserWatchdogFuture = null;
             runOnUiThread(() -> {
                 String result = error == null ? html : null;
-                boolean loginRedirect = result == null && lastBrowserError != null
-                        && lastBrowserError.contains("перенаправил на авторизацию");
+                boolean loginRedirect = result == null && error != null
+                        && error.contains("перенаправил на авторизацию");
                 // Feed requests and catalogue navigation must recover an expired
                 // session in the same way. Previously only load() did this, so
                 // a long-idle session could leave Home/Collections empty.
+                browserRequestInFlight = false;
+                activeBrowserRequestUrl = "";
                 if (loginRedirect && !autoSessionRestoreInProgress
                         && client.getSavedCredentials() != null) {
-                    restoreExpiredSessionAndRetry(path, postBody, callback);
+                    if (sessionRecheckInProgress) {
+                        callback.accept(result);
+                        runNextBrowserRequest();
+                        return;
+                    }
+                    // A Cloudflare challenge can look like a login redirect. Confirm the
+                    // server-side session on my.php before starting an automatic login.
+                    sessionRecheckInProgress = true;
+                    AuthDiagnostics.log(MainActivity.this, "SESSION_RECHECK_START",
+                            "reason=catalogue_login_redirect, path=my.php");
+                    fetchBrowserPage("my.php", null, profileHtml -> {
+                        sessionRecheckInProgress = false;
+                        if (profileHtml != null && containsAuthenticatedLogoutLink(profileHtml)) {
+                            AuthDiagnostics.log(MainActivity.this, "SESSION_RECHECK_VALID",
+                                    "profile_logout_link_present=true; retrying=" + path);
+                            updateSidebarLoginStatus(true);
+                            fetchBrowserPage(path, postBody, callback);
+                            return;
+                        }
+                        // fetchBrowserPage clears lastBrowserError when my.php starts
+                        // and stores only that request's completion error. Never use the
+                        // original catalogue request's redirect as evidence of expiry.
+                        String profileError = lastBrowserError;
+                        boolean confirmedLogin = profileHtml == null && profileError != null
+                                && profileError.contains("перенаправил на авторизацию");
+                        AuthDiagnostics.log(MainActivity.this,
+                                confirmedLogin ? "SESSION_RECHECK_EXPIRED" : "SESSION_RECHECK_UNKNOWN",
+                                "profilePageLoaded=" + (profileHtml != null)
+                                + "; profileError=" + (profileError == null ? "none"
+                                    : profileError.replaceAll("[\\r\\n]+", " "))
+                                + "; automaticLogin=" + confirmedLogin);
+                        if (confirmedLogin) {
+                            restoreExpiredSessionAndRetry(path, postBody, callback);
+                        } else {
+                            // A challenge, timeout, or missing marker is not proof that the
+                            // credentials expired. Preserve the session and report the request error.
+                            callback.accept(null);
+                            runNextBrowserRequest();
+                        }
+                    });
                 } else {
                     callback.accept(result);
+                    runNextBrowserRequest();
                 }
             });
         };
+        pendingBrowserCallback = requestCallback[0];
+        // Bind the timeout to THIS request. Never read pendingBrowserCallback here:
+        // an already-dispatched timeout from an older request could otherwise time out
+        // whichever newer request happens to be pending when it runs.
         browserRequestTimeout = () -> {
-            if (pendingBrowserCallback == null) return;
-            BrowserPageCallback timedOut = pendingBrowserCallback;
-            pendingBrowserCallback = null;
-            browserRequestTimeout = null;
+            if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]) {
+                AuthDiagnostics.log(MainActivity.this, "WEB_TIMEOUT_IGNORED",
+                        "path=" + path + ", reason=request_no_longer_active");
+                return;
+            }
             web.stopLoading();
-            timedOut.onPage(null, "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
+            AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT",
+                    "path=" + path + ", timeoutMs=90000");
+            requestCallback[0].onPage(null,
+                    "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
         };
-        // Cloudflare may need extra time to run its browser challenge scripts.
+        // Keep the UI-thread timeout, plus an independent watchdog in case WebView stalls
+        // the main looper and prevents Handler callbacks from running.
         browserHandler.postDelayed(browserRequestTimeout, 90000);
+        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+        browserWatchdogFuture = browserWatchdog.schedule(() -> {
+            AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_FIRED",
+                    "path=" + path + ", timeoutMs=90000");
+            runOnUiThread(() -> {
+                if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]
+                        || isFinishing() || isDestroyed()) return;
+                web.stopLoading();
+                AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_RECOVERY",
+                        "path=" + path + ", action=stop_loading_and_fail_request");
+                requestCallback[0].onPage(null,
+                        "Загрузка Kinozal зависла более чем на 90 секунд. Повторите запрос.");
+            });
+        }, 90, java.util.concurrent.TimeUnit.SECONDS);
+        AuthDiagnostics.log(this, "WEB_REQUEST_START", "path=" + path + ", method=" + (postBody == null ? "GET" : "POST"));
         if (postBody == null) {
             web.loadUrl(target);
         } else {
             web.postUrl(target, postBody.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    private void runNextBrowserRequest() {
+        if (browserRequestInFlight || autoSessionRestoreInProgress || browserRequestQueue.isEmpty()) return;
+        Runnable next = browserRequestQueue.remove(0);
+        browserHandler.post(next);
+    }
+
+    private boolean isCurrentBrowserResponse(WebView view, String url) {
+        if (view == null || url == null || activeBrowserRequestUrl == null
+                || activeBrowserRequestUrl.isEmpty()) return false;
+        String current = view.getUrl();
+        if (current == null || !url.equals(current)) return false;
+        Uri actual = Uri.parse(url);
+        Uri expected = Uri.parse(activeBrowserRequestUrl);
+        String actualHost = actual.getHost();
+        String expectedHost = expected.getHost();
+        if (actualHost == null || expectedHost == null
+                || !actualHost.equalsIgnoreCase(expectedHost)) return false;
+        String actualPath = actual.getPath() == null ? "/" : actual.getPath();
+        String expectedPath = expected.getPath() == null ? "/" : expected.getPath();
+        if (actualPath.equals(expectedPath)
+                && java.util.Objects.equals(actual.getQuery(), expected.getQuery())) return true;
+        // The only accepted navigation away from the requested endpoint is an
+        // explicit site login redirect. Other pages belong to stale navigations.
+        return actualPath.toLowerCase(java.util.Locale.ROOT).matches(".*/(login|takelogin)\\.php");
     }
 
     private void showLoadedPage(String html) {
@@ -6159,21 +6858,12 @@ public class MainActivity extends Activity {
             leeches.setGravity(Gravity.CENTER);
             card.addView(leeches, new LinearLayout.LayoutParams(dp(55), -2));
             card.setFocusable(true);
-            final Runnable[] prefetchTask = {null};
-            card.setOnFocusChangeListener((v, focused) -> {
-                v.setBackground(shape(focused ? Color.rgb(57, 68, 70) : PANEL, focused ? GOLD : 0));
-                if (prefetchTask[0] != null) browserHandler.removeCallbacks(prefetchTask[0]);
-                if (focused) {
-                    // Do not start WebView prefetch while the user is moving
-                    // through the list. Wait until this row remains focused.
-                    prefetchTask[0] = () -> {
-                        if (card.hasFocus() && card.isAttachedToWindow()) {
-                            prefetchTorrentDetails(t);
-                        }
-                    };
-                    browserHandler.postDelayed(prefetchTask[0], 850);
-                }
-            });
+            // Do not prefetch release pages on focus. The authenticated WebView
+            // is a single shared renderer for feeds, authorization and card details;
+            // speculative requests can occupy it and make an explicit card click
+            // wait behind unrelated work. Details are fetched only on user action.
+            card.setOnFocusChangeListener((v, focused) ->
+                    v.setBackground(shape(focused ? Color.rgb(57, 68, 70) : PANEL, focused ? GOLD : 0)));
             card.setOnClickListener(v -> showTorrent(t));
 
             LinearLayout itemRow = new LinearLayout(this);
@@ -6515,9 +7205,8 @@ public class MainActivity extends Activity {
         queryParams.bottomMargin = dp(5);
         panel.addView(query, queryParams);
 
-        // Saved search templates are stored locally on this device.
-        android.widget.Spinner presetList = new android.widget.Spinner(this);
-        presetList.setPrompt("Список пресетов");
+        // Saved presets use a native single-choice AlertDialog instead of Spinner.
+        // Android TV's Spinner popup did not reliably receive DPAD navigation.
         List<String> presetLabels = new ArrayList<>();
         List<Integer> presetIndexes = new ArrayList<>();
         final org.json.JSONArray storedPresets = loadAdvancedSearchPresets();
@@ -6528,12 +7217,19 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) { }
         }
         presetLabels.add(0, "Список пресетов");
-        ArrayAdapter<String> presetAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, presetLabels);
-        presetAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        presetList.setAdapter(presetAdapter);
-        presetList.setBackground(shape(PANEL, TEAL));
-        panel.addView(presetList, new LinearLayout.LayoutParams(-1, dp(43)));
+        final int[] selectedPresetPosition = {0};
+        TextView presetSelector = text("Список пресетов", 15, Color.WHITE, false);
+        presetSelector.setGravity(Gravity.CENTER_VERTICAL);
+        presetSelector.setSingleLine(true);
+        presetSelector.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        presetSelector.setPadding(dp(12), 0, dp(12), 0);
+        presetSelector.setFocusable(true);
+        presetSelector.setFocusableInTouchMode(false);
+        presetSelector.setClickable(true);
+        presetSelector.setBackground(shape(PANEL, TEAL));
+        presetSelector.setOnFocusChangeListener((view, focused) ->
+                view.setBackground(shape(PANEL, focused ? GOLD : TEAL)));
+        panel.addView(presetSelector, new LinearLayout.LayoutParams(-1, dp(43)));
 
         CheckBox remember = new CheckBox(this);
         remember.setText("Запомнить параметры фильтра");
@@ -6575,6 +7271,28 @@ public class MainActivity extends Activity {
                 }
             }
         };
+        presetSelector.setOnClickListener(v -> {
+            String[] choices = presetLabels.toArray(new String[0]);
+            AlertDialog chooser = new AlertDialog.Builder(this)
+                    .setTitle("Список пресетов")
+                    .setSingleChoiceItems(choices, selectedPresetPosition[0], (choiceDialog, which) -> {
+                        selectedPresetPosition[0] = which;
+                        presetSelector.setText(presetLabels.get(which));
+                        if (which > 0) {
+                            try {
+                                int storedIndex = presetIndexes.get(which - 1);
+                                restorePreset.accept(storedPresets.getJSONObject(storedIndex));
+                            } catch (Exception e) {
+                                showMessage("Не удалось открыть пресет поиска.");
+                            }
+                        }
+                        choiceDialog.dismiss();
+                    })
+                    .setNegativeButton("Закрыть", null)
+                    .create();
+            chooser.show();
+            chooser.getWindow().setBackgroundDrawable(shape(BG, TEAL));
+        });
         if (remember.isChecked()) {
             try {
                 String last = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -6582,17 +7300,6 @@ public class MainActivity extends Activity {
                 if (!last.isEmpty()) restorePreset.accept(new org.json.JSONObject(last));
             } catch (Exception ignored) { }
         }
-        presetList.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
-            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view,
-                    int position, long id) {
-                if (position <= 0) return;
-                try {
-                    int storedIndex = presetIndexes.get(position - 1);
-                    restorePreset.accept(storedPresets.getJSONObject(storedIndex));
-                } catch (Exception e) { showMessage("Не удалось открыть пресет поиска."); }
-            }
-        });
         addPreset.setOnClickListener(v -> {
             EditText nameInput = new EditText(this);
             nameInput.setSingleLine(true);
@@ -6615,17 +7322,17 @@ public class MainActivity extends Activity {
                                 preset.put(keys[i], ((FilterOption) filterSpinners[i].getSelectedItem()).value);
                             storedPresets.put(preset);
                             presetIndexes.add(storedPresets.length() - 1);
-                            presetAdapter.add(name);
-                            presetAdapter.notifyDataSetChanged();
+                            presetLabels.add(name);
                             if (!saveAdvancedSearchPresets(storedPresets))
                                 throw new IllegalStateException("Не удалось записать пресеты на диск");
-                            presetList.setSelection(presetAdapter.getCount() - 1);
+                            selectedPresetPosition[0] = presetLabels.size() - 1;
+                            presetSelector.setText(name);
                             showMessage("Пресет «" + name + "» сохранён");
                         } catch (Exception e) { showMessage("Не удалось сохранить пресет."); }
                     }).show();
         });
         deletePreset.setOnClickListener(v -> {
-            int selectedPosition = presetList.getSelectedItemPosition();
+            int selectedPosition = selectedPresetPosition[0];
             if (selectedPosition <= 0 || selectedPosition > presetIndexes.size()) {
                 showMessage("Сначала выберите пресет для удаления");
                 return;
@@ -6646,10 +7353,10 @@ public class MainActivity extends Activity {
                                         .optString("name", "Пресет " + (i + 1)));
                                 presetIndexes.add(i);
                             }
-                            presetAdapter.notifyDataSetChanged();
                             if (!saveAdvancedSearchPresets(storedPresets))
                                 throw new IllegalStateException("Не удалось записать пресеты на диск");
-                            presetList.setSelection(0);
+                            selectedPresetPosition[0] = 0;
+                            presetSelector.setText("Список пресетов");
                             showMessage("Пресет удалён");
                         } catch (Exception e) { showMessage("Не удалось удалить пресет."); }
                     }).show();
@@ -6710,12 +7417,13 @@ public class MainActivity extends Activity {
                 getSharedPreferences("kinozal_search_presets", MODE_PRIVATE);
         String raw = presetPrefs.getString("presets", null);
         if (raw == null) {
-            // One-time migration from the original settings file used by earlier builds.
+            // Migrate the legacy value once, then keep both stores synchronized for
+            // compatibility with backups created by earlier app versions.
             raw = getSharedPreferences(PREFS, MODE_PRIVATE)
                     .getString("advanced_search_presets", "[]");
             try {
                 org.json.JSONArray migrated = new org.json.JSONArray(raw);
-                presetPrefs.edit().putString("presets", migrated.toString()).commit();
+                saveAdvancedSearchPresets(migrated);
                 return migrated;
             } catch (Exception e) {
                 android.util.Log.w("KinozalPresets", "Legacy presets could not be parsed", e);
@@ -6732,8 +7440,22 @@ public class MainActivity extends Activity {
 
     private boolean saveAdvancedSearchPresets(org.json.JSONArray presets) {
         if (presets == null) return false;
-        return getSharedPreferences("kinozal_search_presets", MODE_PRIVATE).edit()
-                .putString("presets", presets.toString()).commit();
+        String serialized = presets.toString();
+        boolean primarySaved = getSharedPreferences("kinozal_search_presets", MODE_PRIVATE)
+                .edit().putString("presets", serialized).commit();
+        boolean backupSaved = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .edit().putString("advanced_search_presets", serialized).commit();
+        String verified = getSharedPreferences("kinozal_search_presets", MODE_PRIVATE)
+                .getString("presets", null);
+        boolean verifiedOnDisk = serialized.equals(verified);
+        if (!primarySaved || !backupSaved || !verifiedOnDisk) {
+            android.util.Log.e("KinozalPresets", "Preset persistence verification failed"
+                    + " primary=" + primarySaved + ", backup=" + backupSaved
+                    + ", verified=" + verifiedOnDisk);
+            return false;
+        }
+        android.util.Log.i("KinozalPresets", "Saved and verified " + presets.length() + " presets");
+        return true;
     }
 
     private void appendFilterParam(StringBuilder path, String key, String value) throws Exception {
@@ -6891,6 +7613,24 @@ public class MainActivity extends Activity {
      * Cloudflare scripts and challenge frames remain enabled.
      */
     private void openCloudflareWindow() {
+        // The interactive Cloudflare window reuses the same WebView as catalogue,
+        // profile and torrent-detail requests. Reparenting it while a request is
+        // loading changes the main-frame URL and invalidates that request's callback.
+        // Wait until the single WebView lane and its bounded queue are fully idle.
+        if (!cloudflareChallengeInProgress && (browserRequestInFlight || pendingBrowserCallback != null
+                || browserResponseProcessing || autoSessionRestoreInProgress
+                || sessionRecheckInProgress || !browserRequestQueue.isEmpty())) {
+            if (!cloudflareWindowOpenPending) {
+                cloudflareWindowOpenPending = true;
+                AuthDiagnostics.log(this, "CLOUDFLARE_WINDOW_DEFERRED",
+                        "reason=browser_busy, queuedRequests=" + browserRequestQueue.size());
+                browserHandler.postDelayed(() -> {
+                    cloudflareWindowOpenPending = false;
+                    if (!isFinishing() && !isDestroyed()) openCloudflareWindow();
+                }, 300L);
+            }
+            return;
+        }
         final String base = client.getMirror();
         final java.util.Set<String> allowedHosts = new java.util.HashSet<>();
         try {
@@ -7003,16 +7743,9 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (pendingBrowserCallback != null) {
-                    BrowserPageCallback callback = pendingBrowserCallback;
-                    pendingBrowserCallback = null;
-                    view.evaluateJavascript("(document.documentElement ? document.documentElement.outerHTML : '')", value -> {
-                        String html = "";
-                        try { html = new org.json.JSONArray("[" + value + "]").getString(0); }
-                        catch (Exception ignored) { }
-                        callback.onPage(html, html.isEmpty() ? "Пустая страница браузера" : null);
-                    });
-                }
+                // This WebViewClient belongs to the interactive login dialog.
+                // It must never consume the Activity's pending catalogue request callback:
+                // the normal request-aware client owns that callback and its lifecycle.
                 view.evaluateJavascript("(function(){"
                         + "if(!window.__kinozalInputHook){window.__kinozalInputHook=true;"
                         + "document.addEventListener('focusin',function(ev){var e=ev.target;if(!e)return;"
@@ -7242,19 +7975,26 @@ public class MainActivity extends Activity {
                 }
                 boolean wasFirstLaunchAuthorization = firstLaunchAuthorizationShown;
                 firstLaunchAuthorizationShown = false;
+                firstLaunchAuthorizationPending = false;
                 detachWeb.run();
+                configureSessionWebViewClient(web, browserCookies);
                 dialog.dismiss();
                 showMessage("Вход в Kinozal подтверждён. Загружаю каталог.");
                 status.setText("Вход в Kinozal выполнен");
                 updateSidebarLoginStatus(true);
-                if (wasFirstLaunchAuthorization) {
-                    markStartupCatalogReady();
-                } else {
-                    load("browse.php", "Все раздачи");
-                }
+                // A login dialog can be opened after startup navigation was already
+                // scheduled (for example, when the first request raced session setup).
+                // In that case startupCatalogStarted remains true and the old
+                // startInitialCatalogWhenReady() silently refuses to open the catalogue.
+                // Reset the one-shot gate after the dialog has been dismissed and the
+                // shared WebView has been returned to the Activity.
+                resumeCatalogAfterLogin(web, wasFirstLaunchAuthorization);
             });
         });
         dialog.setOnDismissListener(d -> {
+            // The login dialog temporarily installs its own WebViewClient. Always
+            // restore the normal session client before any later catalogue request.
+            configureSessionWebViewClient(web, browserCookies);
             if (web.getParent() == panel) {
                 panel.removeView(web);
                 web.setVisibility(View.INVISIBLE);
@@ -7275,9 +8015,13 @@ public class MainActivity extends Activity {
         cursorToggle.setFocusable(true);
         cursorToggle.setFocusableInTouchMode(true);
         cursorToggle.post(cursorToggle::requestFocus);
+        final boolean keepActiveChallenge = cloudflareChallengeInProgress;
         web.post(() -> {
             web.requestLayout();
-            web.loadUrl(base + "/login.php?m=5");
+            // Opening the interactive window during a challenge must not replace
+            // the challenged catalogue URL with login.php; the existing poller
+            // continues on this same WebView and delivers the original callback.
+            if (!keepActiveChallenge) web.loadUrl(base + "/login.php?m=5");
             cursorToggle.post(cursorToggle::requestFocus);
         });
     }
@@ -7790,6 +8534,7 @@ public class MainActivity extends Activity {
     // The click handler reuses this in-flight request instead of starting a
     // second WebView navigation and cancelling the first one.
     private void showTorrent(Torrent t) {
+        RuntimeDiagnostics.begin("CARD_OPEN", "title=" + (t == null ? "null" : t.title) + ", href=" + (t == null ? "" : t.href));
         focusedTorrentSource = getCurrentFocus();
         if (t == null || t.href == null || t.href.trim().isEmpty()) {
             showMessage("Не удалось определить адрес раздачи.");
@@ -7807,11 +8552,32 @@ public class MainActivity extends Activity {
         if (cachedDetails == null) {
             synchronized (pageCache) { cachedHtml = pageCache.get(cacheKey); }
             if (cachedHtml == null) {
-                byte[] saved = diskCache.get(cacheKey, 30L * 60L * 1000L);
-                if (saved != null) {
-                    cachedHtml = new String(saved, StandardCharsets.UTF_8);
-                    synchronized (pageCache) { pageCache.put(cacheKey, cachedHtml); }
-                }
+                // DiskCache is synchronized with writes/eviction. Never wait for
+                // its monitor or read release HTML on the Android UI thread.
+                executeSafely(io, () -> {
+                    byte[] saved = diskCache.get(cacheKey, 30L * 60L * 1000L);
+                    if (saved == null || saved.length == 0) return;
+                    String diskHtml = new String(saved, StandardCharsets.UTF_8);
+                    try {
+                        Document diskDoc = Jsoup.parse(diskHtml, href);
+                        TorrentDetails parsed = parseTorrentDetails(diskDoc, t);
+                        boolean valid = !parsed.title.trim().isEmpty()
+                                && (diskDoc.selectFirst("#main .content") != null
+                                || diskDoc.selectFirst("a[href*=download.php]") != null);
+                        if (!valid) return;
+                        putCachedDetailData(cacheKey, parsed);
+                        synchronized (pageCache) { pageCache.put(cacheKey, diskHtml); }
+                        runOnUiThread(() -> {
+                            if (href.equals(activeTorrentDetailsHref)
+                                    && activeTorrentDetailsDialog == null) {
+                                t.poster = parsed.poster;
+                                showTorrentDetails(t, parsed);
+                            }
+                        });
+                    } catch (Exception e) {
+                        Log.w("KinozalDetails", "Disk cache parse failed", e);
+                    }
+                });
             }
             if (cachedHtml != null) {
                 final String htmlFromCache = cachedHtml;
@@ -7847,9 +8613,7 @@ public class MainActivity extends Activity {
         final boolean hasCachedDetails = cachedDetails != null;
         if (!hasCachedDetails) {
             progress.setVisibility(View.VISIBLE);
-            // A focused-row prefetch is already loading this exact page.
-            // Wait for it rather than cancelling it with a duplicate request.
-            if (href.equals(pendingDetailPrefetchHref)) return;
+            // Interactive card loading is never held behind speculative prefetch.
         }
 
         java.util.function.Consumer<String> onFreshHtml = html -> {
@@ -7882,6 +8646,11 @@ public class MainActivity extends Activity {
                 final TorrentDetails details = parsedDetails;
                 final boolean validDetails = parsedValid;
                 final String parseError = parsedError;
+                // File fsync and LRU trimming can take seconds on TV-box storage.
+                // Persist on the I/O executor, never inside the UI callback.
+                if (validDetails && details != null) {
+                    diskCache.put(cacheKey, html.getBytes(StandardCharsets.UTF_8));
+                }
 
                 runOnUiThread(() -> {
                     if (parseError != null) {
@@ -7901,7 +8670,6 @@ public class MainActivity extends Activity {
                     }
                     synchronized (pageCache) { pageCache.put(cacheKey, html); }
                     putCachedDetailData(cacheKey, details);
-                    diskCache.put(cacheKey, html.getBytes(StandardCharsets.UTF_8));
                     t.poster = details.poster;
                     // Do not wait for secondary screenshot/hash requests before
                     // presenting the already parsed release details.
@@ -7915,6 +8683,12 @@ public class MainActivity extends Activity {
             });
         };
 
+        // A validated parsed card is the complete fast path for repeat opens.
+        // Do not navigate the shared authenticated WebView again: it is also the
+        // only browser lane used by catalogue/session work, and a redundant
+        // refresh here can stall the whole app on slower Android TV devices.
+        if (hasCachedDetails) return;
+
         if (sessionWebView != null) {
             // A single authenticated WebView request avoids the known HTTP 403
             // attempt followed by a second browser navigation.
@@ -7925,7 +8699,7 @@ public class MainActivity extends Activity {
                     onFreshHtml.accept(client.fetch(href));
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        if (!hasCachedDetails && href.equals(activeTorrentDetailsHref)) {
+                        if (href.equals(activeTorrentDetailsHref)) {
                             progress.setVisibility(View.GONE);
                             showMessage("Не удалось загрузить карточку: " + safe(e.getMessage()));
                         }
@@ -8284,32 +9058,54 @@ public class MainActivity extends Activity {
         synchronized (pageCache) {
             if (pageCache.containsKey(key)) return;
         }
-        if (diskCache.get(key, 30L * 60L * 1000L) != null) return;
+        // Do not touch the synchronized disk cache from the focus/UI callback.
+        // showTorrent() performs its disk lookup asynchronously when the card opens.
         pendingDetailPrefetchHref = href;
         fetchBrowserPage(href, null, html -> {
             if (href.equals(pendingDetailPrefetchHref)) pendingDetailPrefetchHref = "";
             if (html == null || html.trim().isEmpty()) return;
-            try {
-                Document doc = Jsoup.parse(html, href);
-                TorrentDetails parsed = parseTorrentDetails(doc, torrent);
-                boolean valid = !parsed.title.trim().isEmpty()
-                        && (doc.selectFirst("#main .content") != null
-                        || doc.selectFirst("a[href*=download.php]") != null);
-                if (!valid) return;
-                synchronized (pageCache) { pageCache.put(key, html); }
-                putCachedDetailData(key, parsed);
-                diskCache.put(key, html.getBytes(StandardCharsets.UTF_8));
-                if (href.equals(activeTorrentDetailsHref)) {
-                    progress.setVisibility(View.GONE);
-                    // Prefetch only the detail HTML; screenshot data stays lazy.
-                    showTorrentDetails(torrent, parsed);
+
+            // WebView invokes this callback on the main thread. Parsing a full
+            // Kinozal release page here freezes DPAD, Back and image delivery.
+            // Keep all Jsoup work and disk writes on the I/O executor.
+            executeSafely(io, () -> {
+                try {
+                    Document doc = Jsoup.parse(html, href);
+                    TorrentDetails parsed = parseTorrentDetails(doc, torrent);
+                    boolean valid = !parsed.title.trim().isEmpty()
+                            && (doc.selectFirst("#main .content") != null
+                            || doc.selectFirst("a[href*=download.php]") != null);
+                    if (!valid) return;
+                    synchronized (pageCache) { pageCache.put(key, html); }
+                    putCachedDetailData(key, parsed);
+                    diskCache.put(key, html.getBytes(StandardCharsets.UTF_8));
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()
+                                || !href.equals(activeTorrentDetailsHref)
+                                || activeTorrentDetailsDialog != null) return;
+                        progress.setVisibility(View.GONE);
+                        // Prefetch only the detail HTML; screenshot data stays lazy.
+                        showTorrentDetails(torrent, parsed);
+                    });
+                } catch (Exception e) {
+                    Log.w("KinozalDetails", "Background prefetch parse failed", e);
                 }
-            } catch (Exception ignored) { }
+            });
         });
     }
 
 
     private void showTorrentDetails(Torrent torrent, TorrentDetails data) {
+        // Ignore a late cache/prefetch callback for the card that is already
+        // visible. Replacing the dialog here caused the one-frame blink on open.
+        if (activeTorrentDetailsDialog != null && activeTorrentDetailsDialog.isShowing()
+                && data != null && activeTorrentDetailsData != null
+                && data.sourcePage != null
+                && data.sourcePage.equals(activeTorrentDetailsData.sourcePage)) {
+            return;
+        }
+        final long cardRenderStartedAt = RuntimeDiagnostics.now();
+        RuntimeDiagnostics.begin("CARD_RENDER", "title=" + (data == null ? "" : data.title));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(8), dp(12), dp(10));
@@ -8732,6 +9528,8 @@ public class MainActivity extends Activity {
                 .create();
         dialog.show();
         activeTorrentDetailsDialog = dialog;
+        RuntimeDiagnostics.event("CARD_DIALOG_SHOW", "title=" + data.title);
+        RuntimeDiagnostics.end("CARD_RENDER", cardRenderStartedAt, "dialogShown=true");
         activeTorrentDetailsTorrent = torrent;
         activeTorrentDetailsData = data;
         dialog.setOnDismissListener(ignored -> {
@@ -8739,6 +9537,7 @@ public class MainActivity extends Activity {
             // The old dialog's dismiss callback may arrive after the replacement is
             // already visible; never move DPAD focus back to the catalogue in that case.
             if (activeTorrentDetailsDialog != dialog) return;
+            RuntimeDiagnostics.event("CARD_DIALOG_DISMISS", "title=" + (activeTorrentDetailsData == null ? "" : activeTorrentDetailsData.title));
             activeTorrentDetailsDialog = null;
             activeTorrentDetailsTorrent = null;
             activeTorrentDetailsData = null;
@@ -8777,7 +9576,9 @@ public class MainActivity extends Activity {
         });
         if (data.poster != null && !data.poster.isEmpty()) loadImageIntoView(data.poster, poster);
         watch.requestFocus();
-        prefetchInfoHash(data);
+        // Info hash is fetched on demand when the user presses «Просмотр».
+        // Eagerly navigating the shared WebView on every card open competes
+        // with catalogue navigation and causes repeat-open stalls.
     }
 
     private void addDetailField(LinearLayout parent, String key, String value, int column, boolean description) {
@@ -9081,7 +9882,7 @@ public class MainActivity extends Activity {
         WebView web = sessionWebView;
         executeSafely(io, () -> {
             try {
-                String browserCookies = CookieManager.getInstance().getCookie(client.getMirror());
+                String browserCookies = CookieManager.getInstance().getCookie(data.torrentLink);
                 if (browserCookies != null && !browserCookies.isEmpty()) {
                     client.importBrowserCookies(browserCookies);
                 }
@@ -9106,6 +9907,10 @@ public class MainActivity extends Activity {
             showMessage("Не удалось скачать торрент: проверьте соединение и авторизацию.");
             return;
         }
+        // Restore the original authenticated WebView flow: reload the torrent
+        // details page in the shared browser session first, then request the
+        // download.php link from that same session. Native HTTP is used only
+        // when the browser flow fails or times out.
         String detailsPage = data.sourcePage;
         if (detailsPage == null || detailsPage.trim().isEmpty()) {
             detailsPage = data.torrentLink;
@@ -9206,7 +10011,9 @@ public class MainActivity extends Activity {
     private void downloadTorrentNative(TorrentDetails data) {
         executeSafely(io, () -> {
             try {
-                String browserCookies = CookieManager.getInstance().getCookie(client.getMirror());
+                // Read cookies for the exact download host. A mirror may differ
+                // from the host used by the release link.
+                String browserCookies = CookieManager.getInstance().getCookie(data.torrentLink);
                 if (browserCookies != null && !browserCookies.isEmpty()) {
                     client.importBrowserCookies(browserCookies);
                 }
@@ -9214,11 +10021,25 @@ public class MainActivity extends Activity {
                         "application/x-bittorrent,application/octet-stream,*/*",
                         data.sourcePage == null || data.sourcePage.isEmpty()
                                 ? client.getMirror() + "/" : data.sourcePage);
+                if (!isValidTorrentPayload(bytes)) {
+                    String prefix = bytes == null ? "null" : android.util.Base64.encodeToString(
+                            java.util.Arrays.copyOf(bytes, Math.min(bytes.length, 24)),
+                            android.util.Base64.NO_WRAP);
+                    throw new java.io.IOException("Ответ сервера не является .torrent (bytes="
+                            + (bytes == null ? 0 : bytes.length) + ", prefixBase64=" + prefix + ")");
+                }
                 deliverTorrentBytes(data, bytes);
             } catch (Exception e) {
-                runOnUiThread(() -> showMessage("Не удалось передать торрент: " + safe(e.getMessage())));
+                Log.e("KinozalDownload", "Rejected non-torrent response", e);
+                runOnUiThread(() -> showMessage("Не удалось получить торрент: "
+                        + safe(e.getMessage())));
             }
         });
+    }
+
+    private boolean isValidTorrentPayload(byte[] bytes) {
+        return bytes != null && bytes.length >= 20 && bytes[0] == 'd'
+                && bytes[bytes.length - 1] == 'e';
     }
 
     private static final String TORRENT_HANDLER_PACKAGE_KEY = "torrent_handler_package";
@@ -9389,12 +10210,18 @@ public class MainActivity extends Activity {
     }
 
     private void deliverTorrentBytes(TorrentDetails data, byte[] bytes) {
-        try {
-            Uri uri = prepareTorrentForExternalApp(data, bytes);
-            showTorrentHandlerChooser(uri);
-        } catch (Exception e) {
-            showMessage("Не удалось подготовить торрент: " + safe(e.getMessage()));
-        }
+        // This method is also reached from the native HTTP fallback running on
+        // the IO executor. Dialogs and Toasts must always be created on the UI
+        // thread; otherwise Android throws "Can't toast on a thread that has
+        // not called Looper.prepare()" and the torrent appears not to open.
+        runOnUiThread(() -> {
+            try {
+                Uri uri = prepareTorrentForExternalApp(data, bytes);
+                showTorrentHandlerChooser(uri);
+            } catch (Exception e) {
+                showMessage("Не удалось подготовить торрент: " + safe(e.getMessage()));
+            }
+        });
     }
 
 
@@ -9423,12 +10250,128 @@ public class MainActivity extends Activity {
     private String safe(String s) { return s == null ? "Ошибка сети" : s; }
 
     @Override public void onBackPressed() { finish(); }
+    /**
+     * Flush the WebView cookie store before persisting its current first-party
+     * cookie header. This snapshot is restored before the next catalogue load,
+     * including after Android kills the app process.
+     */
+    private void persistBrowserSessionSnapshot(String reason) {
+        if (client == null) return;
+        // Page-finished fires for redirects and sub-navigation too. Debounce routine
+        // snapshots; onPause always queues a final snapshot.
+        if ("page_finished".equals(reason)) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            long previous = lastPageCookieSnapshotAt.get();
+            if (now - previous < 5000L || !lastPageCookieSnapshotAt.compareAndSet(previous, now)) return;
+        }
+        final KinozalHttpClient sessionClient = client;
+        final String snapshotReason = reason;
+        try {
+            sessionPersistenceIo.execute(() -> {
+                try {
+                    CookieManager manager = CookieManager.getInstance();
+                    // flush() may wait for WebView's cookie store; this worker is
+                    // deliberately independent from the main/UI and catalogue I/O threads.
+                    manager.flush();
+                    String cookies = manager.getCookie(sessionClient.getMirror());
+                    if (cookies == null || cookies.trim().isEmpty()) return;
+                    sessionClient.saveBrowserCookies(cookies);
+                    sessionClient.importBrowserCookies(cookies);
+                    AuthDiagnostics.log(MainActivity.this, "COOKIE_SNAPSHOT_PERSISTED",
+                            "reason=" + snapshotReason + ", cookieCount=" + cookies.split(";").length);
+                } catch (Exception e) {
+                    AuthDiagnostics.log(MainActivity.this, "COOKIE_SNAPSHOT_FAILED",
+                            "reason=" + snapshotReason + ", error=" + e.getClass().getSimpleName());
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+    }
+
+    private static final String AUTH_PAUSE_ELAPSED_KEY = "auth_last_pause_elapsed_realtime";
+    @Override protected void onPause() {
+        RuntimeDiagnostics.lifecycle("onPause");
+        persistBrowserSessionSnapshot("app_pause");
+        long pausedAt = android.os.SystemClock.elapsedRealtime();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(AUTH_PAUSE_ELAPSED_KEY, pausedAt).commit();
+        AuthDiagnostics.log(this, "APP_PAUSE", "elapsedRealtimeMs=" + pausedAt
+                + ", webViewAvailable=" + (sessionWebView != null)
+                + ", restoreInProgress=" + autoSessionRestoreInProgress);
+        super.onPause();
+    }
     @Override protected void onResume() {
         super.onResume();
+        RuntimeDiagnostics.lifecycle("onResume");
+        android.content.SharedPreferences authPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        long pausedAt = authPrefs.getLong(AUTH_PAUSE_ELAPSED_KEY, 0L);
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean durationKnown = pausedAt > 0L && now >= pausedAt;
+        long awayMs = durationKnown ? now - pausedAt : -1L;
+        authPrefs.edit().remove(AUTH_PAUSE_ELAPSED_KEY).apply();
+        CookieManager cookieManager = CookieManager.getInstance();
+        String cookieSnapshot = cookieManager.getCookie(client == null ? "" : client.getMirror());
+        AuthDiagnostics.log(this, "APP_RESUME", "backgroundDurationKnown=" + durationKnown
+                + ", backgroundDurationMs=" + (durationKnown ? awayMs : "unknown")
+                + ", webViewAvailable=" + (sessionWebView != null)
+                + ", cookiesPresent=" + (cookieSnapshot != null && !cookieSnapshot.trim().isEmpty())
+                + ", cookieCount=" + (cookieSnapshot == null || cookieSnapshot.trim().isEmpty()
+                    ? 0 : cookieSnapshot.split(";").length)
+                + ", restoreInProgress=" + autoSessionRestoreInProgress);
         if (!BuildConfig.DEBUG && !NativeSignatureGuard.isOfficial(this)) {
             finish();
             android.os.Process.killProcess(android.os.Process.myPid());
+            return;
         }
+        // Validate the server-side session after a meaningful absence. Cookie
+        // presence alone is not proof that Kinozal still accepts the session.
+        if (durationKnown && awayMs >= 5L * 60L * 1000L) {
+            browserHandler.postDelayed(this::validateSessionAfterResume, 1200L);
+        }
+    }
+
+    private void validateSessionAfterResume() {
+        if (isFinishing() || isDestroyed() || !startupCatalogReady || sessionWebView == null) {
+            AuthDiagnostics.log(this, "SESSION_VALIDATION_SKIPPED",
+                    "reason=browser_not_ready");
+            return;
+        }
+        if (sessionValidationInProgress || autoSessionRestoreInProgress
+                || pendingBrowserCallback != null || browserFeedLoading) {
+            AuthDiagnostics.log(this, "SESSION_VALIDATION_SKIPPED",
+                    "reason=browser_busy; retry=" + sessionValidationRetryCount);
+            if (sessionValidationRetryCount < 5) {
+                sessionValidationRetryCount++;
+                browserHandler.postDelayed(this::validateSessionAfterResume, 3000L);
+            }
+            return;
+        }
+        sessionValidationRetryCount = 0;
+        sessionValidationInProgress = true;
+        AuthDiagnostics.log(this, "SESSION_VALIDATION_START", "path=my.php");
+        fetchBrowserPage("my.php", null, html -> {
+            sessionValidationInProgress = false;
+            if (html != null && containsAuthenticatedLogoutLink(html)) {
+                AuthDiagnostics.log(this, "SESSION_VALID",
+                        "profile_logout_link_present=true");
+                lastKinozalConnectionStatus = "установлено";
+                updateSidebarConnectionInfo();
+                updateSidebarLoginStatus(true);
+            } else {
+                // Capture the error produced by this my.php request before any
+                // subsequent WebView request can replace the shared diagnostic.
+                String validationError = lastBrowserError;
+                boolean explicitLogin = html == null && validationError != null
+                        && validationError.contains("перенаправил на авторизацию");
+                if (explicitLogin) updateSidebarLoginStatus(false);
+                AuthDiagnostics.log(this, explicitLogin ? "SESSION_EXPIRED" : "SESSION_VALIDATION_UNKNOWN",
+                        "reason=" + (explicitLogin ? "login_redirect"
+                                : html != null && !html.isEmpty() ? "logout_marker_missing"
+                                : validationError == null ? "unknown"
+                                : validationError.replaceAll("[\\r\\n]+", " ")));
+                // A missing marker alone is not enough to log out: mirrors,
+                // markup changes, network errors and Cloudflare can be ambiguous.
+            }
+        });
     }
 
     @Override protected void onStart() {
@@ -9497,5 +10440,14 @@ public class MainActivity extends Activity {
         super.onStop();
     }
 
-    @Override protected void onDestroy() { io.shutdownNow(); imageIo.shutdownNow(); homeRefreshIo.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        RuntimeDiagnostics.lifecycle("onDestroy");
+        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+        browserWatchdog.shutdownNow();
+        io.shutdownNow();
+        imageIo.shutdownNow();
+        homeRefreshIo.shutdownNow();
+        sessionPersistenceIo.shutdown();
+        super.onDestroy();
+    }
 }

@@ -3,9 +3,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ main, feature/magnet-playback, feature/performance, feature/screen-cache-background-refresh, feature/sidebar-login-status-stable-restore, fix/home-feed-js-extractor-diagnostics, fix/cloud-sync-request-throttling, feature/plus-premium-feature-gates, security/plus-signed-entitlements, security/apk-native-signature-guard, security/apk-file-signature-verifier, feature/public-update-repository, release/1.0.6-7-main-promotion ]
-  pull_request:
-    branches: [ main ]
+    branches: [ main, feature/magnet-playback, feature/performance, feature/screen-cache-background-refresh, feature/sidebar-login-status-stable-restore, fix/home-feed-js-extractor-diagnostics, fix/cloud-sync-request-throttling, fix/remote-auth-presets-tv-channels, feature/plus-premium-feature-gates, security/plus-signed-entitlements, security/apk-native-signature-guard, security/apk-file-signature-verifier, feature/public-update-repository, release/1.0.6-7-main-promotion ]
   workflow_dispatch:
 
 permissions:
@@ -67,7 +65,7 @@ jobs:
           retention-days: 14
 
       - name: Build signed update-test APK for installed ru.gm.ktv
-        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling') && github.event_name == 'push'
+        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'fix/remote-auth-presets-tv-channels') && github.event_name == 'push'
         env:
           KEYSTORE_BASE64: ${{ secrets.KINOZAL_KEYSTORE_BASE64 }}
           KINOZAL_STORE_PASSWORD: ${{ secrets.KINOZAL_STORE_PASSWORD }}
@@ -92,15 +90,35 @@ jobs:
           test -s dist/KinozalClient-update-test-v2.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/KinozalClient-update-test-v2.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/KinozalClient-update-test-v2.apk | head -n 1
+          VERSION_CODE=$(grep -E '^[[:space:]]*versionCode[[:space:]]*=' app/build.gradle.kts | awk -F= '{gsub(/[[:space:]]/, "", $2); print $2}')
+          VERSION_NAME=$(grep -E '^[[:space:]]*versionName[[:space:]]*=' app/build.gradle.kts | cut -d '"' -f2)
+          test -n "$VERSION_CODE"
+          test -n "$VERSION_NAME"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
 
       - name: Upload signed update-test APK
-        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling') && github.event_name == 'push'
+        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'fix/remote-auth-presets-tv-channels') && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: KinozalClient-update-test-v2
           path: dist/KinozalClient-update-test-v2.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish public update release
+        if: false # Test builds must never publish to KinozalTV-Updates.
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: Goblin-Mini/KinozalTV-Updates
+          token: ${{ secrets.KINOZAL_UPDATE_REPO_TOKEN }}
+          tag_name: v${{ env.VERSION_CODE }}
+          name: Кинозал ТВ v${{ env.VERSION_NAME }}
+          target_commitish: main
+          files: dist/KinozalClient.apk
+          overwrite_files: true
+          make_latest: true
+          generate_release_notes: true
 
       - name: Publish temporary update-test release
         if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling') && github.event_name == 'push'
@@ -115,7 +133,7 @@ jobs:
           make_latest: true
 
       - name: Decode release keystore
-        if: github.event_name != 'pull_request' && (github.ref_name != 'feature/magnet-playback' && github.ref_name != 'feature/performance' && github.ref_name != 'feature/screen-cache-background-refresh' && github.ref_name != 'feature/sidebar-login-status-stable-restore' && github.ref_name != 'fix/home-feed-js-extractor-diagnostics' && github.ref_name != 'fix/cloud-sync-request-throttling')
+        if: github.event_name != 'pull_request' && (github.ref_name != 'feature/magnet-playback' && github.ref_name != 'feature/performance' && github.ref_name != 'feature/screen-cache-background-refresh' && github.ref_name != 'feature/sidebar-login-status-stable-restore' && github.ref_name != 'fix/home-feed-js-extractor-diagnostics' && github.ref_name != 'fix/cloud-sync-request-throttling' && github.ref_name != 'fix/remote-auth-presets-tv-channels')
         env:
           KEYSTORE_BASE64: ${{ secrets.KINOZAL_KEYSTORE_BASE64 }}
         shell: bash
@@ -125,7 +143,7 @@ jobs:
           test -s "$RUNNER_TEMP/kinozal-release.jks"
 
       - name: Build signed release APK
-        if: github.event_name != 'pull_request' && github.ref_name != 'feature/magnet-playback' && github.ref_name != 'feature/performance' && github.ref_name != 'feature/screen-cache-background-refresh' && github.ref_name != 'feature/sidebar-login-status-stable-restore' && github.ref_name != 'fix/home-feed-js-extractor-diagnostics' && github.ref_name != 'fix/cloud-sync-request-throttling'
+        if: github.event_name != 'pull_request' && github.ref_name != 'feature/magnet-playback' && github.ref_name != 'feature/performance' && github.ref_name != 'feature/screen-cache-background-refresh' && github.ref_name != 'feature/sidebar-login-status-stable-restore' && github.ref_name != 'fix/home-feed-js-extractor-diagnostics' && github.ref_name != 'fix/cloud-sync-request-throttling' && github.ref_name != 'fix/remote-auth-presets-tv-channels'
         env:
           KINOZAL_KEYSTORE_FILE: ${{ runner.temp }}/kinozal-release.jks
           KINOZAL_STORE_PASSWORD: ${{ secrets.KINOZAL_STORE_PASSWORD }}
@@ -179,7 +197,7 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        if: github.event_name != 'pull_request' && github.ref_name != 'feature/magnet-playback' && github.ref_name != 'feature/performance' && github.ref_name != 'feature/screen-cache-background-refresh' && github.ref_name != 'security/plus-signed-entitlements' && github.ref_name != 'security/apk-native-signature-guard' && github.ref_name != 'fix/home-feed-js-extractor-diagnostics' && github.ref_name != 'fix/cloud-sync-request-throttling' && github.ref_name != 'feature/plus-premium-feature-gates' && github.ref_name != 'security/apk-file-signature-verifier' && github.ref_name != 'feature/public-update-repository' && github.ref_name != 'release/1.0.6-7-main-promotion'
+        if: github.event_name != 'pull_request' && github.ref_name != 'feature/magnet-playback' && github.ref_name != 'feature/performance' && github.ref_name != 'feature/screen-cache-background-refresh' && github.ref_name != 'security/plus-signed-entitlements' && github.ref_name != 'security/apk-native-signature-guard' && github.ref_name != 'fix/home-feed-js-extractor-diagnostics' && github.ref_name != 'fix/cloud-sync-request-throttling' && github.ref_name != 'fix/remote-auth-presets-tv-channels' && github.ref_name != 'feature/plus-premium-feature-gates' && github.ref_name != 'security/apk-file-signature-verifier' && github.ref_name != 'feature/public-update-repository' && github.ref_name != 'release/1.0.6-7-main-promotion'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION_CODE }}
@@ -236,3 +254,113 @@ jobs:
           make_latest: true
           generate_release_notes: true
 
+      - name: Update public README and screenshot gallery
+        if: false # Test builds must never modify the public updates repository.
+        env:
+          UPDATE_REPO_TOKEN: ${{ secrets.KINOZAL_UPDATE_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$UPDATE_REPO_TOKEN" || { echo "Missing KINOZAL_UPDATE_REPO_TOKEN"; exit 1; }
+          AUTH=$(printf 'x-access-token:%s' "$UPDATE_REPO_TOKEN" | base64 -w0)
+          REMOTE="https://github.com/Goblin-Mini/KinozalTV-Updates.git"
+          WORK="$RUNNER_TEMP/ktv-public-readme"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" clone --depth 1 "$REMOTE" "$WORK"
+          cd "$WORK"
+          git config user.name "Kinozal TV Release Bot"
+          git config user.email "kinozal-tv-release-bot@users.noreply.github.com"
+          cat > README.md <<'README'
+          <div align="center">
+
+          # 🎬 Кинозал ТВ
+
+          ### Фильмы, сериалы и подборки — на большом экране
+
+          **Лёгкое приложение для Android TV · Малый размер · Широкие возможности**
+
+          [⬇️ **Скачать последнюю версию**](https://github.com/Goblin-Mini/KinozalTV-Updates/releases/latest)
+
+          </div>
+
+          ---
+
+          ## ✨ О приложении
+
+          **Кинозал ТВ** — приложение для удобной работы с каталогом Kinozal на Android TV и Android-устройствах. Фильмы, сериалы, подборки и раздачи собраны в одном интерфейсе, адаптированном для большого экрана и управления обычным телевизионным пультом.
+
+          Проект **активно развивается**: интерфейс и возможности приложения постепенно расширяются, продолжается работа над удобством и совместимостью с устройствами.
+
+          Наша идея — **малый вес приложения при широких возможностях**. Без лишней перегруженности — полезные инструменты для поиска контента, работы с раздачами и организации просмотра.
+
+          ## 🚀 Возможности
+
+          - 🏠 **Главная** — новинки и актуальные подборки.
+          - 🎞️ **Каталог** — фильмы, сериалы и другие раздачи.
+          - 🧭 **Подборки и категории** — быстрый переход к интересующему контенту.
+          - 🔎 **Поиск и фильтры** — настройка параметров и сохранение пресетов.
+          - ℹ️ **Карточка раздачи** — описание, сведения о релизе, скриншоты и дополнительная информация.
+          - ⭐ **Избранное и история** — быстрый доступ к выбранному контенту.
+          - ▶️ **TorrServe** — передача раздач для воспроизведения.
+          - ⚙️ **Настройки** — параметры приложения и подключения.
+          - 🎮 **Android TV** — управление с помощью пульта.
+
+          ## 📸 Скриншоты
+
+          <table width="100%">
+            <tr>
+              <td width="33%" align="center">
+                <b>🏠 Главная</b><br>
+                <img src="screenshots/home.jpg" width="100%" alt="Главная">
+              </td>
+              <td width="33%" align="center">
+                <b>🧭 Подборки</b><br>
+                <img src="screenshots/collections.jpg" width="100%" alt="Подборки">
+              </td>
+              <td width="33%" align="center">
+                <b>🎞️ Каталог</b><br>
+                <img src="screenshots/catalog.jpg" width="100%" alt="Каталог">
+              </td>
+            </tr>
+            <tr>
+              <td width="33%" align="center">
+                <b>ℹ️ Карточка раздачи</b><br>
+                <img src="screenshots/torrent.jpg" width="100%" alt="Карточка раздачи">
+              </td>
+              <td width="33%" align="center">
+                <b>🔎 Фильтры</b><br>
+                <img src="screenshots/filter.jpg" width="100%" alt="Фильтры">
+              </td>
+              <td width="33%" align="center">
+                <b>⚙️ Настройки</b><br>
+                <img src="screenshots/settings.jpg" width="100%" alt="Настройки">
+              </td>
+            </tr>
+          </table>
+
+          ## 💳 Лицензирование
+
+          **450 рублей — лицензия на 3 устройства.**
+
+          При необходимости можно докупить дополнительные устройства.
+
+          По вопросам приобретения, активации и расширения лицензии пишите:
+
+          📧 **[kinozal.tv.klient@gmail.com](mailto:kinozal.tv.klient@gmail.com)** · ✈️ **[@kinozalclient](https://t.me/kinozalclient)**
+
+          > Лицензии выдаются вручную. Обработка заявки может занять некоторое время — возможна задержка с выдачей.
+
+          ---
+
+          <div align="center">
+
+          **Кинозал ТВ — компактный размер, широкие возможности. Проект развивается.**
+
+          </div>
+          README
+          git add README.md
+          if git diff --cached --quiet; then
+            echo "Public README is already up to date."
+          else
+            git commit -m "Redesign README and fit screenshots in two rows"
+            git -c http.extraheader="AUTHORIZATION: basic $AUTH" push origin HEAD:main
+          fi
