@@ -265,10 +265,13 @@ public final class KinozalHttpClient {
                 boolean torrentRequest = accept != null
                         && (accept.toLowerCase(java.util.Locale.ROOT).contains("bittorrent")
                             || accept.toLowerCase(java.util.Locale.ROOT).contains("octet-stream"));
-                if (torrentRequest && contentType != null
+                if (contentType != null
                         && contentType.toLowerCase(java.util.Locale.ROOT).contains("text/html")) {
                     String html = new String(payload, StandardCharsets.ISO_8859_1);
-                    if (isLoginPage(html)) {
+                    if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, html)) {
+                        throw new CloudflareChallengeException(current, code);
+                    }
+                    if (torrentRequest && isLoginPage(html)) {
                         throw new SecurityException("Для скачивания торрент-файла необходимо войти в Kinozal.");
                     }
                 }
