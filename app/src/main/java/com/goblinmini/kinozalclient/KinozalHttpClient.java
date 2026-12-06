@@ -260,7 +260,19 @@ public final class KinozalHttpClient {
                 byte[] buffer = new byte[8192];
                 int n;
                 while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
-                return out.toByteArray();
+                byte[] payload = out.toByteArray();
+                String contentType = connection.getContentType();
+                boolean torrentRequest = accept != null
+                        && (accept.toLowerCase(java.util.Locale.ROOT).contains("bittorrent")
+                            || accept.toLowerCase(java.util.Locale.ROOT).contains("octet-stream"));
+                if (torrentRequest && contentType != null
+                        && contentType.toLowerCase(java.util.Locale.ROOT).contains("text/html")) {
+                    String html = new String(payload, StandardCharsets.ISO_8859_1);
+                    if (isLoginPage(html)) {
+                        throw new SecurityException("Для скачивания торрент-файла необходимо войти в Kinozal.");
+                    }
+                }
+                return payload;
             } finally {
                 connection.disconnect();
             }
@@ -273,7 +285,11 @@ public final class KinozalHttpClient {
         String mirror = getMirror();
         String target = pathOrUrl.startsWith("http") ? pathOrUrl
                 : mirror + "/" + pathOrUrl.replaceFirst("^/+", "");
-        return request(target, "GET", null, false);
+        String html = request(target, "GET", null, false);
+        if (isLoginPage(html)) {
+            throw new SecurityException("Это зеркало требует авторизацию для доступа к страницам сайта.");
+        }
+        return html;
     }
 
     public String fetch(String pathOrUrl) throws Exception {
