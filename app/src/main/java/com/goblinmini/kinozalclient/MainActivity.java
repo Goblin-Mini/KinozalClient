@@ -7658,16 +7658,27 @@ public class MainActivity extends Activity {
         if (!cloudflareChallengeInProgress && (browserRequestInFlight || pendingBrowserCallback != null
                 || browserResponseProcessing || autoSessionRestoreInProgress
                 || sessionRecheckInProgress || !browserRequestQueue.isEmpty())) {
-            if (!cloudflareWindowOpenPending) {
-                cloudflareWindowOpenPending = true;
-                AuthDiagnostics.log(this, "CLOUDFLARE_WINDOW_DEFERRED",
-                        "reason=browser_busy, queuedRequests=" + browserRequestQueue.size());
-                browserHandler.postDelayed(() -> {
-                    cloudflareWindowOpenPending = false;
-                    if (!isFinishing() && !isDestroyed()) openCloudflareWindow();
-                }, 300L);
+            // Authorization is an explicit user action and must not wait behind
+            // the "Все раздачи" startup feed. Cancel only the in-flight hidden
+            // browser navigation, discard its stale queue, then open the auth UI.
+            // Cloudflare challenge navigation is excluded above and is never cancelled.
+            AuthDiagnostics.log(this, "AUTHORIZATION_PREEMPTS_BROWSER_FEED",
+                    "queuedRequests=" + browserRequestQueue.size()
+                    + ", requestInFlight=" + browserRequestInFlight);
+            browserRequestQueue.clear();
+            if (sessionWebView != null) sessionWebView.stopLoading();
+            BrowserPageCallback interrupted = pendingBrowserCallback;
+            if (interrupted != null) {
+                interrupted.onPage(null, "Загрузка каталога прервана для открытия авторизации.");
             }
-            return;
+            pendingBrowserCallback = null;
+            browserRequestInFlight = false;
+            browserResponseProcessing = false;
+            activeBrowserRequestUrl = "";
+            if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
+            browserRequestTimeout = null;
+            if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+            browserWatchdogFuture = null;
         }
         final String base = client.getMirror();
         final java.util.Set<String> allowedHosts = new java.util.HashSet<>();
