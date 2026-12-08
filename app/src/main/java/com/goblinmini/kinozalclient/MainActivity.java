@@ -6152,11 +6152,11 @@ public class MainActivity extends Activity {
                             cb.onPage(null, lastBrowserError);
                             return;
                         }
-                        if (isCloudflareChallengeHtml(html)) {
+                        if (isCloudflareChallengeHtml(html) || isCloudflareChallengeContinuation(url, view.getUrl())) {
                             cloudflareChallengeInProgress = true;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
-                            waitForCloudflarePage(view, url, cb,
+                            waitForCloudflarePage(view, view.getUrl() == null ? url : view.getUrl(), cb,
                                     android.os.SystemClock.elapsedRealtime(), 0);
                             return;
                         }
