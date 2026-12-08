@@ -213,7 +213,7 @@ public final class KinozalHttpClient {
             try {
                 return fetchBytesOnce(target, accept, referer);
             } catch (CloudflareChallengeException challenge) {
-                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             }
         }
     }
@@ -313,7 +313,7 @@ public final class KinozalHttpClient {
             try {
                 return fetchTextWithRefererOnce(target, referer);
             } catch (CloudflareChallengeException challenge) {
-                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             }
         }
     }
@@ -386,7 +386,7 @@ public final class KinozalHttpClient {
             try {
                 return requestOnce(target, method, body, formPost);
             } catch (CloudflareChallengeException challenge) {
-                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(120000L)) throw challenge;
+                if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             }
         }
     }
