@@ -5995,10 +5995,8 @@ public class MainActivity extends Activity {
         CookieManager manager = CookieManager.getInstance();
         manager.setAcceptCookie(true);
         manager.setAcceptThirdPartyCookies(web, true);
-        // WebView persists cookie attributes across process restarts. Keep every
-        // existing cookie untouched and merge only names missing from this host.
-        // A single cf_clearance cookie is NOT proof that the Kinozal login cookie
-        // survived; the old "any cookie exists" check skipped the whole snapshot.
+        // The encrypted snapshot is the last cookie state persisted by Kinozal.
+        // Reapply its values so an older WebView cookie cannot shadow a renewed login.
         String existingBrowserCookies = manager.getCookie(client.getMirror());
         java.util.Set<String> existingCookieNames = new java.util.HashSet<>();
         if (existingBrowserCookies != null) {
@@ -6009,22 +6007,17 @@ public class MainActivity extends Activity {
             }
         }
         String[] pairs = cookieHeader == null ? new String[0] : cookieHeader.split(";");
-        java.util.List<String> missingCookiePairs = new java.util.ArrayList<>();
+        java.util.List<String> snapshotCookiePairs = new java.util.ArrayList<>();
         for (String pair : pairs) {
             String item = pair.trim();
             int equals = item.indexOf('=');
-            if (equals <= 0) continue;
-            String name = item.substring(0, equals).trim();
-            if (!name.isEmpty() && !existingCookieNames.contains(name)) {
-                missingCookiePairs.add(item);
-            }
+            if (equals > 0 && !item.substring(0, equals).trim().isEmpty()) snapshotCookiePairs.add(item);
         }
-        AuthDiagnostics.log(this, "COOKIE_RESTORE_MERGE",
+        AuthDiagnostics.log(this, "COOKIE_RESTORE_SNAPSHOT",
                 "existingCookieCount=" + existingCookieNames.size()
-                + ", savedCookieCount=" + pairs.length
-                + ", missingCookieCount=" + missingCookiePairs.size()
+                + ", savedCookieCount=" + snapshotCookiePairs.size()
                 + ", mirrorHost=" + Uri.parse(client.getMirror()).getHost());
-        final int[] remaining = {missingCookiePairs.size()};
+        final int[] remaining = {snapshotCookiePairs.size()};
         final boolean[] started = {false};
         android.webkit.ValueCallback<Boolean> callback = accepted -> {
             remaining[0]--;
@@ -6036,14 +6029,14 @@ public class MainActivity extends Activity {
                 });
             }
         };
-        if (!missingCookiePairs.isEmpty()) {
-            for (String item : missingCookiePairs) {
+        if (!snapshotCookiePairs.isEmpty()) {
+            for (String item : snapshotCookiePairs) {
                 manager.setCookie(client.getMirror(), item + "; Path=/; Secure; SameSite=Lax", callback);
             }
         }
         configureSessionWebViewClient(web, manager);
         web.setWebChromeClient(new WebChromeClient());
-        if (missingCookiePairs.isEmpty()) markStartupCatalogReady();
+        if (snapshotCookiePairs.isEmpty()) markStartupCatalogReady();
     }
 
 
@@ -7648,9 +7641,8 @@ public class MainActivity extends Activity {
     }
 
     private void showLogin() {
-        // Never fire a background login attempt just by opening the authorization screen.
-        // The user submits exactly one request sequence from the visible native form.
-        showNativeLoginForm(client.getSavedCredentials());
+        // Check the saved Kinozal session first; an expired session redirects to login.php.
+        openCloudflareWindow();
     }
 
     /**
@@ -7908,7 +7900,7 @@ public class MainActivity extends Activity {
             status.setText("Обновляем страницу Kinozal…");
             web.stopLoading();
             web.post(() -> {
-                web.loadUrl(base + "/login.php?m=5");
+                web.loadUrl(base + "/my.php");
                 showMessage("Страница Kinozal обновляется.");
             });
         });
@@ -8067,7 +8059,7 @@ public class MainActivity extends Activity {
             // Opening the interactive window during a challenge must not replace
             // the challenged catalogue URL with login.php; the existing poller
             // continues on this same WebView and delivers the original callback.
-            if (!keepActiveChallenge) web.loadUrl(base + "/login.php?m=5");
+            if (!keepActiveChallenge) web.loadUrl(base + "/my.php");
             cursorToggle.post(cursorToggle::requestFocus);
         });
     }
