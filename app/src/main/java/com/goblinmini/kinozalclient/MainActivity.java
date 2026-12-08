@@ -6577,8 +6577,12 @@ public class MainActivity extends Activity {
         String expectedPath = expected.getPath() == null ? "/" : expected.getPath();
         if (actualPath.equals(expectedPath)
                 && java.util.Objects.equals(actual.getQuery(), expected.getQuery())) return true;
-        // The only accepted navigation away from the requested endpoint is an
-        // explicit site login redirect. Other pages belong to stale navigations.
+        // Cloudflare can temporarily redirect a protected resource to a
+        // challenge URL under login.php. Treat it as the same navigation so
+        // onPageFinished can poll the challenge instead of reporting a site login.
+        if (isCloudflareChallengeContinuation(activeBrowserRequestUrl, url)) return true;
+        // The only other accepted navigation away from the requested endpoint is
+        // an explicit Kinozal login redirect. Other pages are stale navigations.
         return actualPath.toLowerCase(java.util.Locale.ROOT).matches(".*/(login|takelogin)\\.php");
     }
 
