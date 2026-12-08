@@ -8159,9 +8159,12 @@ public class MainActivity extends Activity {
             }
         });
         dialog.show();
+        // Keep the established compact dialog size in both login and challenge
+        // modes. Fit the Cloudflare document inside the WebView instead of
+        // enlarging the dialog to compensate for page scaling.
         dialog.getWindow().setLayout(
-                (int)(getResources().getDisplayMetrics().widthPixels * (challengeOnlyWindow ? 0.97f : 0.90f)),
-                (int)(getResources().getDisplayMetrics().heightPixels * (challengeOnlyWindow ? 0.96f : 0.90f)));
+                (int)(getResources().getDisplayMetrics().widthPixels * 0.90f),
+                (int)(getResources().getDisplayMetrics().heightPixels * 0.90f));
         cursorToggle.setFocusable(true);
         cursorToggle.setFocusableInTouchMode(true);
         cursorToggle.post(cursorToggle::requestFocus);
