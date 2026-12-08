@@ -638,6 +638,8 @@ public class MainActivity extends Activity {
      * Cloudflare polling instead of creating a competing WebView.
      */
     private void onNativeCloudflareChallenge(String url, int statusCode, String cfRay) {
+        final long challengeGeneration =
+                client.getCloudflareChallengeController().getChallengeGeneration();
         browserHandler.post(() -> {
             if (isFinishing() || isDestroyed()) {
                 client.getCloudflareChallengeController().onChallengeDismissed();
@@ -675,7 +677,8 @@ public class MainActivity extends Activity {
                     AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_COOKIE_SYNC_FAILED",
                             "reason=" + safe(e.getMessage()));
                 }
-                client.getCloudflareChallengeController().onChallengeFinished();
+                client.getCloudflareChallengeController()
+                        .onChallengeFinished(challengeGeneration);
                 AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_RESOLVED",
                         "url=" + url + ", cookiesFlushed=true");
                 status.setText("Проверка Cloudflare пройдена. Продолжаю прерванный запрос…");
@@ -6232,7 +6235,8 @@ public class MainActivity extends Activity {
                         String html = state.optString("html", "");
                         if (!state.optBoolean("challenge", true) && html.length() > 1000) {
                             cloudflareChallengeInProgress = false;
-                            client.getCloudflareChallengeController().onChallengeFinished();
+                            // Import and persist the refreshed browser clearance before
+                            // releasing native workers to retry their interrupted requests.
                             CookieManager manager = CookieManager.getInstance();
                             String currentCookies = manager.getCookie(client.getMirror());
                             if (currentCookies != null && !currentCookies.isEmpty()) {
@@ -6240,12 +6244,23 @@ public class MainActivity extends Activity {
                                     manager.flush();
                                     client.saveBrowserCookies(currentCookies);
                                     client.importBrowserCookies(currentCookies);
+                                    client.saveBrowserCookies(currentCookies);
                                 } catch (Exception cookieError) {
                                     FeedDiagnostics.log(MainActivity.this, "auth",
                                             "CLOUDFLARE_COOKIE_SYNC_FAILED",
                                             cookieError.getClass().getSimpleName());
+                                    cloudflareChallengeInProgress = false;
+                                    client.getCloudflareChallengeController().onChallengeDismissed();
+                                    callback.onPage(null, "Проверка пройдена, но cookies не удалось сохранить. Повторите проверку.");
+                                    return;
                                 }
+                            } else {
+                                cloudflareChallengeInProgress = false;
+                                client.getCloudflareChallengeController().onChallengeDismissed();
+                                callback.onPage(null, "Cloudflare не выдал cookies после проверки. Повторите попытку.");
+                                return;
                             }
+                            client.getCloudflareChallengeController().onChallengeFinished();
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
                                     "url=" + view.getUrl() + ", waitMs="
                                     + (android.os.SystemClock.elapsedRealtime() - startedAt));
