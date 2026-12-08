@@ -214,6 +214,12 @@ public final class KinozalHttpClient {
                 return fetchBytesOnce(target, accept, referer);
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
+            } catch (Exception failure) {
+                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
+                    cloudflareChallengeController.report(baseUrl + "/", 403, null);
+                    if (cloudflareChallengeController.awaitClearance(180000L)) continue;
+                }
+                throw failure;
             }
         }
     }
@@ -314,6 +320,12 @@ public final class KinozalHttpClient {
                 return fetchTextWithRefererOnce(target, referer);
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
+            } catch (Exception failure) {
+                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
+                    cloudflareChallengeController.report(target, 403, null);
+                    if (cloudflareChallengeController.awaitClearance(180000L)) continue;
+                }
+                throw failure;
             }
         }
     }
@@ -387,6 +399,12 @@ public final class KinozalHttpClient {
                 return requestOnce(target, method, body, formPost);
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
+            } catch (Exception failure) {
+                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
+                    cloudflareChallengeController.report(target, 403, null);
+                    if (cloudflareChallengeController.awaitClearance(180000L)) continue;
+                }
+                throw failure;
             }
         }
     }
@@ -478,6 +496,18 @@ public final class KinozalHttpClient {
      * ordinary 403 as Cloudflare: require Cloudflare's challenge header or
      * its server marker together with known challenge-page content.
      */
+    private boolean looksLikeCloudflareFailure(Exception failure) {
+        if (failure == null) return false;
+        String message = failure.getMessage();
+        if (message == null) return false;
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("cloudflare")
+                || lower.contains("attention required")
+                || lower.contains("checking your browser")
+                || lower.contains("just a moment")
+                || lower.contains("cf-ray");
+    }
+
     private boolean reportCloudflareChallenge(String url, int statusCode,
             String mitigated, String server, String ray, String body) {
         String lower = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
