@@ -7965,7 +7965,7 @@ public class MainActivity extends Activity {
         refreshParams.leftMargin = dp(6);
         actions.addView(refresh, refreshParams);
         panel.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        final boolean challengeOnlyWindow = cloudflareChallengeWindow;
+        final boolean challengeOnlyWindow = cloudflareWindowForChallenge;
         if (challengeOnlyWindow) {
             // During a Cloudflare check, credentials and login controls only waste
             // vertical space and push the challenge widget below the visible area.
