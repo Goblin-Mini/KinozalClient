@@ -3524,7 +3524,7 @@ public class MainActivity extends Activity {
                 feeds.put(feed);
             }
             org.json.JSONObject rootJson = new org.json.JSONObject();
-            rootJson.put("version", 1);
+            rootJson.put("version", 3);
             rootJson.put("mirror", client.getMirror());
             rootJson.put("savedAt", System.currentTimeMillis());
             rootJson.put("feeds", feeds);
@@ -3538,7 +3538,7 @@ public class MainActivity extends Activity {
         try {
             org.json.JSONObject rootJson = new org.json.JSONObject(new String(
                     java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-            if (rootJson.optInt("version") != 2 || !client.getMirror().equals(rootJson.optString("mirror"))
+            if (rootJson.optInt("version") != 3 || !client.getMirror().equals(rootJson.optString("mirror"))
                     || System.currentTimeMillis() - rootJson.optLong("savedAt") > 7L * 24 * 60 * 60 * 1000) return null;
             org.json.JSONArray feeds = rootJson.optJSONArray("feeds");
             if (feeds == null) return null;
