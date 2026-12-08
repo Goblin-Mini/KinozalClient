@@ -17,6 +17,7 @@ public final class CloudflareChallengeController {
     private volatile int pendingStatus;
     private volatile String pendingRay;
     private volatile boolean lastChallengeSucceeded = false;
+    private volatile long challengeGeneration = 0L;
 
     public void setListener(Listener value) {
         listener = value;
@@ -25,7 +26,10 @@ public final class CloudflareChallengeController {
 
     public boolean report(String url, int statusCode, String cfRay) {
         if (!active.compareAndSet(false, true)) return false;
-        lastChallengeSucceeded = false;
+        synchronized (this) {
+            lastChallengeSucceeded = false;
+            challengeGeneration++;
+        }
         pendingUrl = url;
         pendingStatus = statusCode;
         pendingRay = cfRay;
@@ -47,12 +51,25 @@ public final class CloudflareChallengeController {
 
     /** Called when the browser has completed the challenge and cookies were flushed. */
     public void onChallengeFinished() {
-        pendingUrl = null;
+        onChallengeFinished(challengeGeneration);
+    }
+
+    /**
+     * Finish only the currently active challenge. A stale callback from an
+     * earlier browser navigation cannot release requests waiting on a newer one.
+     */
+    public void onChallengeFinished(long generation) {
         synchronized (this) {
+            if (!active.get() || generation != challengeGeneration) return;
+            pendingUrl = null;
             lastChallengeSucceeded = true;
             active.set(false);
             notifyAll();
         }
+    }
+
+    public synchronized long getChallengeGeneration() {
+        return challengeGeneration;
     }
 
     /**
@@ -76,8 +93,8 @@ public final class CloudflareChallengeController {
 
     /** Release waiting requests without retrying when the challenge UI failed. */
     public void onChallengeDismissed() {
-        pendingUrl = null;
         synchronized (this) {
+            pendingUrl = null;
             lastChallengeSucceeded = false;
             active.set(false);
             notifyAll();
