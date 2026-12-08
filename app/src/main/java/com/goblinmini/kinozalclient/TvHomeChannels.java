@@ -379,7 +379,11 @@ final class TvHomeChannels {
         try {
             JSONArray source = new JSONArray(raw);
             JSONArray result = new JSONArray();
-            for (int i = 0; i < Math.min(source.length(), 20); i++) {
+            // recently_viewed is persisted newest-first. Publish in reverse
+            // insertion order, matching the working Favorites channel ordering,
+            // so the most recently viewed title is displayed at the left.
+            int start = Math.max(0, source.length() - 20);
+            for (int i = source.length() - 1; i >= start; i--) {
                 JSONObject old = source.optJSONObject(i);
                 if (old == null) continue;
                 JSONObject item = new JSONObject();
