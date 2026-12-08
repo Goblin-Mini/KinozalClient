@@ -481,17 +481,43 @@ public final class KinozalHttpClient {
     private boolean reportCloudflareChallenge(String url, int statusCode,
             String mitigated, String server, String ray, String body) {
         String lower = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
+        String titleAndBody = lower;
         boolean explicitChallenge = "challenge".equalsIgnoreCase(mitigated);
-        boolean cloudflarePage = server != null && server.toLowerCase(java.util.Locale.ROOT).contains("cloudflare")
-                && (lower.contains("_cf_chl_opt") || lower.contains("cf-chl-")
-                    || lower.contains("challenge-platform") || lower.contains("just a moment")
-                    || lower.contains("checking your browser"));
-        // Cloudflare may serve a challenge as HTTP 200 as well as 403/503.
-        // Keep ordinary 403/503 responses out unless they carry a challenge marker.
-        if (!explicitChallenge && !(cloudflarePage
-                && (statusCode == 200 || statusCode == 403 || statusCode == 503))) return false;
+        boolean challengeMarkup = lower.contains("_cf_chl_opt")
+                || lower.contains("cf-chl-")
+                || lower.contains("challenge-platform")
+                || lower.contains("cf-turnstile")
+                || lower.contains("cf_chl_")
+                || lower.contains("challenge-form")
+                || lower.contains("just a moment")
+                || lower.contains("checking your browser")
+                || lower.contains("verify you are human")
+                || lower.contains("performing security verification")
+                || lower.contains("enable javascript and cookies");
+        boolean cloudflareServer = server != null
+                && server.toLowerCase(java.util.Locale.ROOT).contains("cloudflare");
+        // cf-mitigated is authoritative. Some mirrors omit the Server header,
+        // so known challenge markup must also be sufficient on its own.
+        // Do not classify a generic 403/503 or a Kinozal login page as a CF challenge.
+        boolean detected = explicitChallenge || (challengeMarkup
+                && (cloudflareServer || statusCode == 200 || statusCode == 403 || statusCode == 503));
+        if (!detected) return false;
         cloudflareChallengeController.report(url, statusCode, ray);
         return true;
+    }
+
+    /** Cloudflare and Kinozal authentication are independent session states. */
+    public boolean hasCloudflareClearance() {
+        String header = getCookieHeaderForRequest(URI.create(getMirror() + "/"));
+        if (header == null) return false;
+        for (String pair : header.split(";")) {
+            String name = pair.trim();
+            int equals = name.indexOf('=');
+            if (equals > 0 && "cf_clearance".equalsIgnoreCase(name.substring(0, equals).trim())) {
+                return !name.substring(equals + 1).trim().isEmpty();
+            }
+        }
+        return false;
     }
 
     /** Kinozal's authenticated-page marker; guest pages do not contain this handler. */
