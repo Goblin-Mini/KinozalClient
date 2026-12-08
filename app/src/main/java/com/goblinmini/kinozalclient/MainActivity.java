@@ -673,13 +673,18 @@ public class MainActivity extends Activity {
                 try {
                     manager.flush();
                     String fresh = manager.getCookie(client.getMirror());
-                    if (fresh != null && !fresh.trim().isEmpty()) {
-                        client.saveBrowserCookies(fresh);
-                        client.importBrowserCookies(fresh);
+                    if (fresh == null || fresh.trim().isEmpty()
+                            || !fresh.toLowerCase(java.util.Locale.ROOT).contains("cf_clearance=")) {
+                        throw new IllegalStateException("Cloudflare clearance cookie is missing");
                     }
+                    client.saveBrowserCookies(fresh);
+                    client.importBrowserCookies(fresh);
                 } catch (Exception e) {
                     AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_COOKIE_SYNC_FAILED",
                             "reason=" + safe(e.getMessage()));
+                    status.setText("Cloudflare ещё не выдал clearance-cookie. Повторите проверку.");
+                    client.getCloudflareChallengeController().onChallengeDismissed();
+                    return;
                 }
                 client.getCloudflareChallengeController()
                         .onChallengeFinished(challengeGeneration);
@@ -6245,7 +6250,6 @@ public class MainActivity extends Activity {
                             String currentCookies = manager.getCookie(client.getMirror());
                             if (currentCookies != null && !currentCookies.isEmpty()) {
                                 try {
-                                    manager.flush();
                                     manager.flush();
                                     currentCookies = manager.getCookie(client.getMirror());
                                     if (currentCookies == null || currentCookies.trim().isEmpty()) {
