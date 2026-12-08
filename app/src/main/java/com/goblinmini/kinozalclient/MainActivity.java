@@ -6179,7 +6179,8 @@ public class MainActivity extends Activity {
         return requestedHost != null && currentHost != null
                 && requestedHost.equalsIgnoreCase(currentHost)
                 && "/login.php".equalsIgnoreCase(currentPath)
-                && query.contains("__cf_chl");
+                && (query.contains("__cf_chl") || query.contains("cf_chl_")
+                    || query.contains("challenge=") || query.contains("challenge-platform"));
     }
 
     private void waitForCloudflarePage(WebView view, String requestedUrl,
