@@ -481,7 +481,6 @@ public final class KinozalHttpClient {
     private boolean reportCloudflareChallenge(String url, int statusCode,
             String mitigated, String server, String ray, String body) {
         String lower = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
-        String titleAndBody = lower;
         boolean explicitChallenge = "challenge".equalsIgnoreCase(mitigated);
         boolean challengeMarkup = lower.contains("_cf_chl_opt")
                 || lower.contains("cf-chl-")
