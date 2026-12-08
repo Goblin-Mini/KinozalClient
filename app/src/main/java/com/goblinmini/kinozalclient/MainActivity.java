@@ -6283,43 +6283,73 @@ public class MainActivity extends Activity {
                         org.json.JSONObject state = new org.json.JSONObject(json);
                         String html = state.optString("html", "");
                         if (!state.optBoolean("challenge", true) && html.length() > 1000) {
-                            cloudflareChallengeInProgress = false;
-                            // Import and persist the refreshed browser clearance before
-                            // releasing native workers to retry their interrupted requests.
+                            // Persist the clearance first, but do not treat the challenge
+                            // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
                             String currentCookies = manager.getCookie(client.getMirror());
-                            if (currentCookies != null && !currentCookies.isEmpty()) {
-                                try {
-                                    manager.flush();
-                                    currentCookies = manager.getCookie(client.getMirror());
-                                    if (currentCookies == null || currentCookies.trim().isEmpty()) {
-                                        throw new IllegalStateException("Cloudflare cookie header is empty");
-                                    }
-                                    client.saveBrowserCookies(currentCookies);
-                                    client.importBrowserCookies(currentCookies);
-                                } catch (Exception cookieError) {
-                                    FeedDiagnostics.log(MainActivity.this, "auth",
-                                            "CLOUDFLARE_COOKIE_SYNC_FAILED",
-                                            cookieError.getClass().getSimpleName());
-                                    cloudflareChallengeInProgress = false;
-                                    client.getCloudflareChallengeController().onChallengeDismissed();
-                                    callback.onPage(null, "Проверка пройдена, но cookies не удалось сохранить. Повторите проверку.");
-                                    return;
-                                }
-                            } else {
+                            if (currentCookies == null || currentCookies.trim().isEmpty()) {
                                 cloudflareChallengeInProgress = false;
                                 client.getCloudflareChallengeController().onChallengeDismissed();
                                 callback.onPage(null, "Cloudflare не выдал cookies после проверки. Повторите попытку.");
                                 return;
                             }
+                            try {
+                                manager.flush();
+                                currentCookies = manager.getCookie(client.getMirror());
+                                if (currentCookies == null || currentCookies.trim().isEmpty()
+                                        || !currentCookies.toLowerCase(java.util.Locale.ROOT).contains("cf_clearance=")) {
+                                    throw new IllegalStateException("cf_clearance cookie is missing");
+                                }
+                                client.saveBrowserCookies(currentCookies);
+                                client.importBrowserCookies(currentCookies);
+                            } catch (Exception cookieError) {
+                                FeedDiagnostics.log(MainActivity.this, "auth",
+                                        "CLOUDFLARE_COOKIE_SYNC_FAILED",
+                                        cookieError.getClass().getSimpleName());
+                                cloudflareChallengeInProgress = false;
+                                client.getCloudflareChallengeController().onChallengeDismissed();
+                                callback.onPage(null, "Проверка пройдена, но clearance не удалось сохранить. Повторите проверку.");
+                                return;
+                            }
+
+                            String protectedUrl = pendingCloudflareChallengeUrl;
+                            if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
+                                protectedUrl = activeBrowserRequestUrl;
+                            }
+                            if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
+                                cloudflareChallengeInProgress = false;
+                                client.getCloudflareChallengeController().onChallengeDismissed();
+                                callback.onPage(null, "Не удалось восстановить исходный адрес каталога после проверки Cloudflare.");
+                                return;
+                            }
+                            Uri protectedUri = Uri.parse(protectedUrl);
+                            Uri currentUri = Uri.parse(view.getUrl() == null ? "" : view.getUrl());
+                            boolean onProtectedPage = protectedUri.getHost() != null
+                                    && protectedUri.getHost().equalsIgnoreCase(currentUri.getHost())
+                                    && java.util.Objects.equals(
+                                            protectedUri.getPath() == null ? "/" : protectedUri.getPath(),
+                                            currentUri.getPath() == null ? "/" : currentUri.getPath())
+                                    && java.util.Objects.equals(protectedUri.getQuery(), currentUri.getQuery());
+                            if (!onProtectedPage) {
+                                // Clearance is ready, but the browser is still on Cloudflare's
+                                // interstitial. Reload the exact original endpoint and wait for
+                                // that response before completing the catalogue callback.
+                                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_PROTECTED_URL",
+                                        "from=" + view.getUrl() + ", target=" + protectedUrl);
+                                client.getCloudflareChallengeController().onChallengeFinished();
+                                view.loadUrl(protectedUrl);
+                                browserHandler.postDelayed(() ->
+                                        waitForCloudflarePage(view, protectedUrl, callback, startedAt, attempt + 1), 900L);
+                                return;
+                            }
+
+                            cloudflareChallengeInProgress = false;
                             client.getCloudflareChallengeController().onChallengeFinished();
-                            // Clearance is now persisted and imported. Close only the
-                            // challenge browser window; the original callback continues
-                            // below and renders the catalogue in the app's native UI.
+                            pendingCloudflareChallengeUrl = "";
                             if (cloudflareWindowForChallenge && cloudflareDialog != null
                                     && cloudflareDialog.isShowing()) {
                                 AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_WINDOW_AUTO_CLOSE",
-                                        "reason=clearance_confirmed; returnTo=app_catalogue");
+                                        "reason=protected_page_loaded; returnTo=app_catalogue");
                                 cloudflareDialog.dismiss();
                             }
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
