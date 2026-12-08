@@ -171,6 +171,8 @@ public class MainActivity extends Activity {
     // True while the shared WebView is displaying an active Cloudflare challenge.
     // The user must be able to open the interactive window without navigating away.
     private boolean cloudflareChallengeInProgress = false;
+    // Original protected URL that must remain visible while the user completes a Cloudflare check.
+    private String pendingCloudflareChallengeUrl = "";
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
@@ -652,6 +654,11 @@ public class MainActivity extends Activity {
             AuthDiagnostics.log(this, "NATIVE_CLOUDFLARE_CHALLENGE",
                     "status=" + statusCode + ", cfRay=" + (cfRay == null ? "none" : cfRay)
                     + ", url=" + url);
+            // A native HTTP challenge is already confirmed here. Mark it before
+            // starting the browser navigation so the challenge UI is never mistaken
+            // for an ordinary profile visit or left running invisibly.
+            cloudflareChallengeInProgress = true;
+            pendingCloudflareChallengeUrl = url;
             if (sessionWebView == null) {
                 restoreBrowserSession(client.getSavedBrowserCookies() == null
                         ? "" : client.getSavedBrowserCookies());
@@ -6154,8 +6161,17 @@ public class MainActivity extends Activity {
                         }
                         if (isCloudflareChallengeHtml(html) || isCloudflareChallengeContinuation(url, view.getUrl())) {
                             cloudflareChallengeInProgress = true;
+                            pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
+                            // The request WebView is normally kept at 1x1 and invisible.
+                            // Show the same WebView in the interactive challenge window;
+                            // otherwise Turnstile cannot be completed by the user.
+                            browserHandler.postDelayed(() -> {
+                                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
+                                    openCloudflareWindow();
+                                }
+                            }, 250L);
                             waitForCloudflarePage(view, view.getUrl() == null ? url : view.getUrl(), cb,
                                     android.os.SystemClock.elapsedRealtime(), 0);
                             return;
@@ -6198,6 +6214,25 @@ public class MainActivity extends Activity {
                 AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
                         "stage=poll, from=" + requestedUrl + ", to=" + currentUrl);
                 waitForCloudflarePage(view, currentUrl, callback, startedAt, attempt + 1);
+                return;
+            }
+            // A competing session/profile validation can leave the shared WebView
+            // on my.php while a protected catalogue request is waiting for clearance.
+            // Do not abandon the challenge or report a false stale response: restore
+            // the original protected URL and continue polling the same request.
+            Uri actualUri = currentUrl == null ? null : Uri.parse(currentUrl);
+            String actualPath = actualUri == null ? "" : actualUri.getPath();
+            if (actualUri != null && actualUri.getHost() != null
+                    && actualUri.getHost().equalsIgnoreCase(Uri.parse(client.getMirror()).getHost())
+                    && "/my.php".equalsIgnoreCase(actualPath)
+                    && activeBrowserRequestUrl != null && !activeBrowserRequestUrl.isEmpty()) {
+                String retryUrl = activeBrowserRequestUrl;
+                AuthDiagnostics.log(this, "CLOUDFLARE_PROFILE_NAVIGATION_RECOVERY",
+                        "profileUrl=" + currentUrl + ", retry=" + retryUrl);
+                pendingCloudflareChallengeUrl = retryUrl;
+                view.loadUrl(retryUrl);
+                browserHandler.postDelayed(() ->
+                        waitForCloudflarePage(view, retryUrl, callback, startedAt, attempt + 1), 1200L);
                 return;
             }
             cloudflareChallengeInProgress = false;
@@ -8104,7 +8139,22 @@ public class MainActivity extends Activity {
             // Opening the interactive window during a challenge must not replace
             // the challenged catalogue URL with login.php; the existing poller
             // continues on this same WebView and delivers the original callback.
-            if (!keepActiveChallenge) web.loadUrl(base + "/my.php");
+            if (!keepActiveChallenge) {
+                web.loadUrl(base + "/my.php");
+            } else {
+                String challengeUrl = pendingCloudflareChallengeUrl;
+                String currentUrl = web.getUrl();
+                String currentPath = "";
+                try { currentPath = currentUrl == null ? "" : Uri.parse(currentUrl).getPath(); }
+                catch (Exception ignored) { }
+                // Re-opening the challenge window must not merely expose an old
+                // my.php profile document. Restore the exact protected URL that
+                // triggered the Cloudflare challenge so its interactive page appears.
+                if (challengeUrl != null && !challengeUrl.isEmpty()
+                        && (currentPath.isEmpty() || "/my.php".equalsIgnoreCase(currentPath))) {
+                    web.loadUrl(challengeUrl);
+                }
+            }
             cursorToggle.post(cursorToggle::requestFocus);
         });
     }
