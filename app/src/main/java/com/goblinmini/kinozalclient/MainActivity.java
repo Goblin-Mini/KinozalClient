@@ -6162,7 +6162,8 @@ public class MainActivity extends Activity {
                             cb.onPage(null, lastBrowserError);
                             return;
                         }
-                        if (isCloudflareChallengeHtml(html) || isCloudflareChallengeContinuation(url, view.getUrl())) {
+                        if (cloudflareChallengeInProgress || isCloudflareChallengeHtml(html)
+                                || isCloudflareChallengeContinuation(url, view.getUrl())) {
                             cloudflareChallengeInProgress = true;
                             cloudflareWindowForChallenge = true;
                             pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
@@ -6334,12 +6335,13 @@ public class MainActivity extends Activity {
                                 // Clearance is ready, but the browser is still on Cloudflare's
                                 // interstitial. Reload the exact original endpoint and wait for
                                 // that response before completing the catalogue callback.
+                                final String retryProtectedUrl = protectedUrl;
                                 AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_PROTECTED_URL",
-                                        "from=" + view.getUrl() + ", target=" + protectedUrl);
+                                        "from=" + view.getUrl() + ", target=" + retryProtectedUrl);
                                 client.getCloudflareChallengeController().onChallengeFinished();
-                                view.loadUrl(protectedUrl);
+                                view.loadUrl(retryProtectedUrl);
                                 browserHandler.postDelayed(() ->
-                                        waitForCloudflarePage(view, protectedUrl, callback, startedAt, attempt + 1), 900L);
+                                        waitForCloudflarePage(view, retryProtectedUrl, callback, startedAt, attempt + 1), 900L);
                                 return;
                             }
 
