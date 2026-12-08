@@ -173,6 +173,8 @@ public class MainActivity extends Activity {
     private boolean cloudflareChallengeInProgress = false;
     // Original protected URL that must remain visible while the user completes a Cloudflare check.
     private String pendingCloudflareChallengeUrl = "";
+    private boolean cloudflareWindowForChallenge = false;
+    private AlertDialog cloudflareDialog;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
@@ -658,6 +660,7 @@ public class MainActivity extends Activity {
             // starting the browser navigation so the challenge UI is never mistaken
             // for an ordinary profile visit or left running invisibly.
             cloudflareChallengeInProgress = true;
+            cloudflareWindowForChallenge = true;
             pendingCloudflareChallengeUrl = url;
             if (sessionWebView == null) {
                 restoreBrowserSession(client.getSavedBrowserCookies() == null
@@ -6161,6 +6164,7 @@ public class MainActivity extends Activity {
                         }
                         if (isCloudflareChallengeHtml(html) || isCloudflareChallengeContinuation(url, view.getUrl())) {
                             cloudflareChallengeInProgress = true;
+                            cloudflareWindowForChallenge = true;
                             pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
@@ -6309,6 +6313,15 @@ public class MainActivity extends Activity {
                                 return;
                             }
                             client.getCloudflareChallengeController().onChallengeFinished();
+                            // Clearance is now persisted and imported. Close only the
+                            // challenge browser window; the original callback continues
+                            // below and renders the catalogue in the app's native UI.
+                            if (cloudflareWindowForChallenge && cloudflareDialog != null
+                                    && cloudflareDialog.isShowing()) {
+                                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_WINDOW_AUTO_CLOSE",
+                                        "reason=clearance_confirmed; returnTo=app_catalogue");
+                                cloudflareDialog.dismiss();
+                            }
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
                                     "url=" + view.getUrl() + ", waitMs="
                                     + (android.os.SystemClock.elapsedRealtime() - startedAt));
@@ -7720,6 +7733,7 @@ public class MainActivity extends Activity {
      * Cloudflare scripts and challenge frames remain enabled.
      */
     private void openCloudflareWindow() {
+        if (cloudflareDialog != null && cloudflareDialog.isShowing()) return;
         // The interactive Cloudflare window reuses the same WebView as catalogue,
         // profile and torrent-detail requests. Reparenting it while a request is
         // loading changes the main-frame URL and invalidates that request's callback.
@@ -7795,6 +7809,14 @@ public class MainActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setLoadsImagesAutomatically(true);
+        // Cloudflare's challenge page often uses a desktop-width viewport. Ask
+        // WebView to scale the complete document to the available dialog width.
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setTextZoom(100);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         CookieManager browserCookies = CookieManager.getInstance();
@@ -7943,6 +7965,13 @@ public class MainActivity extends Activity {
         refreshParams.leftMargin = dp(6);
         actions.addView(refresh, refreshParams);
         panel.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        final boolean challengeOnlyWindow = cloudflareChallengeWindow;
+        if (challengeOnlyWindow) {
+            // During a Cloudflare check, credentials and login controls only waste
+            // vertical space and push the challenge widget below the visible area.
+            credentials.setVisibility(View.GONE);
+            actions.setVisibility(View.GONE);
+        }
 
         FrameLayout webContainer = new FrameLayout(this);
         webContainer.setFocusable(false);
@@ -7969,6 +7998,7 @@ public class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(panel)
                 .create();
+        cloudflareDialog = dialog;
 
         Runnable detachWeb = () -> {
             web.stopLoading();
@@ -8110,6 +8140,8 @@ public class MainActivity extends Activity {
             });
         });
         dialog.setOnDismissListener(d -> {
+            if (cloudflareDialog == dialog) cloudflareDialog = null;
+            cloudflareWindowForChallenge = false;
             // The login dialog temporarily installs its own WebViewClient. Always
             // restore the normal session client before any later catalogue request.
             configureSessionWebViewClient(web, browserCookies);
@@ -8128,8 +8160,8 @@ public class MainActivity extends Activity {
         });
         dialog.show();
         dialog.getWindow().setLayout(
-                (int)(getResources().getDisplayMetrics().widthPixels * 0.90f),
-                (int)(getResources().getDisplayMetrics().heightPixels * 0.90f));
+                (int)(getResources().getDisplayMetrics().widthPixels * (challengeOnlyWindow ? 0.97f : 0.90f)),
+                (int)(getResources().getDisplayMetrics().heightPixels * (challengeOnlyWindow ? 0.96f : 0.90f)));
         cursorToggle.setFocusable(true);
         cursorToggle.setFocusableInTouchMode(true);
         cursorToggle.post(cursorToggle::requestFocus);
