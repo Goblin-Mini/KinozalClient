@@ -645,6 +645,10 @@ public class MainActivity extends Activity {
                 client.getCloudflareChallengeController().onChallengeDismissed();
                 return;
             }
+            // If the shared WebView is already handling a challenge from another
+            // request, attach this native request to that active clearance cycle.
+            if (challengeGeneration != client.getCloudflareChallengeController()
+                    .getChallengeGeneration()) return;
             AuthDiagnostics.log(this, "NATIVE_CLOUDFLARE_CHALLENGE",
                     "status=" + statusCode + ", cfRay=" + (cfRay == null ? "none" : cfRay)
                     + ", url=" + url);
@@ -6242,9 +6246,13 @@ public class MainActivity extends Activity {
                             if (currentCookies != null && !currentCookies.isEmpty()) {
                                 try {
                                     manager.flush();
+                                    manager.flush();
+                                    currentCookies = manager.getCookie(client.getMirror());
+                                    if (currentCookies == null || currentCookies.trim().isEmpty()) {
+                                        throw new IllegalStateException("Cloudflare cookie header is empty");
+                                    }
                                     client.saveBrowserCookies(currentCookies);
                                     client.importBrowserCookies(currentCookies);
-                                    client.saveBrowserCookies(currentCookies);
                                 } catch (Exception cookieError) {
                                     FeedDiagnostics.log(MainActivity.this, "auth",
                                             "CLOUDFLARE_COOKIE_SYNC_FAILED",
