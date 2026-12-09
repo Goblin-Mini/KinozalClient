@@ -6305,32 +6305,30 @@ public class MainActivity extends Activity {
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
                             String currentCookies = manager.getCookie(client.getMirror());
-                            if (currentCookies == null || currentCookies.trim().isEmpty()) {
-                                cloudflareChallengeInProgress = false;
-                                client.getCloudflareChallengeController().onChallengeDismissed();
-                                callback.onPage(null, "Cloudflare не выдал cookies после проверки. Повторите попытку.");
-                                return;
-                            }
                             try {
                                 manager.flush();
                                 currentCookies = manager.getCookie(client.getMirror());
-                                if (currentCookies == null || currentCookies.trim().isEmpty()) {
+                                if (currentCookies != null && !currentCookies.trim().isEmpty()) {
+                                    // Preserve browser cookies when available. A visible
+                                    // catalogue is already proof that the protected page passed.
+                                    client.saveBrowserCookies(currentCookies);
+                                    client.importBrowserCookies(currentCookies);
+                                } else if (!catalogReady) {
                                     throw new IllegalStateException("browser cookies are empty");
+                                } else {
+                                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_COOKIE_SYNC_SKIPPED",
+                                            "catalogue DOM is already available");
                                 }
-                                // A rendered protected catalogue is stronger evidence than
-                                // document.cookie: clearance may be HttpOnly or scoped to a
-                                // challenge host/path. Preserve all cookies without requiring
-                                // JavaScript visibility of cf_clearance.
-                                client.saveBrowserCookies(currentCookies);
-                                client.importBrowserCookies(currentCookies);
                             } catch (Exception cookieError) {
                                 FeedDiagnostics.log(MainActivity.this, "auth",
                                         "CLOUDFLARE_COOKIE_SYNC_FAILED",
                                         cookieError.getClass().getSimpleName());
-                                cloudflareChallengeInProgress = false;
-                                client.getCloudflareChallengeController().onChallengeDismissed();
-                                callback.onPage(null, "Проверка пройдена, но clearance не удалось сохранить. Повторите проверку.");
-                                return;
+                                if (!catalogReady) {
+                                    cloudflareChallengeInProgress = false;
+                                    client.getCloudflareChallengeController().onChallengeDismissed();
+                                    callback.onPage(null, "Проверка пройдена, но cookies не удалось сохранить. Повторите проверку.");
+                                    return;
+                                }
                             }
 
                             String protectedUrl = pendingCloudflareChallengeUrl;
