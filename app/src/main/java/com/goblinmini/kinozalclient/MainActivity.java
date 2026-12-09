@@ -6259,10 +6259,15 @@ public class MainActivity extends Activity {
                 "(function(){var h=document.documentElement?document.documentElement.outerHTML:'';"
                 + "var t=(document.title||'')+' '+(document.body?document.body.innerText:'');"
                 + "var l=(location.href||'').toLowerCase();"
-                + "var c=/just a moment|checking your browser|enable javascript and cookies|attention required/i.test(t)"
-                + "||!!document.querySelector('#challenge-form,.cf-challenge,iframe[src*=challenge],input[name=cf-turnstile-response]');"
+                + "var phrase=/just a moment|checking your browser|enable javascript and cookies|attention required|verify you are human|performing security verification/i.test(t);"
+                + "var form=document.querySelector('#challenge-form,.cf-challenge');"
+                + "var response=document.querySelector('input[name=cf-turnstile-response],textarea[name=cf-turnstile-response]');"
+                + "var token=!!(response&&response.value&&response.value.length>10);"
+                + "var clearance=document.cookie.split(';').some(function(x){return /^\\s*cf_clearance=/.test(x)&&x.split('=').slice(1).join('=').trim().length>0;});"
+                + "var c=phrase||(!!form&&!token);"
+                + "if(clearance&&!phrase&&!form)c=false;"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
-                + "return JSON.stringify({html:h,url:l,challenge:c,login:login});})()",
+                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
