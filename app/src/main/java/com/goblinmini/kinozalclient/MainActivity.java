@@ -671,18 +671,35 @@ public class MainActivity extends Activity {
                 client.getCloudflareChallengeController().onChallengeDismissed();
                 return;
             }
+            // A native challenge has priority over background WebView work. The old
+            // implementation queued this navigation behind a stalled catalogue request,
+            // then opened the dialog on the old page: the user saw an endless spinner.
+            // Transfer the single WebView lane to the challenge URL before showing the dialog.
+            if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
+            browserRequestTimeout = null;
+            if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+            browserWatchdogFuture = null;
+            BrowserPageCallback interrupted = pendingBrowserCallback;
+            pendingBrowserCallback = null;
+            browserRequestInFlight = false;
+            browserResponseProcessing = false;
+            activeBrowserRequestUrl = "";
+            browserRequestQueue.clear();
+            sessionWebView.stopLoading();
+            if (interrupted != null) {
+                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_PREEMPTED_WEBVIEW_REQUEST",
+                        "challengeUrl=" + url);
+            }
             fetchBrowserPage(url, null, html -> {
                 if (html == null || html.isEmpty()) {
                     AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_FAILED",
                             "error=" + (lastBrowserError == null ? "unknown" : lastBrowserError));
-                    status.setText("Проверка Cloudflare не завершена. Окно проверки оставлено открытым.");
-                    // Do not dismiss the challenge window or release native workers here.
-                    // Only waitForCloudflarePage may confirm the protected page and release them.
+                    status.setText("Не удалось открыть проверку Cloudflare: "
+                            + (lastBrowserError == null ? "нет ответа WebView" : lastBrowserError));
                     return;
                 }
                 AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_PAGE_RECEIVED",
-                        "url=" + url + ", htmlChars=" + html.length()
-                        + "; challenge completion is owned by the protected-page poller");
+                        "url=" + url + ", htmlChars=" + html.length());
             });
             // If the invisible WebView receives an interactive Turnstile page,
             // expose that same WebView in the TV-friendly challenge window.
@@ -8227,7 +8244,20 @@ public class MainActivity extends Activity {
             web.requestLayout();
             // During an active challenge, expose the already-running WebView only.
             // Reloading its URL here started a second Turnstile challenge on TV boxes.
-            if (!keepActiveChallenge) web.loadUrl(base + "/my.php");
+            if (!keepActiveChallenge) {
+                web.loadUrl(base + "/my.php");
+            } else {
+                String challengeUrl = pendingCloudflareChallengeUrl;
+                String currentUrl = web.getUrl();
+                boolean alreadyOnChallenge = currentUrl != null
+                        && (currentUrl.equals(challengeUrl)
+                            || isCloudflareChallengeContinuation(challengeUrl, currentUrl));
+                // If the native challenge preempted a stale/in-flight page, the
+                // challenge navigation must be started exactly once here.
+                if (!alreadyOnChallenge && challengeUrl != null && !challengeUrl.isEmpty()) {
+                    web.loadUrl(challengeUrl);
+                }
+            }
             cursorToggle.post(cursorToggle::requestFocus);
         });
     }
