@@ -675,35 +675,14 @@ public class MainActivity extends Activity {
                 if (html == null || html.isEmpty()) {
                     AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_FAILED",
                             "error=" + (lastBrowserError == null ? "unknown" : lastBrowserError));
-                    status.setText("Проверка Cloudflare не завершена. Откройте Авторизация и повторите запрос.");
-                    client.getCloudflareChallengeController().onChallengeDismissed();
+                    status.setText("Проверка Cloudflare не завершена. Окно проверки оставлено открытым.");
+                    // Do not dismiss the challenge window or release native workers here.
+                    // Only waitForCloudflarePage may confirm the protected page and release them.
                     return;
                 }
-                CookieManager manager = CookieManager.getInstance();
-                try {
-                    manager.flush();
-                    String fresh = manager.getCookie(client.getMirror());
-                    if (fresh == null || fresh.trim().isEmpty()
-                            || !fresh.toLowerCase(java.util.Locale.ROOT).contains("cf_clearance=")) {
-                        throw new IllegalStateException("Cloudflare clearance cookie is missing");
-                    }
-                    client.saveBrowserCookies(fresh);
-                    client.importBrowserCookies(fresh);
-                } catch (Exception e) {
-                    AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_COOKIE_SYNC_FAILED",
-                            "reason=" + safe(e.getMessage()));
-                    status.setText("Cloudflare ещё не выдал clearance-cookie. Повторите проверку.");
-                    client.getCloudflareChallengeController().onChallengeDismissed();
-                    return;
-                }
-                client.getCloudflareChallengeController()
-                        .onChallengeFinished(challengeGeneration);
-                AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_RESOLVED",
-                        "url=" + url + ", cookiesFlushed=true");
-                status.setText("Проверка Cloudflare пройдена. Продолжаю прерванный запрос…");
-                // Native request workers are waiting in
-                // CloudflareChallengeController.awaitClearance(). They retry
-                // the exact URL, method and body with the refreshed cookies.
+                AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_PAGE_RECEIVED",
+                        "url=" + url + ", htmlChars=" + html.length()
+                        + "; challenge completion is owned by the protected-page poller");
             });
             // If the invisible WebView receives an interactive Turnstile page,
             // expose that same WebView in the TV-friendly challenge window.
@@ -6357,12 +6336,9 @@ public class MainActivity extends Activity {
                             cloudflareChallengeInProgress = false;
                             client.getCloudflareChallengeController().onChallengeFinished();
                             pendingCloudflareChallengeUrl = "";
-                            if (cloudflareWindowForChallenge && cloudflareDialog != null
-                                    && cloudflareDialog.isShowing()) {
-                                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_WINDOW_AUTO_CLOSE",
-                                        "reason=protected_page_loaded; returnTo=app_catalogue");
-                                cloudflareDialog.dismiss();
-                            }
+                            // Keep the interactive window open after the poller reports success.
+                            // A false-positive DOM state must never hide the challenge from the user.
+                            // The user can close it with Back after the catalogue is restored.
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
                                     "url=" + view.getUrl() + ", waitMs="
                                     + (android.os.SystemClock.elapsedRealtime() - startedAt));
@@ -8042,6 +8018,12 @@ public class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(panel)
                 .create();
+        // A Cloudflare challenge must remain interactable; accidental Back/outside
+        // dismissal cannot be interpreted as successful clearance.
+        if (challengeOnlyWindow) {
+            dialog.setCancelable(true);
+            dialog.setCanceledOnTouchOutside(false);
+        }
         cloudflareDialog = dialog;
 
         Runnable detachWeb = () -> {
