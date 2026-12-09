@@ -8007,6 +8007,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(0, dp(46), 1f);
         closeParams.leftMargin = dp(6);
         actions.addView(closeChallenge, closeParams);
+        if (!challengeOnlyWindow) closeChallenge.setVisibility(View.GONE);
         if (challengeOnlyWindow) {
             // Keep the TV cursor and explicit close control available during Turnstile.
             credentials.setVisibility(View.GONE);
@@ -8062,12 +8063,10 @@ public class MainActivity extends Activity {
             });
         });
         closeChallenge.setOnClickListener(v -> {
-            if (challengeOnlyWindow) {
-                // Manual close is a fallback only; it does not signal successful clearance.
-                if (cloudflareDialog != null) cloudflareDialog.dismiss();
-                return;
+            // Manual close is a fallback only; it does not signal successful clearance.
+            if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
+                cloudflareDialog.dismiss();
             }
-            dialog.dismiss();
         });
         insert.setOnClickListener(v -> {
             String username = loginField.getText().toString();
