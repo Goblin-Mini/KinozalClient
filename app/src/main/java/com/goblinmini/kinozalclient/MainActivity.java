@@ -6247,8 +6247,9 @@ public class MainActivity extends Activity {
                 + "var challengeUrl=/cdn-cgi\\/challenge-platform|__cf_chl|cf_chl_/.test(l);"
                 + "var c=phrase||markers||challengeUrl||!!form;"
                 + "var ready=document.readyState;"
+                + "var catalogRows=document.querySelectorAll('table.t_peer td.nam a[href*=\\\"details.php?id=\\\"]').length;"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
-                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready});})()",
+                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
@@ -6269,9 +6270,14 @@ public class MainActivity extends Activity {
                         String json = new org.json.JSONArray("[" + value + "]").getString(0);
                         org.json.JSONObject state = new org.json.JSONObject(json);
                         String html = state.optString("html", "");
+                        int catalogRows = state.optInt("catalogRows", 0);
+                        Uri expectedUri = Uri.parse(requestedUrl);
+                        String expectedPath = expectedUri.getPath() == null ? "" : expectedUri.getPath();
+                        boolean catalogExpected = expectedPath.toLowerCase(java.util.Locale.ROOT).endsWith("/browse.php");
+                        boolean expectedContentReady = !catalogExpected || catalogRows > 0;
                         if (!state.optBoolean("challenge", true)
                                 && "complete".equals(state.optString("ready", ""))
-                                && attempt >= 2 && html.length() > 1000) {
+                                && attempt >= 2 && html.length() > 1000 && expectedContentReady) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
@@ -6336,12 +6342,19 @@ public class MainActivity extends Activity {
                             cloudflareChallengeInProgress = false;
                             client.getCloudflareChallengeController().onChallengeFinished();
                             pendingCloudflareChallengeUrl = "";
-                            // Keep the interactive window open after the poller reports success.
-                            // A false-positive DOM state must never hide the challenge from the user.
-                            // The user can close it with Back after the catalogue is restored.
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
-                                    "url=" + view.getUrl() + ", waitMs="
-                                    + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                                    "url=" + view.getUrl() + ", catalogRows=" + catalogRows
+                                    + ", waitMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                            AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_WINDOW_AUTO_CLOSE",
+                                    "reason=protected_content_ready; catalogRows=" + catalogRows);
+                            // Close only after the requested protected page is back and,
+                            // for browse.php, real torrent rows are present in the DOM.
+                            // The native request worker is released above and retries its
+                            // original catalogue request with the synchronized WebView cookies.
+                            if (cloudflareWindowForChallenge && cloudflareDialog != null
+                                    && cloudflareDialog.isShowing()) {
+                                cloudflareDialog.dismiss();
+                            }
                             deliverBrowserPage(view, view.getUrl(), html, callback, 0L);
                             return;
                         }
