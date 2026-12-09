@@ -6264,10 +6264,12 @@ public class MainActivity extends Activity {
                 + "var response=document.querySelector('input[name=cf-turnstile-response],textarea[name=cf-turnstile-response]');"
                 + "var token=!!(response&&response.value&&response.value.length>10);"
                 + "var clearance=document.cookie.split(';').some(function(x){return /^\\s*cf_clearance=/.test(x)&&x.split('=').slice(1).join('=').trim().length>0;});"
-                + "var c=phrase||(!!form&&!token);"
-                + "if(clearance&&!phrase&&!form)c=false;"
+                + "var markers=!!document.querySelector('#challenge-running,#challenge-stage,#challenge-spinner,form#challenge-form,.cf-challenge');"
+                + "var challengeUrl=/cdn-cgi\\/challenge-platform|__cf_chl|cf_chl_/.test(l);"
+                + "var c=phrase||markers||challengeUrl||!!form;"
+                + "var ready=document.readyState;"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
-                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token});})()",
+                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
@@ -6288,7 +6290,9 @@ public class MainActivity extends Activity {
                         String json = new org.json.JSONArray("[" + value + "]").getString(0);
                         org.json.JSONObject state = new org.json.JSONObject(json);
                         String html = state.optString("html", "");
-                        if (!state.optBoolean("challenge", true) && html.length() > 1000) {
+                        if (!state.optBoolean("challenge", true)
+                                && "complete".equals(state.optString("ready", ""))
+                                && attempt >= 2 && html.length() > 1000) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
@@ -7853,7 +7857,10 @@ public class MainActivity extends Activity {
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        settings.setTextZoom(100);
+        settings.setTextZoom(85);
+        // Cloudflare serves a desktop-width challenge page on Android TV.
+        // Keep the dialog compact and scale the document itself to fit its viewport.
+        web.setInitialScale(65);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         CookieManager browserCookies = CookieManager.getInstance();
