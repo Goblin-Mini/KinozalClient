@@ -6264,7 +6264,7 @@ public class MainActivity extends Activity {
                 + "var challengeUrl=/cdn-cgi\\/challenge-platform|__cf_chl|cf_chl_/.test(l);"
                 + "var c=phrase||markers||challengeUrl||!!form;"
                 + "var ready=document.readyState;"
-                + "var catalogRows=document.querySelectorAll('table.t_peer td.nam a[href*=\\\"details.php?id=\\\"]').length;"
+                + "var catalogRows=document.querySelectorAll('table.t_peer td.nam a[href*=\\\"details.php\\\"],table.t_peer tr td.nam a').length;"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
                 + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows});})()",
                 value -> {
@@ -6293,9 +6293,14 @@ public class MainActivity extends Activity {
                         boolean catalogExpected = expectedPath.toLowerCase(java.util.Locale.ROOT).endsWith("/browse.php");
                         boolean actualCatalogReady = state.optString("url", "").contains("browse.php") && catalogRows > 0;
                         boolean expectedContentReady = !catalogExpected || catalogRows > 0;
-                        if (!state.optBoolean("challenge", true)
+                        boolean catalogReady = catalogRows > 0
+                                && (state.optString("url", "").contains("browse.php") || catalogExpected);
+                        // The real catalogue DOM is the definitive success signal. Cloudflare
+                        // can leave challenge markers/iframes in the document after clearance;
+                        // do not wait for those stale elements to disappear.
+                        if ((catalogReady || (!state.optBoolean("challenge", true)
                                 && "complete".equals(state.optString("ready", ""))
-                                && attempt >= 2 && html.length() > 1000 && expectedContentReady) {
+                                && attempt >= 2 && html.length() > 1000 && expectedContentReady))) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
@@ -6309,10 +6314,13 @@ public class MainActivity extends Activity {
                             try {
                                 manager.flush();
                                 currentCookies = manager.getCookie(client.getMirror());
-                                if (currentCookies == null || currentCookies.trim().isEmpty()
-                                        || !currentCookies.toLowerCase(java.util.Locale.ROOT).contains("cf_clearance=")) {
-                                    throw new IllegalStateException("cf_clearance cookie is missing");
+                                if (currentCookies == null || currentCookies.trim().isEmpty()) {
+                                    throw new IllegalStateException("browser cookies are empty");
                                 }
+                                // A rendered protected catalogue is stronger evidence than
+                                // document.cookie: clearance may be HttpOnly or scoped to a
+                                // challenge host/path. Preserve all cookies without requiring
+                                // JavaScript visibility of cf_clearance.
                                 client.saveBrowserCookies(currentCookies);
                                 client.importBrowserCookies(currentCookies);
                             } catch (Exception cookieError) {
@@ -6364,7 +6372,8 @@ public class MainActivity extends Activity {
                                     "url=" + view.getUrl() + ", catalogRows=" + catalogRows
                                     + ", waitMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
                             AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_WINDOW_AUTO_CLOSE",
-                                    "reason=protected_content_ready; catalogRows=" + catalogRows);
+                                    "reason=" + (catalogReady ? "catalogue_dom_detected" : "protected_content_ready")
+                                    + "; catalogRows=" + catalogRows);
                             // Close only after the requested protected page is back and,
                             // for browse.php, real torrent rows are present in the DOM.
                             // The native request worker is released above and retries its
