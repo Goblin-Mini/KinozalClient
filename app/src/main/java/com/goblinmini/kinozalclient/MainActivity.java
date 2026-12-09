@@ -6274,6 +6274,7 @@ public class MainActivity extends Activity {
                         Uri expectedUri = Uri.parse(requestedUrl);
                         String expectedPath = expectedUri.getPath() == null ? "" : expectedUri.getPath();
                         boolean catalogExpected = expectedPath.toLowerCase(java.util.Locale.ROOT).endsWith("/browse.php");
+                        boolean actualCatalogReady = state.optString("url", "").contains("browse.php") && catalogRows > 0;
                         boolean expectedContentReady = !catalogExpected || catalogRows > 0;
                         if (!state.optBoolean("challenge", true)
                                 && "complete".equals(state.optString("ready", ""))
@@ -6319,12 +6320,12 @@ public class MainActivity extends Activity {
                             }
                             Uri protectedUri = Uri.parse(protectedUrl);
                             Uri currentUri = Uri.parse(view.getUrl() == null ? "" : view.getUrl());
-                            boolean onProtectedPage = protectedUri.getHost() != null
+                            boolean onProtectedPage = actualCatalogReady || (protectedUri.getHost() != null
                                     && protectedUri.getHost().equalsIgnoreCase(currentUri.getHost())
                                     && java.util.Objects.equals(
                                             protectedUri.getPath() == null ? "/" : protectedUri.getPath(),
                                             currentUri.getPath() == null ? "/" : currentUri.getPath())
-                                    && java.util.Objects.equals(protectedUri.getQuery(), currentUri.getQuery());
+                                    && java.util.Objects.equals(protectedUri.getQuery(), currentUri.getQuery()));
                             if (!onProtectedPage) {
                                 // Clearance is ready, but the browser is still on Cloudflare's
                                 // interstitial. Reload the exact original endpoint and wait for
@@ -7841,15 +7842,15 @@ public class MainActivity extends Activity {
         settings.setLoadsImagesAutomatically(true);
         // Cloudflare's challenge page often uses a desktop-width viewport. Ask
         // WebView to scale the complete document to the available dialog width.
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(false);
+        settings.setLoadWithOverviewMode(false);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        settings.setTextZoom(85);
-        // Cloudflare serves a desktop-width challenge page on Android TV.
-        // Keep the dialog compact and scale the document itself to fit its viewport.
-        web.setInitialScale(65);
+        settings.setTextZoom(60);
+        // Use the device viewport rather than scaling a desktop-sized page into
+        // an oversized, horizontally clipped document.
+        web.setInitialScale(0);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         CookieManager browserCookies = CookieManager.getInstance();
@@ -7920,6 +7921,9 @@ public class MainActivity extends Activity {
                 // It must never consume the Activity's pending catalogue request callback:
                 // the normal request-aware client owns that callback and its lifecycle.
                 view.evaluateJavascript("(function(){"
+                        + "var vp=document.querySelector('meta[name=viewport]');if(!vp){vp=document.createElement('meta');vp.name='viewport';document.head.appendChild(vp);}vp.content='width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';"
+                        + "document.documentElement.style.width='100%';document.documentElement.style.maxWidth='100vw';document.documentElement.style.overflowX='hidden';"
+                        + "if(document.body){document.body.style.maxWidth='100vw';document.body.style.overflowX='hidden';}"
                         + "if(!window.__kinozalInputHook){window.__kinozalInputHook=true;"
                         + "document.addEventListener('focusin',function(ev){var e=ev.target;if(!e)return;"
                         + "var tag=(e.tagName||'').toLowerCase(),type=(e.type||'text').toLowerCase();"
@@ -7999,11 +8003,13 @@ public class MainActivity extends Activity {
         actions.addView(refresh, refreshParams);
         panel.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         final boolean challengeOnlyWindow = cloudflareWindowForChallenge;
+        Button closeChallenge = button("Закрыть");
+        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        closeParams.leftMargin = dp(6);
+        actions.addView(closeChallenge, closeParams);
         if (challengeOnlyWindow) {
-            // During a Cloudflare check, credentials and login controls only waste
-            // vertical space and push the challenge widget below the visible area.
+            // Keep the TV cursor and explicit close control available during Turnstile.
             credentials.setVisibility(View.GONE);
-            actions.setVisibility(View.GONE);
         }
 
         FrameLayout webContainer = new FrameLayout(this);
@@ -8049,9 +8055,19 @@ public class MainActivity extends Activity {
             status.setText("Обновляем страницу Kinozal…");
             web.stopLoading();
             web.post(() -> {
-                web.loadUrl(base + "/my.php");
-                showMessage("Страница Kinozal обновляется.");
+                String target = challengeOnlyWindow && pendingCloudflareChallengeUrl != null
+                        && !pendingCloudflareChallengeUrl.isEmpty()
+                        ? pendingCloudflareChallengeUrl : base + "/my.php";
+                web.loadUrl(target);
             });
+        });
+        closeChallenge.setOnClickListener(v -> {
+            if (challengeOnlyWindow) {
+                // Manual close is a fallback only; it does not signal successful clearance.
+                if (cloudflareDialog != null) cloudflareDialog.dismiss();
+                return;
+            }
+            dialog.dismiss();
         });
         insert.setOnClickListener(v -> {
             String username = loginField.getText().toString();
@@ -8210,25 +8226,9 @@ public class MainActivity extends Activity {
         final boolean keepActiveChallenge = cloudflareChallengeInProgress;
         web.post(() -> {
             web.requestLayout();
-            // Opening the interactive window during a challenge must not replace
-            // the challenged catalogue URL with login.php; the existing poller
-            // continues on this same WebView and delivers the original callback.
-            if (!keepActiveChallenge) {
-                web.loadUrl(base + "/my.php");
-            } else {
-                String challengeUrl = pendingCloudflareChallengeUrl;
-                String currentUrl = web.getUrl();
-                String currentPath = "";
-                try { currentPath = currentUrl == null ? "" : Uri.parse(currentUrl).getPath(); }
-                catch (Exception ignored) { }
-                // Re-opening the challenge window must not merely expose an old
-                // my.php profile document. Restore the exact protected URL that
-                // triggered the Cloudflare challenge so its interactive page appears.
-                if (challengeUrl != null && !challengeUrl.isEmpty()
-                        && (currentPath.isEmpty() || "/my.php".equalsIgnoreCase(currentPath))) {
-                    web.loadUrl(challengeUrl);
-                }
-            }
+            // During an active challenge, expose the already-running WebView only.
+            // Reloading its URL here started a second Turnstile challenge on TV boxes.
+            if (!keepActiveChallenge) web.loadUrl(base + "/my.php");
             cursorToggle.post(cursorToggle::requestFocus);
         });
     }
