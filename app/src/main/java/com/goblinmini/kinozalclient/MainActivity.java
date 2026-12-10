@@ -660,10 +660,9 @@ public class MainActivity extends Activity {
             // A native HTTP challenge is already confirmed here. Mark it before
             // starting the browser navigation so the challenge UI is never mistaken
             // for an ordinary profile visit or left running invisibly.
-            if (cloudflareChallengeInProgress && cloudflareDialog != null
-                    && cloudflareDialog.isShowing()) {
+            if (cloudflareChallengeInProgress) {
                 AuthDiagnostics.log(this, "CLOUDFLARE_DUPLICATE_CHALLENGE_SUPPRESSED",
-                        "url=" + url);
+                        "active challenge cycle; url=" + url);
                 return;
             }
             cloudflareChallengeInProgress = true;
@@ -6280,10 +6279,10 @@ public class MainActivity extends Activity {
                 + "var payLink=!!document.querySelector('a[href*=\\\"pay.php\\\"]');"
                 + "var payBody=!!(document.body&&/pay\\.php/i.test(document.body.innerHTML));"
                 + "var patronsBlock=payLink||payBody;"
-                + "var browsePage=/\\/browse\\.php(?:[?#]|$)/.test(l);"
-                + "var kinozalBrowseReady=patronsBlock;"
+                + "var browserPage=/\\/browser\\.php(?:[?#]|$)/.test(l);"
+                + "var kinozalBrowseReady=patronsBlock||browserPage||(catalogRows>0&&catalogLooksReady);"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
-                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady});})()",
+                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,patronsBlock:patronsBlock,browserPage:browserPage,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
