@@ -6271,8 +6271,11 @@ public class MainActivity extends Activity {
                 + "document.querySelectorAll('td.nam').length);"
                 + "var catalogText=(document.body?document.body.innerText:'');"
                 + "var catalogLooksReady=catalogRows>0&&/раздач|скачать|сидов|пиров/i.test(catalogText);"
+                + "var patronsBlock=!!document.querySelector('.pad0x0x5x0.center a[href*=\\\"pay.php\\\"]');"
+                + "var browsePage=/\\/browse\\.php(?:[?#]|$)/.test(l);"
+                + "var kinozalBrowseReady=browsePage&&patronsBlock;"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
-                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady});})()",
+                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
@@ -6300,8 +6303,9 @@ public class MainActivity extends Activity {
                         // Do not require browse.php in the address bar: after Turnstile,
                         // Kinozal may serve the catalogue on a redirected URL. The actual
                         // rendered torrent rows plus catalogue text are the success signal.
-                        boolean catalogReady = catalogRows > 0
-                                && state.optBoolean("catalogLooksReady", false);
+                        boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
+                        boolean catalogReady = patronsBlockReady || (catalogRows > 0
+                                && state.optBoolean("catalogLooksReady", false));
                         boolean actualCatalogReady = catalogReady;
                         boolean expectedContentReady = !catalogExpected || catalogReady;
                         // The real catalogue DOM is the definitive success signal. Cloudflare
@@ -6381,7 +6385,8 @@ public class MainActivity extends Activity {
                                     + ", waitMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
                             AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_WINDOW_AUTO_CLOSE",
                                     "reason=" + (catalogReady ? "catalogue_dom_detected" : "protected_content_ready")
-                                    + "; catalogRows=" + catalogRows);
+                                    + "; catalogRows=" + catalogRows
+                                    + "; patronsBlock=" + state.optBoolean("patronsBlock", false));
                             // Close only after the requested protected page is back and,
                             // for browse.php, real torrent rows are present in the DOM.
                             // The native request worker is released above and retries its
