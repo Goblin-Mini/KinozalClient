@@ -660,6 +660,12 @@ public class MainActivity extends Activity {
             // A native HTTP challenge is already confirmed here. Mark it before
             // starting the browser navigation so the challenge UI is never mistaken
             // for an ordinary profile visit or left running invisibly.
+            if (cloudflareChallengeInProgress && cloudflareDialog != null
+                    && cloudflareDialog.isShowing()) {
+                AuthDiagnostics.log(this, "CLOUDFLARE_DUPLICATE_CHALLENGE_SUPPRESSED",
+                        "url=" + url);
+                return;
+            }
             cloudflareChallengeInProgress = true;
             cloudflareWindowForChallenge = true;
             pendingCloudflareChallengeUrl = url;
@@ -6271,9 +6277,11 @@ public class MainActivity extends Activity {
                 + "document.querySelectorAll('td.nam').length);"
                 + "var catalogText=(document.body?document.body.innerText:'');"
                 + "var catalogLooksReady=catalogRows>0&&/раздач|скачать|сидов|пиров/i.test(catalogText);"
-                + "var patronsBlock=!!document.querySelector('.pad0x0x5x0.center a[href*=\\\"pay.php\\\"]');"
+                + "var payLink=!!document.querySelector('a[href*=\\\"pay.php\\\"]');"
+                + "var payBody=!!(document.body&&/pay\\.php/i.test(document.body.innerHTML));"
+                + "var patronsBlock=payLink||payBody;"
                 + "var browsePage=/\\/browse\\.php(?:[?#]|$)/.test(l);"
-                + "var kinozalBrowseReady=browsePage&&patronsBlock;"
+                + "var kinozalBrowseReady=patronsBlock;"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
                 + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
@@ -6304,16 +6312,11 @@ public class MainActivity extends Activity {
                         // Kinozal may serve the catalogue on a redirected URL. The actual
                         // rendered torrent rows plus catalogue text are the success signal.
                         boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
-                        boolean catalogReady = patronsBlockReady || (catalogRows > 0
-                                && state.optBoolean("catalogLooksReady", false));
-                        boolean actualCatalogReady = catalogReady;
-                        boolean expectedContentReady = !catalogExpected || catalogReady;
-                        // The real catalogue DOM is the definitive success signal. Cloudflare
-                        // can leave challenge markers/iframes in the document after clearance;
-                        // do not wait for those stale elements to disappear.
-                        if (catalogReady || (!state.optBoolean("challenge", true)
-                                && "complete".equals(state.optString("ready", ""))
-                                && attempt >= 2 && html.length() > 1000 && expectedContentReady)) {
+                         boolean catalogReady = patronsBlockReady;
+                         boolean actualCatalogReady = catalogReady;
+                         // Automatic completion requires the agreed pay.php marker
+                         // in the rendered Kinozal DOM; generic page readiness is not enough.
+                         if (catalogReady) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
@@ -7877,6 +7880,7 @@ public class MainActivity extends Activity {
         web.setFocusableInTouchMode(true);
         web.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
 
+        final boolean challengeOnlyWindow = cloudflareWindowForChallenge;
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -8048,7 +8052,6 @@ public class MainActivity extends Activity {
         refreshParams.leftMargin = dp(6);
         actions.addView(refresh, refreshParams);
         panel.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        final boolean challengeOnlyWindow = cloudflareWindowForChallenge;
         Button closeChallenge = button("Закрыть");
         LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(0, dp(46), 1f);
         closeParams.leftMargin = dp(6);
