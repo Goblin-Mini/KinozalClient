@@ -660,9 +660,10 @@ public class MainActivity extends Activity {
             // A native HTTP challenge is already confirmed here. Mark it before
             // starting the browser navigation so the challenge UI is never mistaken
             // for an ordinary profile visit or left running invisibly.
-            if (cloudflareChallengeInProgress) {
+            if (cloudflareChallengeInProgress && cloudflareDialog != null
+                    && cloudflareDialog.isShowing()) {
                 AuthDiagnostics.log(this, "CLOUDFLARE_DUPLICATE_CHALLENGE_SUPPRESSED",
-                        "active challenge cycle; url=" + url);
+                        "challenge window already visible; url=" + url);
                 return;
             }
             cloudflareChallengeInProgress = true;
@@ -6702,10 +6703,10 @@ public class MainActivity extends Activity {
         // challenge URL under login.php. Treat it as the same navigation so
         // onPageFinished can poll the challenge instead of reporting a site login.
         if (isCloudflareChallengeContinuation(activeBrowserRequestUrl, url)) return true;
-        // After Cloudflare clearance Kinozal redirects the challenge URL back to
-        // browse.php. Keep polling that same protected request so its DOM can be
-        // inspected and the challenge window can close automatically.
-        if (actualPath.toLowerCase(java.util.Locale.ROOT).matches(".*/browse\\.php")) return true;
+        // After Cloudflare clearance Kinozal may redirect to browse.php or
+        // browser.php. Both are valid rendered Kinozal pages; keep polling so
+        // the completion marker can be inspected and the challenge window closed.
+        if (actualPath.toLowerCase(java.util.Locale.ROOT).matches(".*/(browse|browser)\\.php")) return true;
         // The only other accepted navigation away from the requested endpoint is
         // an explicit Kinozal login redirect. Other pages are stale navigations.
         return actualPath.toLowerCase(java.util.Locale.ROOT).matches(".*/(login|takelogin)\\.php");
