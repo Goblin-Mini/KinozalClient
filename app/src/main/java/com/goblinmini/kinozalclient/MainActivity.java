@@ -174,6 +174,7 @@ public class MainActivity extends Activity {
     // Original protected URL that must remain visible while the user completes a Cloudflare check.
     private String pendingCloudflareChallengeUrl = "";
     private boolean cloudflareWindowForChallenge = false;
+    private boolean cloudflareChallengeResolvedForReload = false;
     private AlertDialog cloudflareDialog;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
@@ -6365,6 +6366,7 @@ public class MainActivity extends Activity {
 
                             cloudflareChallengeInProgress = false;
                             client.getCloudflareChallengeController().onChallengeFinished();
+                            cloudflareChallengeResolvedForReload = true;
                             pendingCloudflareChallengeUrl = "";
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
                                     "url=" + view.getUrl() + ", catalogRows=" + catalogRows
@@ -8219,6 +8221,9 @@ public class MainActivity extends Activity {
         });
         dialog.setOnDismissListener(d -> {
             if (cloudflareDialog == dialog) cloudflareDialog = null;
+            boolean wasChallengeWindow = challengeOnlyWindow;
+            boolean challengeWasResolved = cloudflareChallengeResolvedForReload;
+            cloudflareChallengeResolvedForReload = false;
             cloudflareWindowForChallenge = false;
             // The login dialog temporarily installs its own WebViewClient. Always
             // restore the normal session client before any later catalogue request.
@@ -8228,9 +8233,29 @@ public class MainActivity extends Activity {
                 web.setVisibility(View.INVISIBLE);
                 if (web.getParent() == null) root.addView(web, new LinearLayout.LayoutParams(1, 1));
             }
+            if (wasChallengeWindow) {
+                final String reloadPath = currentPath == null || currentPath.trim().isEmpty()
+                        ? "browse.php" : currentPath;
+                final String reloadTitle = currentTitle == null || currentTitle.trim().isEmpty()
+                        ? "Все раздачи" : currentTitle;
+                if (!challengeWasResolved) {
+                    cloudflareChallengeInProgress = false;
+                    client.getCloudflareChallengeController().onChallengeDismissed();
+                }
+                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
+                        "resolved=" + challengeWasResolved + ", path=" + reloadPath
+                        + ", title=" + reloadTitle);
+                // Do not reuse the challenge WebView HTML or its old callback.
+                // Once the dialog is gone and the normal WebViewClient is restored,
+                // start the ordinary catalogue loading pipeline from its saved route.
+                browserHandler.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    pendingCloudflareChallengeUrl = "";
+                    load(reloadPath, reloadTitle);
+                }, 700L);
+            }
             // If the user closes the first-launch authorization window without
             // completing it, don't leave the application on an empty screen.
-            // The next launch will follow the saved startup section normally.
             if (firstLaunchAuthorizationShown && !startupCatalogReady) {
                 firstLaunchAuthorizationShown = false;
                 markStartupCatalogReady();
