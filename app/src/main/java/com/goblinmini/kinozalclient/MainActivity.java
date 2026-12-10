@@ -6265,9 +6265,14 @@ public class MainActivity extends Activity {
                 + "var challengeUrl=/cdn-cgi\\/challenge-platform|__cf_chl|cf_chl_/.test(l);"
                 + "var c=phrase||markers||challengeUrl||!!form;"
                 + "var ready=document.readyState;"
-                + "var catalogRows=document.querySelectorAll('table.t_peer td.nam a[href*=\\\"details.php\\\"],table.t_peer tr td.nam a').length;"
+                + "var catalogRows=Math.max(document.querySelectorAll('table.t_peer td.nam a[href*=\\\"details.php\\\"],table.t_peer tr td.nam a').length,"
+                + "document.querySelectorAll('a[href*=\\\"details.php\\\"]').length,"
+                + "document.querySelectorAll('table.t_peer tr').length-1,"
+                + "document.querySelectorAll('td.nam').length);"
+                + "var catalogText=(document.body?document.body.innerText:'');"
+                + "var catalogLooksReady=catalogRows>0&&/раздач|скачать|сидов|пиров/i.test(catalogText);"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
-                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows});})()",
+                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
@@ -6292,16 +6297,19 @@ public class MainActivity extends Activity {
                         Uri expectedUri = Uri.parse(requestedUrl);
                         String expectedPath = expectedUri.getPath() == null ? "" : expectedUri.getPath();
                         boolean catalogExpected = expectedPath.toLowerCase(java.util.Locale.ROOT).endsWith("/browse.php");
-                        boolean actualCatalogReady = state.optString("url", "").contains("browse.php") && catalogRows > 0;
-                        boolean expectedContentReady = !catalogExpected || catalogRows > 0;
+                        // Do not require browse.php in the address bar: after Turnstile,
+                        // Kinozal may serve the catalogue on a redirected URL. The actual
+                        // rendered torrent rows plus catalogue text are the success signal.
                         boolean catalogReady = catalogRows > 0
-                                && (state.optString("url", "").contains("browse.php") || catalogExpected);
+                                && state.optBoolean("catalogLooksReady", false);
+                        boolean actualCatalogReady = catalogReady;
+                        boolean expectedContentReady = !catalogExpected || catalogReady;
                         // The real catalogue DOM is the definitive success signal. Cloudflare
                         // can leave challenge markers/iframes in the document after clearance;
                         // do not wait for those stale elements to disappear.
-                        if ((catalogReady || (!state.optBoolean("challenge", true)
+                        if (catalogReady || (!state.optBoolean("challenge", true)
                                 && "complete".equals(state.optString("ready", ""))
-                                && attempt >= 2 && html.length() > 1000 && expectedContentReady))) {
+                                && attempt >= 2 && html.length() > 1000 && expectedContentReady)) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
