@@ -7883,16 +7883,16 @@ public class MainActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setLoadsImagesAutomatically(true);
-        // Kinozal/Cloudflare pages use a desktop layout (min-width: 1000px).
-        // Render that layout at 40% so the complete challenge fits the TV window
-        // without forcing the user through a long horizontal/vertical scroll.
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
+        // Apply the reduced desktop-page scale only to the automatic
+        // Cloudflare challenge window. Keep the normal authorization window
+        // at its original readable, device-width layout.
+        settings.setUseWideViewPort(challengeOnlyWindow);
+        settings.setLoadWithOverviewMode(challengeOnlyWindow);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        settings.setTextZoom(100);
-        web.setInitialScale(40);
+        settings.setTextZoom(challengeOnlyWindow ? 100 : 60);
+        web.setInitialScale(challengeOnlyWindow ? 40 : 0);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         CookieManager browserCookies = CookieManager.getInstance();
@@ -7963,9 +7963,13 @@ public class MainActivity extends Activity {
                 // It must never consume the Activity's pending catalogue request callback:
                 // the normal request-aware client owns that callback and its lifecycle.
                 view.evaluateJavascript("(function(){"
-                        + "var vp=document.querySelector('meta[name=viewport]');if(!vp){vp=document.createElement('meta');vp.name='viewport';document.head.appendChild(vp);}vp.content='width=1000, initial-scale=0.4, maximum-scale=0.4, user-scalable=no';"
-                        + "document.documentElement.style.width='100%';document.documentElement.style.maxWidth='100vw';document.documentElement.style.overflowX='hidden';"
-                        + "if(document.body){document.body.style.maxWidth='100vw';document.body.style.overflowX='hidden';}"
+                        + "var vp=document.querySelector('meta[name=viewport]');if(!vp){vp=document.createElement('meta');vp.name='viewport';document.head.appendChild(vp);}"
+                        + (challengeOnlyWindow
+                            ? "vp.content='width=1000, initial-scale=0.4, maximum-scale=0.4, user-scalable=no';"
+                            : "vp.content='width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';")
+                        + (challengeOnlyWindow ? "" :
+                            "document.documentElement.style.width='100%';document.documentElement.style.maxWidth='100vw';document.documentElement.style.overflowX='hidden';"
+                            + "if(document.body){document.body.style.maxWidth='100vw';document.body.style.overflowX='hidden';}")
                         + "if(!window.__kinozalInputHook){window.__kinozalInputHook=true;"
                         + "document.addEventListener('focusin',function(ev){var e=ev.target;if(!e)return;"
                         + "var tag=(e.tagName||'').toLowerCase(),type=(e.type||'text').toLowerCase();"
