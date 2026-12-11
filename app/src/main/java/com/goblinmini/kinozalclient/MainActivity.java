@@ -2997,8 +2997,7 @@ public class MainActivity extends Activity {
         ImageView poster = new ImageView(this);
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         poster.setBackground(shape(Color.rgb(40, 45, 49), 0));
-        poster.setImageResource(R.drawable.kinozal_poster_placeholder);
-        posterFrame.addView(poster, new FrameLayout.LayoutParams(-1, -1));
+        poster.setImageResource(R.drawable.kinozal_poster_placeholder);        posterFrame.addView(poster, new FrameLayout.LayoutParams(-1, -1));
         card.addView(posterFrame, new LinearLayout.LayoutParams(dp(126), dp(178)));
 
         List<String> badges = item.preparedBadges != null
@@ -5997,8 +5996,7 @@ public class MainActivity extends Activity {
                     load("browse.php", "Все раздачи");
                 }
             }, 250L);
-        });
-    }
+        });    }
 
     private void restoreBrowserSession(String cookieHeader) {
         WebView web = new WebView(this);
@@ -6299,15 +6297,18 @@ public class MainActivity extends Activity {
                 + "document.querySelectorAll('a[href*=\\\"details.php\\\"]').length,"
                 + "document.querySelectorAll('table.t_peer tr').length-1,"
                 + "document.querySelectorAll('td.nam').length);"
-                + "var catalogText=(document.body?document.body.innerText:'');"
+                + "var catalogText=(document.body?document.body.innerText:'').trim();"
                 + "var catalogLooksReady=catalogRows>0&&/раздач|скачать|сидов|пиров/i.test(catalogText);"
                 + "var payLink=!!document.querySelector('a[href*=\\\"pay.php\\\"]');"
                 + "var payBody=!!(document.body&&/pay\\.php/i.test(document.body.innerHTML));"
                 + "var patronsBlock=payLink||payBody;"
                 + "var browserPage=/\\/browser\\.php(?:[?#]|$)/.test(l);"
-                + "var kinozalBrowseReady=patronsBlock||browserPage||(catalogRows>0&&catalogLooksReady);"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
-                + "return JSON.stringify({html:h,url:l,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,patronsBlock:patronsBlock,browserPage:browserPage,kinozalBrowseReady:kinozalBrowseReady});})()",
+                + "var title=(document.title||'').trim();"
+                + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
+                + "var sitePageReady=catalogText.length>80&&title.length>0&&!c&&!login&&!pageError;"
+                + "var kinozalBrowseReady=patronsBlock||browserPage||sitePageReady||(catalogRows>0&&catalogLooksReady);"
+                + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,sitePageReady:sitePageReady,pageError:pageError,patronsBlock:patronsBlock,browserPage:browserPage,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
@@ -6355,6 +6356,9 @@ public class MainActivity extends Activity {
                                     + ", catalogLooksReady=" + state.optBoolean("catalogLooksReady", false)
                                     + ", patronsBlock=" + state.optBoolean("patronsBlock", false)
                                     + ", browserPage=" + state.optBoolean("browserPage", false)
+                                    + ", pageTitle=" + state.optString("title", "")
+                                    + ", bodyTextLength=" + state.optInt("bodyTextLength", 0)
+                                    + ", sitePageReady=" + state.optBoolean("sitePageReady", false)
                                     + ", successMarker=" + catalogReady
                                     + ", login=" + state.optBoolean("login", false));
                         }
@@ -8402,36 +8406,42 @@ public class MainActivity extends Activity {
                         ? "Все раздачи" : currentTitle;
                 if (!challengeWasResolved) {
                     String cookiesAfterClose = CookieManager.getInstance().getCookie(client.getMirror());
-                    boolean clearanceAfterClose = hasCloudflareClearanceCookie(cookiesAfterClose);
-                    if (clearanceAfterClose && pendingBrowserCallback != null) {
-                        // The user may close the TV dialog immediately after solving Turnstile,
-                        // before the next DOM poll. Keep the hidden WebView poll alive and let
-                        // it reload the protected page with the newly issued cookie.
-                        cloudflareChallengeInProgress = true;
-                        cloudflareWindowForChallenge = false;
-                        try {
-                            CookieManager.getInstance().flush();
+                    int cookieCountAfterClose = cookiesAfterClose == null || cookiesAfterClose.trim().isEmpty()
+                            ? 0 : cookiesAfterClose.split(";").length;
+                    try {
+                        CookieManager.getInstance().flush();
+                        if (cookiesAfterClose != null && !cookiesAfterClose.trim().isEmpty()) {
                             client.saveBrowserCookies(cookiesAfterClose);
                             client.importBrowserCookies(cookiesAfterClose);
-                        } catch (Exception ignored) { }
-                        AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_MANUAL_CLOSE_WITH_CLEARANCE",
-                                "path=" + reloadPath + ", cookieCount=" + cookiesAfterClose.split(";").length);
+                        }
+                    } catch (Exception ignored) { }
+                    // Closing the challenge window is the user's explicit handoff to the
+                    // catalogue. Do not require JS-visible cf_clearance here: it may be
+                    // HttpOnly or the page may already have left the challenge document.
+                    cloudflareChallengeInProgress = false;
+                    client.getCloudflareChallengeController().onChallengeDismissed();
+                    pendingCloudflareChallengeUrl = "";
+                    browserRequestQueue.clear();
+                    BrowserPageCallback interruptedCallback = pendingBrowserCallback;
+                    if (interruptedCallback != null) {
+                        interruptedCallback.onPage(null, "Окно Cloudflare закрыто: повторно загружаем каталог.");
                     } else {
-                        cloudflareChallengeInProgress = false;
-                        client.getCloudflareChallengeController().onChallengeDismissed();
-                        AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                                "resolved=false, cancelled=true, path=" + reloadPath);
-                        pendingCloudflareChallengeUrl = "";
-                        BrowserPageCallback cancelledCallback = pendingBrowserCallback;
-                        pendingBrowserCallback = null;
+                        if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
+                        browserRequestTimeout = null;
+                        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
+                        browserWatchdogFuture = null;
                         browserRequestInFlight = false;
                         browserResponseProcessing = false;
-                        if (cancelledCallback != null) {
-                            cancelledCallback.onPage(null, "Проверка Cloudflare отменена пользователем.");
-                        }
-                        runNextBrowserRequest();
-                        if (status != null) status.setText("Проверка Cloudflare отменена. Нажмите «Обновить» после повторного открытия.");
+                        activeBrowserRequestUrl = "";
                     }
+                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
+                            "resolved=false, manualReload=true, path=" + reloadPath
+                            + ", cookieCount=" + cookieCountAfterClose);
+                    if (status != null) status.setText("Проверка закрыта. Обновляем каталог…");
+                    browserHandler.postDelayed(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        load(reloadPath, reloadTitle);
+                    }, 650L);
                 } else {
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
                             "resolved=true, path=" + reloadPath + ", title=" + reloadTitle);
@@ -8561,6 +8571,11 @@ public class MainActivity extends Activity {
                     target.dispatchTouchEvent(up);
                     down.recycle();
                     up.recycle();
+                    // WebView/Turnstile often steals focus on the first synthetic
+                    // click. Restore it to the pointer so DPAD remains usable.
+                    postDelayed(() -> {
+                        if (getVisibility() == View.VISIBLE) requestFocus();
+                    }, 120L);
                     return true;
                 case KeyEvent.KEYCODE_BACK:
                     setVisibility(View.GONE);
@@ -8576,6 +8591,10 @@ public class MainActivity extends Activity {
                     return super.onKeyDown(keyCode, event);
             }
             invalidate();
+            // Keep pointer mode attached to the TV remote after focus-changing events.
+            if (getVisibility() == View.VISIBLE && !hasFocus()) {
+                post(this::requestFocus);
+            }
             return true;
         }
     }
@@ -8997,8 +9016,7 @@ public class MainActivity extends Activity {
     }
 
     // Warm the next likely details page while the user navigates the list.
-    // The click handler reuses this in-flight request instead of starting a
-    // second WebView navigation and cancelling the first one.
+    // The click handler reuses this in-flight request instead of starting a    // second WebView navigation and cancelling the first one.
     private void showTorrent(Torrent t) {
         RuntimeDiagnostics.begin("CARD_OPEN", "title=" + (t == null ? "null" : t.title) + ", href=" + (t == null ? "" : t.href));
         focusedTorrentSource = getCurrentFocus();
