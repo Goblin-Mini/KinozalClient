@@ -8345,18 +8345,22 @@ public class MainActivity extends Activity {
                 if (!challengeWasResolved) {
                     cloudflareChallengeInProgress = false;
                     client.getCloudflareChallengeController().onChallengeDismissed();
-                }
-                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                        "resolved=" + challengeWasResolved + ", path=" + reloadPath
-                        + ", title=" + reloadTitle);
-                // Do not reuse the challenge WebView HTML or its old callback.
-                // Once the dialog is gone and the normal WebViewClient is restored,
-                // start the ordinary catalogue loading pipeline from its saved route.
-                browserHandler.postDelayed(() -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    // Closing an unfinished challenge is cancellation, not a reason
+                    // to immediately launch the same protected request and reopen it.
+                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
+                            "resolved=false, cancelled=true, path=" + reloadPath);
                     pendingCloudflareChallengeUrl = "";
-                    load(reloadPath, reloadTitle);
-                }, 700L);
+                    if (status != null) status.setText("Проверка Cloudflare отменена. Нажмите «Обновить» после повторного открытия.");
+                } else {
+                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
+                            "resolved=true, path=" + reloadPath + ", title=" + reloadTitle);
+                    // Retry the protected request only after confirmed clearance.
+                    browserHandler.postDelayed(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        pendingCloudflareChallengeUrl = "";
+                        load(reloadPath, reloadTitle);
+                    }, 700L);
+                }
             }
             // If the user closes the first-launch authorization window without
             // completing it, don't leave the application on an empty screen.
@@ -8481,8 +8485,6 @@ public class MainActivity extends Activity {
                 case KeyEvent.KEYCODE_BACK:
                     setVisibility(View.GONE);
                     if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
-                        View controls = cloudflareDialog.getWindow() == null ? null
-                                : cloudflareDialog.getWindow().getDecorView().findFocus();
                         View rootView = cloudflareDialog.getWindow() == null ? null
                                 : cloudflareDialog.getWindow().getDecorView();
                         if (rootView != null) {
@@ -8998,38 +9000,3 @@ public class MainActivity extends Activity {
 
         final boolean hasCachedDetails = cachedDetails != null;
         if (!hasCachedDetails) {
-            progress.setVisibility(View.VISIBLE);
-            // Interactive card loading is never held behind speculative prefetch.
-        }
-
-        java.util.function.Consumer<String> onFreshHtml = html -> {
-            if (html == null || html.trim().isEmpty()) {
-                runOnUiThread(() -> {
-                    if (!hasCachedDetails && href.equals(activeTorrentDetailsHref)) {
-                        progress.setVisibility(View.GONE);
-                        showMessage("Не удалось загрузить карточку через браузерную сессию.");
-                    }
-                });
-                return;
-            }
-
-            // Jsoup parsing of a full release page (including comments and related
-            // torrents) must never run on the Android UI thread. On TV boxes this
-            // could freeze the entire launcher while a card was opening.
-            executeSafely(io, () -> {
-                TorrentDetails parsedDetails = null;
-                boolean parsedValid = false;
-                String parsedError = null;
-                try {
-                    Document doc = Jsoup.parse(html, href);
-                    parsedDetails = parseTorrentDetails(doc, t);
-                    parsedValid = !parsedDetails.title.trim().isEmpty()
-                            && (doc.selectFirst("#main .content") != null
-                            || doc.selectFirst("a[href*=download.php]") != null);
-                } catch (Exception e) {
-                    parsedError = safe(e.getMessage());
-                }
-                final TorrentDetails details = parsedDetails;
-                final boolean validDetails = parsedValid;
-                final String parseError = parsedError;
-                // File fsync and LRU trimming can take seconds on TV-box storage.
