@@ -645,6 +645,10 @@ public class MainActivity extends Activity {
     private void onNativeCloudflareChallenge(String url, int statusCode, String cfRay) {
         final long challengeGeneration =
                 client.getCloudflareChallengeController().getChallengeGeneration();
+        AuthDiagnostics.log(this, "CF_NATIVE_CALLBACK_RECEIVED",
+                "generation=" + challengeGeneration + ", status=" + statusCode
+                + ", dialogShowing=" + (cloudflareDialog != null && cloudflareDialog.isShowing())
+                + ", inProgress=" + cloudflareChallengeInProgress + ", url=" + url);
         browserHandler.post(() -> {
             if (isFinishing() || isDestroyed()) {
                 client.getCloudflareChallengeController().onChallengeDismissed();
@@ -6210,6 +6214,9 @@ public class MainActivity extends Activity {
     private void waitForCloudflarePage(WebView view, String requestedUrl,
             BrowserPageCallback callback, long startedAt, int attempt) {
         if (view != sessionWebView || isFinishing() || isDestroyed()) {
+            AuthDiagnostics.log(this, "CF_POLL_ABORTED",
+                    "attempt=" + attempt + ", sameWebView=" + (view == sessionWebView)
+                    + ", finishing=" + isFinishing() + ", destroyed=" + isDestroyed());
             cloudflareChallengeInProgress = false;
             callback.onPage(null, "Проверка Cloudflare прервана: браузерная сессия закрыта.");
             return;
@@ -6218,6 +6225,10 @@ public class MainActivity extends Activity {
         // polling callback. Never inspect or deliver the DOM of a newer request.
         if (!isCurrentBrowserResponse(view, requestedUrl)) {
             String currentUrl = view.getUrl();
+            if (attempt == 0 || attempt % 5 == 0) {
+                AuthDiagnostics.log(this, "CF_POLL_URL_MISMATCH",
+                        "attempt=" + attempt + ", expected=" + requestedUrl + ", actual=" + currentUrl);
+            }
             if (isCloudflareChallengeContinuation(requestedUrl, currentUrl)) {
                 AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
                         "stage=poll, from=" + requestedUrl + ", to=" + currentUrl);
@@ -6251,6 +6262,10 @@ public class MainActivity extends Activity {
             return;
         }
         if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
+            AuthDiagnostics.log(this, "CF_POLL_TIMEOUT",
+                    "attempt=" + attempt + ", elapsedMs="
+                    + (android.os.SystemClock.elapsedRealtime() - startedAt)
+                    + ", requested=" + requestedUrl + ", actual=" + view.getUrl());
             cloudflareChallengeInProgress = false;
             client.getCloudflareChallengeController().onChallengeDismissed();
             lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
@@ -6312,7 +6327,23 @@ public class MainActivity extends Activity {
                         // Kinozal may serve the catalogue on a redirected URL. The actual
                         // rendered torrent rows plus catalogue text are the success signal.
                         boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
-                         boolean catalogReady = patronsBlockReady;
+                        boolean catalogReady = patronsBlockReady;
+                        if (attempt == 0 || attempt % 5 == 0 || catalogReady
+                                || state.optBoolean("login", false)) {
+                            AuthDiagnostics.log(MainActivity.this, "CF_POLL_STATE",
+                                    "attempt=" + attempt
+                                    + ", url=" + state.optString("url", "")
+                                    + ", challenge=" + state.optBoolean("challenge", false)
+                                    + ", clearanceCookie=" + state.optBoolean("clearance", false)
+                                    + ", turnstileToken=" + state.optBoolean("turnstileToken", false)
+                                    + ", readyState=" + state.optString("ready", "")
+                                    + ", catalogRows=" + catalogRows
+                                    + ", catalogLooksReady=" + state.optBoolean("catalogLooksReady", false)
+                                    + ", patronsBlock=" + state.optBoolean("patronsBlock", false)
+                                    + ", browserPage=" + state.optBoolean("browserPage", false)
+                                    + ", successMarker=" + catalogReady
+                                    + ", login=" + state.optBoolean("login", false));
+                        }
                          boolean actualCatalogReady = catalogReady;
                          // Automatic completion requires the agreed pay.php marker
                          // in the rendered Kinozal DOM; generic page readiness is not enough.
@@ -6324,6 +6355,10 @@ public class MainActivity extends Activity {
                             try {
                                 manager.flush();
                                 currentCookies = manager.getCookie(client.getMirror());
+                                AuthDiagnostics.log(MainActivity.this, "CF_COOKIE_SYNC_STATE",
+                                        "browserCookiePresent=" + (currentCookies != null && !currentCookies.trim().isEmpty())
+                                        + ", cfClearancePresent=" + (currentCookies != null
+                                                && currentCookies.matches("(?is).*\\bcf_clearance=[^;\\s]+.*")));
                                 if (currentCookies != null && !currentCookies.trim().isEmpty()) {
                                     // Preserve browser cookies when available. A visible
                                     // catalogue is already proof that the protected page passed.
@@ -6394,9 +6429,18 @@ public class MainActivity extends Activity {
                             // for browse.php, real torrent rows are present in the DOM.
                             // The native request worker is released above and retries its
                             // original catalogue request with the synchronized WebView cookies.
+                            boolean dialogWasShowing = cloudflareDialog != null && cloudflareDialog.isShowing();
+                            AuthDiagnostics.log(MainActivity.this, "CF_AUTO_DISMISS_REQUEST",
+                                    "challengeWindow=" + cloudflareWindowForChallenge
+                                    + ", dialogExists=" + (cloudflareDialog != null)
+                                    + ", dialogShowing=" + dialogWasShowing
+                                    + ", resolved=" + cloudflareChallengeResolvedForReload
+                                    + ", currentUrl=" + view.getUrl());
                             if (cloudflareWindowForChallenge && cloudflareDialog != null
                                     && cloudflareDialog.isShowing()) {
                                 cloudflareDialog.dismiss();
+                                AuthDiagnostics.log(MainActivity.this, "CF_DIALOG_DISMISS_CALLED",
+                                        "dialogShowingBeforeDismiss=true");
                             }
                             deliverBrowserPage(view, view.getUrl(), html, callback, 0L);
                             return;
@@ -7810,7 +7854,16 @@ public class MainActivity extends Activity {
      * Cloudflare scripts and challenge frames remain enabled.
      */
     private void openCloudflareWindow() {
-        if (cloudflareDialog != null && cloudflareDialog.isShowing()) return;
+        AuthDiagnostics.log(this, "CF_OPEN_WINDOW_REQUEST",
+                "inProgress=" + cloudflareChallengeInProgress
+                + ", challengeWindow=" + cloudflareWindowForChallenge
+                + ", dialogExists=" + (cloudflareDialog != null)
+                + ", dialogShowing=" + (cloudflareDialog != null && cloudflareDialog.isShowing())
+                + ", url=" + (sessionWebView == null ? "null" : sessionWebView.getUrl()));
+        if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
+            AuthDiagnostics.log(this, "CF_OPEN_WINDOW_IGNORED", "reason=already_showing");
+            return;
+        }
         // The interactive Cloudflare window reuses the same WebView as catalogue,
         // profile and torrent-detail requests. Reparenting it while a request is
         // loading changes the main-frame URL and invalidates that request's callback.
@@ -8243,9 +8296,14 @@ public class MainActivity extends Activity {
             });
         });
         dialog.setOnDismissListener(d -> {
-            if (cloudflareDialog == dialog) cloudflareDialog = null;
             boolean wasChallengeWindow = challengeOnlyWindow;
             boolean challengeWasResolved = cloudflareChallengeResolvedForReload;
+            AuthDiagnostics.log(MainActivity.this, "CF_DIALOG_DISMISSED",
+                    "challengeWindow=" + wasChallengeWindow
+                    + ", resolved=" + challengeWasResolved
+                    + ", inProgress=" + cloudflareChallengeInProgress
+                    + ", url=" + web.getUrl());
+            if (cloudflareDialog == dialog) cloudflareDialog = null;
             cloudflareChallengeResolvedForReload = false;
             cloudflareWindowForChallenge = false;
             // The login dialog temporarily installs its own WebViewClient. Always
@@ -8285,6 +8343,8 @@ public class MainActivity extends Activity {
             }
         });
         dialog.show();
+        AuthDiagnostics.log(this, "CF_DIALOG_SHOWN",
+                "challengeWindow=" + challengeOnlyWindow + ", url=" + web.getUrl());
         // Keep the established compact dialog size in both login and challenge
         // modes. Fit the Cloudflare document inside the WebView instead of
         // enlarging the dialog to compensate for page scaling.
