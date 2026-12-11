@@ -175,6 +175,9 @@ public class MainActivity extends Activity {
     private String pendingCloudflareChallengeUrl = "";
     private boolean cloudflareWindowForChallenge = false;
     private boolean cloudflareChallengeResolvedForReload = false;
+    // A successful clearance can arrive before Kinozal renders the protected page.
+    // Reload the original URL once with the newly issued cookie, then keep polling.
+    private boolean cloudflareClearanceReloadIssued = false;
     private AlertDialog cloudflareDialog;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
@@ -4997,8 +5000,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams supportParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
         supportParams.topMargin = dp(8);
-        panel.addView(support, supportParams);        support.setOnClickListener(v -> openAboutLink(
-                "https://godonate.ru/@kinozal-tv", "Не удалось открыть страницу поддержки."));
+        panel.addView(support, supportParams);        support.setOnClickListener(v -> openAboutLink(                "https://godonate.ru/@kinozal-tv", "Не удалось открыть страницу поддержки."));
 
         LinearLayout authorsRow = new LinearLayout(this);
         authorsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -6170,6 +6172,9 @@ public class MainActivity extends Activity {
                         }
                         if (cloudflareChallengeInProgress || isCloudflareChallengeHtml(html)
                                 || isCloudflareChallengeContinuation(url, view.getUrl())) {
+                            if (!cloudflareChallengeInProgress) {
+                                cloudflareClearanceReloadIssued = false;
+                            }
                             cloudflareChallengeInProgress = true;
                             cloudflareWindowForChallenge = true;
                             pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
@@ -6218,6 +6223,11 @@ public class MainActivity extends Activity {
                     + ", finishing=" + isFinishing() + ", destroyed=" + isDestroyed());
             cloudflareChallengeInProgress = false;
             callback.onPage(null, "Проверка Cloudflare прервана: браузерная сессия закрыта.");
+            return;
+        }
+        if (!cloudflareChallengeInProgress) {
+            AuthDiagnostics.log(this, "CF_POLL_ABORTED",
+                    "attempt=" + attempt + ", reason=challenge_cancelled");
             return;
         }
         // A single WebView can be navigated by login/restore flows outside this
@@ -6327,13 +6337,18 @@ public class MainActivity extends Activity {
                         // rendered torrent rows plus catalogue text are the success signal.
                         boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
                         boolean catalogReady = patronsBlockReady;
+                        String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
+                        boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
+                        boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
+                        boolean challengeStillActive = state.optBoolean("challenge", false);
                         if (attempt == 0 || attempt % 5 == 0 || catalogReady
                                 || state.optBoolean("login", false)) {
                             AuthDiagnostics.log(MainActivity.this, "CF_POLL_STATE",
                                     "attempt=" + attempt
                                     + ", url=" + state.optString("url", "")
                                     + ", challenge=" + state.optBoolean("challenge", false)
-                                    + ", clearanceCookie=" + state.optBoolean("clearance", false)
+                                    + ", clearanceCookie=" + clearanceReady
+                                    + ", nativeClearanceCookie=" + nativeClearanceReady
                                     + ", turnstileToken=" + state.optBoolean("turnstileToken", false)
                                     + ", readyState=" + state.optString("ready", "")
                                     + ", catalogRows=" + catalogRows
@@ -6343,7 +6358,34 @@ public class MainActivity extends Activity {
                                     + ", successMarker=" + catalogReady
                                     + ", login=" + state.optBoolean("login", false));
                         }
-                         boolean actualCatalogReady = catalogReady;
+                        // Turnstile can set cf_clearance before Kinozal has rendered browse.php.
+                        // In that case persist the native (including HttpOnly) cookie and reload
+                        // the original protected URL exactly once; the next poll waits for real rows.
+                        if (clearanceReady && !challengeStillActive
+                                && !state.optBoolean("login", false) && !catalogReady
+                                && !cloudflareClearanceReloadIssued) {
+                            String protectedUrl = pendingCloudflareChallengeUrl;
+                            if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
+                                protectedUrl = activeBrowserRequestUrl;
+                            }
+                            if (nativeCookieSnapshot != null && !nativeCookieSnapshot.trim().isEmpty()) {
+                                CookieManager.getInstance().flush();
+                                client.saveBrowserCookies(nativeCookieSnapshot);
+                                client.importBrowserCookies(nativeCookieSnapshot);
+                            }
+                            if (protectedUrl != null && !protectedUrl.trim().isEmpty()) {
+                                cloudflareClearanceReloadIssued = true;
+                                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CLEARANCE_RELOAD",
+                                        "target=" + protectedUrl + ", nativeCookie=" + nativeClearanceReady);
+                                view.loadUrl(protectedUrl);
+                                final String retryProtectedUrl = protectedUrl;
+                                browserHandler.postDelayed(() ->
+                                        waitForCloudflarePage(view, retryProtectedUrl, callback,
+                                                startedAt, attempt + 1), 1200L);
+                                return;
+                            }
+                        }
+                        boolean actualCatalogReady = catalogReady;
                          // Automatic completion requires the agreed pay.php marker
                          // in the rendered Kinozal DOM; generic page readiness is not enough.
                          if (catalogReady) {
@@ -6731,9 +6773,11 @@ public class MainActivity extends Activity {
         if (view == null || url == null || activeBrowserRequestUrl == null
                 || activeBrowserRequestUrl.isEmpty()) return false;
         String current = view.getUrl();
-        if (current == null || !url.equals(current)) return false;
-        Uri actual = Uri.parse(url);
+        if (current == null) return false;
+        Uri reported = Uri.parse(url);
+        Uri actual = Uri.parse(current);
         Uri expected = Uri.parse(activeBrowserRequestUrl);
+        if (!sameCloudflareDocument(reported, actual)) return false;
         String actualHost = actual.getHost();
         String expectedHost = expected.getHost();
         if (actualHost == null || expectedHost == null
@@ -6744,10 +6788,27 @@ public class MainActivity extends Activity {
         if (actualPath.equals(expectedPath)
                 && (java.util.Objects.equals(actual.getQuery(), expected.getQuery())
                     || isCloudflareOnlyQueryChange(expected, actual))) return true;
-        if (isCloudflareChallengeContinuation(activeBrowserRequestUrl, url)) return true;
+        if (isCloudflareChallengeContinuation(activeBrowserRequestUrl, current)) return true;
         String path = actualPath.toLowerCase(java.util.Locale.ROOT);
         if (path.matches(".*/(browse|browser)\\.php")) return true;
         return path.matches(".*/(login|takelogin)\\.php");
+    }
+
+    private boolean sameCloudflareDocument(Uri left, Uri right) {
+        if (left == null || right == null) return false;
+        if (!java.util.Objects.equals(left.getScheme(), right.getScheme())
+                || left.getHost() == null || right.getHost() == null
+                || !left.getHost().equalsIgnoreCase(right.getHost())) return false;
+        String leftPath = left.getPath() == null ? "/" : left.getPath();
+        String rightPath = right.getPath() == null ? "/" : right.getPath();
+        return leftPath.equals(rightPath)
+                && (java.util.Objects.equals(left.getQuery(), right.getQuery())
+                    || isCloudflareOnlyQueryChange(left, right)
+                    || isCloudflareOnlyQueryChange(right, left));
+    }
+
+    private boolean hasCloudflareClearanceCookie(String cookies) {
+        return cookies != null && cookies.matches("(?is).*\\bcf_clearance=[^;\\s]+.*");
     }
 
     private boolean isCloudflareOnlyQueryChange(Uri expected, Uri actual) {
@@ -8340,12 +8401,37 @@ public class MainActivity extends Activity {
                 final String reloadTitle = currentTitle == null || currentTitle.trim().isEmpty()
                         ? "Все раздачи" : currentTitle;
                 if (!challengeWasResolved) {
-                    cloudflareChallengeInProgress = false;
-                    client.getCloudflareChallengeController().onChallengeDismissed();
-                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                            "resolved=false, cancelled=true, path=" + reloadPath);
-                    pendingCloudflareChallengeUrl = "";
-                    if (status != null) status.setText("Проверка Cloudflare отменена. Нажмите «Обновить» после повторного открытия.");
+                    String cookiesAfterClose = CookieManager.getInstance().getCookie(client.getMirror());
+                    boolean clearanceAfterClose = hasCloudflareClearanceCookie(cookiesAfterClose);
+                    if (clearanceAfterClose && pendingBrowserCallback != null) {
+                        // The user may close the TV dialog immediately after solving Turnstile,
+                        // before the next DOM poll. Keep the hidden WebView poll alive and let
+                        // it reload the protected page with the newly issued cookie.
+                        cloudflareChallengeInProgress = true;
+                        cloudflareWindowForChallenge = false;
+                        try {
+                            CookieManager.getInstance().flush();
+                            client.saveBrowserCookies(cookiesAfterClose);
+                            client.importBrowserCookies(cookiesAfterClose);
+                        } catch (Exception ignored) { }
+                        AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_MANUAL_CLOSE_WITH_CLEARANCE",
+                                "path=" + reloadPath + ", cookieCount=" + cookiesAfterClose.split(";").length);
+                    } else {
+                        cloudflareChallengeInProgress = false;
+                        client.getCloudflareChallengeController().onChallengeDismissed();
+                        AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
+                                "resolved=false, cancelled=true, path=" + reloadPath);
+                        pendingCloudflareChallengeUrl = "";
+                        BrowserPageCallback cancelledCallback = pendingBrowserCallback;
+                        pendingBrowserCallback = null;
+                        browserRequestInFlight = false;
+                        browserResponseProcessing = false;
+                        if (cancelledCallback != null) {
+                            cancelledCallback.onPage(null, "Проверка Cloudflare отменена пользователем.");
+                        }
+                        runNextBrowserRequest();
+                        if (status != null) status.setText("Проверка Cloudflare отменена. Нажмите «Обновить» после повторного открытия.");
+                    }
                 } else {
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
                             "resolved=true, path=" + reloadPath + ", title=" + reloadTitle);
@@ -9997,8 +10083,7 @@ public class MainActivity extends Activity {
     }
 
     private void prefetchInfoHash(TorrentDetails data) {
-        requestInfoHash(data, null);
-    }
+        requestInfoHash(data, null);    }
 
     private void requestInfoHash(TorrentDetails data,
             java.util.function.Consumer<String> callback) {
