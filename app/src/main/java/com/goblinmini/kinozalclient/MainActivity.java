@@ -6268,7 +6268,9 @@ public class MainActivity extends Activity {
             callback.onPage(null, lastBrowserError);
             return;
         }
-        if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
+        // The screen recording shows Kinozal can finish its interactive challenge after ~115 seconds.
+        // Keep the WebView challenge alive long enough to observe the successful redirect/page render.
+        if (android.os.SystemClock.elapsedRealtime() - startedAt > 180000L) {
             AuthDiagnostics.log(this, "CF_POLL_TIMEOUT",
                     "attempt=" + attempt + ", elapsedMs="
                     + (android.os.SystemClock.elapsedRealtime() - startedAt)
