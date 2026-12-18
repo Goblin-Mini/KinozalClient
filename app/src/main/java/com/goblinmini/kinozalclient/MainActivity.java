@@ -644,7 +644,7 @@ public class MainActivity extends Activity {
                 startInitialCatalogWhenReady();
             }
             scheduleAutomaticUpdateCheck();
-            browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 700L);
+
         }
     }
 
@@ -713,6 +713,9 @@ public class MainActivity extends Activity {
                 AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_PREEMPTED_WEBVIEW_REQUEST",
                         "challengeUrl=" + url);
             }
+            // A confirmed native challenge must be visible immediately. Do not
+            // try to solve it in the 1x1 hidden WebView: Turnstile needs the TV cursor
+            // and several hidden/background attempts can consume the challenge token.
             fetchBrowserPage(url, null, html -> {
                 if (html == null || html.isEmpty()) {
                     AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_FAILED",
@@ -724,23 +727,11 @@ public class MainActivity extends Activity {
                 AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_PAGE_RECEIVED",
                         "url=" + url + ", htmlChars=" + html.length());
             });
-            // If the invisible WebView receives an interactive Turnstile page,
-            // expose that same WebView in the TV-friendly challenge window.
-            // First allow the invisible WebView to finish a managed challenge.
-            // Show an interactive window only if no clearance was issued after 15 seconds.
-            final String challengeCookieOrigin = cloudflareCookieOrigin(url);
-            final String clearanceBefore = getCloudflareClearanceCookie(challengeCookieOrigin);
             browserHandler.postDelayed(() -> {
-                if (isFinishing() || isDestroyed() || !cloudflareChallengeInProgress) return;
-                String clearanceAfter = getCloudflareClearanceCookie(challengeCookieOrigin);
-                if (!clearanceAfter.isEmpty() && !clearanceAfter.equals(clearanceBefore)) {
-                    AuthDiagnostics.log(MainActivity.this, "CF_BACKGROUND_CLEARANCE_OBTAINED",
-                            "source=native_challenge_webview, windowSuppressed=true");
-                    flushCloudflareCookiesAndRetry();
-                    return;
+                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
+                    openCloudflareWindow();
                 }
-                openCloudflareWindow();
-            }, 15000L);
+            }, 250L);
         });
     }
 
@@ -790,7 +781,6 @@ public class MainActivity extends Activity {
             pendingCloudflareChallengeUrl = "";
             client.getCloudflareChallengeController().onChallengeFinished();
             if (cloudflareDialog != null && cloudflareDialog.isShowing()) cloudflareDialog.dismiss();
-            browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 1000L);
         });
     }
 
@@ -6415,22 +6405,9 @@ public class MainActivity extends Activity {
                             pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
-                            // The request WebView is normally kept at 1x1 and invisible.
-                            // Show the same WebView in the interactive challenge window;
-                            // otherwise Turnstile cannot be completed by the user.
-                            // Let the hidden WebView execute managed/Turnstile first.
-                            final String clearanceBefore = getCloudflareClearanceCookie(client.getMirror() + "/");
-                            browserHandler.postDelayed(() -> {
-                                if (isFinishing() || isDestroyed() || !cloudflareChallengeInProgress) return;
-                                String clearanceAfter = getCloudflareClearanceCookie(client.getMirror() + "/");
-                                if (!clearanceAfter.isEmpty() && !clearanceAfter.equals(clearanceBefore)) {
-                                    AuthDiagnostics.log(MainActivity.this, "CF_BACKGROUND_CLEARANCE_OBTAINED",
-                                            "source=webview_navigation, windowSuppressed=true");
-                                    flushCloudflareCookiesAndRetry();
-                                    return;
-                                }
-                                openCloudflareWindow();
-                            }, 15000L);
+                            // Show the actual challenge page immediately. Do not spend
+                            // 15 seconds running Turnstile in an invisible 1x1 WebView.
+                            openCloudflareWindow();
                             waitForCloudflarePage(view, view.getUrl() == null ? url : view.getUrl(), cb,
                                     android.os.SystemClock.elapsedRealtime(), 0);
                             return;
@@ -11085,7 +11062,7 @@ public class MainActivity extends Activity {
         if (durationKnown && awayMs >= 5L * 60L * 1000L) {
             browserHandler.postDelayed(this::validateSessionAfterResume, 1200L);
         }
-        browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 1800L);
+        // Cloudflare clearance is renewed on the first real site request after expiry.
     }
 
     private void validateSessionAfterResume() {
