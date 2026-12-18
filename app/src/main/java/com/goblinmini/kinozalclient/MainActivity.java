@@ -800,10 +800,14 @@ public class MainActivity extends Activity {
     private void flushCloudflareCookiesAndRetry() {
         final String cookieOrigin = cloudflareCookieOrigin(pendingCloudflareChallengeUrl);
         persistCloudflareCookies(cookieOrigin, () -> {
-            if (cloudflareDialog != null && cloudflareDialog.isShowing()) cloudflareDialog.dismiss();
             markCloudflareClearanceSuccessful(cookieOrigin);
+            cloudflareChallengeResolvedForReload = true;
+            cloudflareChallengeInProgress = false;
+            cloudflareWindowForChallenge = false;
             pendingCloudflareChallengeUrl = "";
             client.getCloudflareChallengeController().onChallengeFinished();
+            if (cloudflareDialog != null && cloudflareDialog.isShowing()) cloudflareDialog.dismiss();
+            browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 1000L);
         });
     }
 
