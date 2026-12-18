@@ -649,8 +649,6 @@ public class MainActivity extends Activity {
      */
     private void onNativeCloudflareChallenge(String url, int statusCode, String cfRay) {
         final long challengeGeneration = client.getCloudflareChallengeController().getChallengeGeneration();
-        final long challengeGeneration =
-                client.getCloudflareChallengeController().getChallengeGeneration();
         AuthDiagnostics.log(this, "CF_NATIVE_CALLBACK_RECEIVED",
                 "generation=" + challengeGeneration + ", status=" + statusCode
                 + ", dialogShowing=" + (cloudflareDialog != null && cloudflareDialog.isShowing())
@@ -671,13 +669,12 @@ public class MainActivity extends Activity {
             // A native HTTP challenge is already confirmed here. Mark it before
             // starting the browser navigation so the challenge UI is never mistaken
             // for an ordinary profile visit or left running invisibly.
-            if (cloudflareChallengeInProgress && cloudflareDialog != null
-                    && cloudflareDialog.isShowing()) {
+            if (cloudflareChallengeInProgress) {
                 AuthDiagnostics.log(this, "CLOUDFLARE_DUPLICATE_CHALLENGE_SUPPRESSED",
                         "challenge window already visible; url=" + url);
                 return;
             }
-            cloudflareUiGeneration = challengeGeneration;
+            cloudflareUiGeneration++;
             cloudflareChallengeInProgress = true;
             cloudflareWindowForChallenge = true;
             pendingCloudflareChallengeUrl = url;
@@ -6129,6 +6126,10 @@ public class MainActivity extends Activity {
                         // Mark the challenge before onPageFinished. Cloudflare may redirect
                         // the challenged catalogue request to login.php?m=5&__cf_chl_rt_tk=...
                         // before the DOM callback has a chance to identify the challenge.
+                        if (!cloudflareChallengeInProgress) {
+                            cloudflareUiGeneration++;
+                            cloudflareClearanceReloadIssued = false;
+                        }
                         cloudflareChallengeInProgress = true;
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
                                 "allowing WebView challenge document; url=" + request.getUrl());
@@ -6176,6 +6177,7 @@ public class MainActivity extends Activity {
                         if (cloudflareChallengeInProgress || isCloudflareChallengeHtml(html)
                                 || isCloudflareChallengeContinuation(url, view.getUrl())) {
                             if (!cloudflareChallengeInProgress) {
+                                cloudflareUiGeneration++;
                                 cloudflareClearanceReloadIssued = false;
                             }
                             cloudflareChallengeInProgress = true;
@@ -6221,7 +6223,7 @@ public class MainActivity extends Activity {
     private void waitForCloudflarePage(WebView view, String requestedUrl,
             BrowserPageCallback callback, long startedAt, int attempt) {
         final long pollGeneration = cloudflareUiGeneration;
-        if (pollGeneration == 0L || pollGeneration != client.getCloudflareChallengeController().getChallengeGeneration()) return;
+        if (pollGeneration == 0L || pollGeneration != cloudflareUiGeneration) return;
         if (view != sessionWebView || isFinishing() || isDestroyed()) {
             AuthDiagnostics.log(this, "CF_POLL_ABORTED",
                     "attempt=" + attempt + ", sameWebView=" + (view == sessionWebView)
@@ -6288,8 +6290,7 @@ public class MainActivity extends Activity {
             return;
         }
         browserHandler.postDelayed(() -> {
-            if (!cloudflareChallengeInProgress || pollGeneration != cloudflareUiGeneration
-                    || pollGeneration != client.getCloudflareChallengeController().getChallengeGeneration()) return;
+            if (!cloudflareChallengeInProgress || pollGeneration != cloudflareUiGeneration) return;
             view.evaluateJavascript(
                 "(function(){var h=document.documentElement?document.documentElement.outerHTML:'';"
                 + "var t=(document.title||'')+' '+(document.body?document.body.innerText:'');"
@@ -6317,7 +6318,7 @@ public class MainActivity extends Activity {
                 + "var title=(document.title||'').trim();"
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
                 + "var sitePageReady=catalogText.length>80&&title.length>0&&!c&&!login&&!pageError;"
-                + "var kinozalBrowseReady=patronsBlock||browserPage||sitePageReady||(catalogRows>0&&catalogLooksReady);"
+                + "var kinozalBrowseReady=patronsBlock||(catalogRows>0&&catalogLooksReady);"
                 + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,sitePageReady:sitePageReady,pageError:pageError,patronsBlock:patronsBlock,browserPage:browserPage,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
@@ -6347,8 +6348,12 @@ public class MainActivity extends Activity {
                         // Kinozal may serve the catalogue on a redirected URL. The actual
                         // rendered torrent rows plus catalogue text are the success signal.
                         boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
-                        boolean catalogReady = patronsBlockReady;
-                        String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
+                        boolean browseDomReady = patronsBlockReady
+                                || (catalogRows > 0 && state.optBoolean("catalogLooksReady", false));
+                        boolean siteDomReady = state.optBoolean("sitePageReady", false)
+                                && !state.optBoolean("browserPage", false);
+                        boolean catalogReady = catalogExpected ? browseDomReady : siteDomReady;
+                        String nativeCookieSnapshot = CookieManager.getInstance().getCookie(requestedUrl);
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
                         boolean challengeStillActive = state.optBoolean("challenge", false);
@@ -6491,8 +6496,7 @@ public class MainActivity extends Activity {
                                     + ", dialogShowing=" + dialogWasShowing
                                     + ", resolved=" + cloudflareChallengeResolvedForReload
                                     + ", currentUrl=" + view.getUrl());
-                            if (pollGeneration != cloudflareUiGeneration
-                                    || pollGeneration != client.getCloudflareChallengeController().getChallengeGeneration()) {
+                            if (pollGeneration != cloudflareUiGeneration) {
                                 AuthDiagnostics.log(MainActivity.this, "CF_AUTO_CLOSE_REJECTED", "reason=stale_generation");
                                 return;
                             }
