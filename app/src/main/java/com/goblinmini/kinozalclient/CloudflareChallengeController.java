@@ -41,11 +41,20 @@ public final class CloudflareChallengeController {
     }
 
     private void dispatchPending() {
-        Listener current = listener;
-        String url = pendingUrl;
-        if (current == null || url == null) return;
-        pendingUrl = null;
-        current.onCloudflareChallenge(url, pendingStatus, pendingRay);
+        Listener current;
+        String url;
+        int status;
+        String ray;
+        synchronized (this) {
+            current = listener;
+            url = pendingUrl;
+            if (current == null || url == null) return;
+            status = pendingStatus;
+            ray = pendingRay;
+            pendingUrl = null;
+        }
+        // Invoke UI code outside the controller monitor.
+        current.onCloudflareChallenge(url, status, ray);
     }
 
     public boolean isInProgress() {
