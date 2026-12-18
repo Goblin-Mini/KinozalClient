@@ -174,6 +174,7 @@ public class MainActivity extends Activity {
     // Original protected URL that must remain visible while the user completes a Cloudflare check.
     private String pendingCloudflareChallengeUrl = "";
     private boolean cloudflareWindowForChallenge = false;
+    private boolean cloudflareChallengeFromNative = false;
     private boolean cloudflareChallengeResolvedForReload = false;
     // A successful clearance can arrive before Kinozal renders the protected page.
     // Reload the original URL once with the newly issued cookie, then keep polling.
@@ -682,6 +683,7 @@ public class MainActivity extends Activity {
                 return;
             }
             cloudflareChallengeInProgress = true;
+            cloudflareChallengeFromNative = true;
             cloudflareWindowForChallenge = true;
             pendingCloudflareChallengeUrl = url;
             rememberCloudflareHost(url);
@@ -775,12 +777,13 @@ public class MainActivity extends Activity {
         final String cookieOrigin = cloudflareCookieOrigin(pendingCloudflareChallengeUrl);
         persistCloudflareCookies(cookieOrigin, () -> {
             markCloudflareClearanceSuccessful(cookieOrigin);
-            cloudflareChallengeResolvedForReload = true;
-            cloudflareChallengeInProgress = false;
-            cloudflareWindowForChallenge = false;
-            pendingCloudflareChallengeUrl = "";
+            // Cookie issuance alone is not enough to close the dialog. Keep the
+            // challenge page visible until waitForCloudflarePage reloads the exact
+            // protected URL and confirms that the requested site content is ready.
             client.getCloudflareChallengeController().onChallengeFinished();
-            if (cloudflareDialog != null && cloudflareDialog.isShowing()) cloudflareDialog.dismiss();
+            AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_SAVED_WAITING_FOR_PAGE",
+                    "host=" + Uri.parse(cookieOrigin).getHost()
+                    + ", challengeWindowVisible=" + (cloudflareDialog != null && cloudflareDialog.isShowing()));
         });
     }
 
@@ -6399,6 +6402,7 @@ public class MainActivity extends Activity {
                                 || isCloudflareChallengeContinuation(url, view.getUrl())) {
                             if (!cloudflareChallengeInProgress) {
                                 cloudflareClearanceReloadIssued = false;
+                                cloudflareChallengeFromNative = false;
                             }
                             cloudflareChallengeInProgress = true;
                             cloudflareWindowForChallenge = true;
@@ -8677,15 +8681,25 @@ public class MainActivity extends Activity {
                         if (isFinishing() || isDestroyed()) return;
                         load(reloadPath, reloadTitle);
                     }, 650L);
-                } else {
+                } else if (cloudflareChallengeFromNative) {
+                    // Native feed requests do not render the catalogue through this
+                    // WebView callback. Reload the selected section once after clearance.
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                            "resolved=true, path=" + reloadPath + ", title=" + reloadTitle);
+                            "resolved=true, source=native, path=" + reloadPath + ", title=" + reloadTitle);
                     browserHandler.postDelayed(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         pendingCloudflareChallengeUrl = "";
                         load(reloadPath, reloadTitle);
                     }, 700L);
+                } else {
+                    // WebView-originated requests already deliver the reloaded protected
+                    // page to their original callback; reloading here would start a second
+                    // catalogue request and could trigger another Cloudflare challenge.
+                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
+                            "resolved=true, source=webview_callback, reload=not_needed");
+                    pendingCloudflareChallengeUrl = "";
                 }
+                cloudflareChallengeFromNative = false;
             }
             // If the user closes the first-launch authorization window without
             // completing it, don't leave the application on an empty screen.
