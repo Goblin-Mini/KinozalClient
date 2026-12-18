@@ -803,7 +803,7 @@ public class MainActivity extends Activity {
                 String header = manager.getCookie(cookieUrl);
                 if (header != null && !header.trim().isEmpty()) {
                     client.saveBrowserCookies(header);
-                    client.importBrowserCookies(header, url);
+                    client.importBrowserCookies(header, cookieUrl);
                 }
                 AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_FLUSHED",
                         "browserCookieCount=" + (header == null ? 0 : header.split(";").length));
@@ -924,10 +924,10 @@ public class MainActivity extends Activity {
                     String header = manager.getCookie(url);
                     if (header != null && !header.trim().isEmpty()) {
                         client.saveBrowserCookies(header);
-                        client.importBrowserCookies(header);
+                        client.importBrowserCookies(header, url);
                     }
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                             .putLong(cloudflareSuccessKey(url), System.currentTimeMillis()).apply();
+                            .putLong(cloudflareSuccessKey(url), System.currentTimeMillis()).apply();
                     AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_SUCCESS",
                             "host=" + Uri.parse(url).getHost()
                             + ", clearancePresent=" + !getCloudflareClearanceCookie(url).isEmpty());
@@ -8224,7 +8224,7 @@ public class MainActivity extends Activity {
                 allowedHosts.add(selectedHost);
                 allowedHosts.add("www." + selectedHost);
             }
-            if (challengeOnlyWindow && pendingCloudflareChallengeUrl != null
+            if (cloudflareWindowForChallenge && pendingCloudflareChallengeUrl != null
                     && !pendingCloudflareChallengeUrl.isEmpty()) {
                 String challengeHost = Uri.parse(pendingCloudflareChallengeUrl).getHost();
                 if (challengeHost != null) allowedHosts.add(challengeHost.toLowerCase(java.util.Locale.ROOT));
