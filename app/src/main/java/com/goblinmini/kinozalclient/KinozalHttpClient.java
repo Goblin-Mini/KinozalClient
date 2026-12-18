@@ -217,10 +217,9 @@ public final class KinozalHttpClient {
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             } catch (Exception failure) {
-                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    cloudflareChallengeController.report(baseUrl + "/", 403, null);
-                    if (cloudflareChallengeController.awaitClearance(180000L)) continue;
-                }
+                // A generic 403/503 is not logout and is not a challenge.
+                // Only explicit cf-mitigated: challenge or recognized challenge
+                // markup is allowed to start the clearance flow.
                 throw failure;
             }
         }
@@ -325,10 +324,9 @@ public final class KinozalHttpClient {
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             } catch (Exception failure) {
-                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    cloudflareChallengeController.report(target, 403, null);
-                    if (cloudflareChallengeController.awaitClearance(180000L)) continue;
-                }
+                // A generic 403/503 is not logout and is not a challenge.
+                // Only explicit cf-mitigated: challenge or recognized challenge
+                // markup is allowed to start the clearance flow.
                 throw failure;
             }
         }
@@ -406,10 +404,9 @@ public final class KinozalHttpClient {
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             } catch (Exception failure) {
-                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    cloudflareChallengeController.report(target, 403, null);
-                    if (cloudflareChallengeController.awaitClearance(180000L)) continue;
-                }
+                // A generic 403/503 is not logout and is not a challenge.
+                // Only explicit cf-mitigated: challenge or recognized challenge
+                // markup is allowed to start the clearance flow.
                 throw failure;
             }
         }
@@ -539,6 +536,13 @@ public final class KinozalHttpClient {
                 && (cloudflareServer || statusCode == 200 || statusCode == 403 || statusCode == 503));
         if (!detected) return false;
 
+        String sentClearanceForLog = cookieValue(sentCookieHeader, "cf_clearance");
+        android.util.Log.w("KinozalCloudflare", "challenge_response at="
+                + System.currentTimeMillis() + " url=" + safeHost(url) + safePath(url)
+                + " status=" + statusCode + " cf_mitigated="
+                + (mitigated == null ? "none" : mitigated)
+                + " sent_cf_clearance=" + cookieFingerprint(sentClearanceForLog));
+
         // A request may have left with an older clearance while another WebView
         // request already completed the challenge. Retry that stale response once
         // with the current browser cookie instead of starting another challenge.
@@ -579,6 +583,13 @@ public final class KinozalHttpClient {
 
     private static String safeHost(String url) {
         try { return URI.create(url).getHost(); } catch (Exception ignored) { return "unknown"; }
+    }
+
+    private static String safePath(String url) {
+        try {
+            String path = URI.create(url).getPath();
+            return path == null || path.isEmpty() ? "/" : path;
+        } catch (Exception ignored) { return "/"; }
     }
 
     /** Log only a one-way fingerprint; never write bearer cookie values to logs. */
