@@ -18,6 +18,8 @@ public final class CloudflareChallengeController {
     private volatile String pendingRay;
     private volatile boolean lastChallengeSucceeded = false;
     private volatile long challengeGeneration = 0L;
+    // Stagger native retries after clearance so parallel feeds do not hit Kinozal at once.
+    private long nextRetryPermitElapsedMs = 0L;
 
     public void setListener(Listener value) {
         listener = value;
@@ -79,17 +81,40 @@ public final class CloudflareChallengeController {
      */
     public synchronized boolean awaitClearance(long timeoutMs) {
         long deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs;
-        while (active.get()) {
-            long remaining = deadline - android.os.SystemClock.elapsedRealtime();
-            if (remaining <= 0) return false;
-            try {
-                wait(remaining);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return false;
+        while (true) {
+            while (active.get()) {
+                long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+                if (remaining <= 0) return false;
+                try {
+                    wait(remaining);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
             }
+            if (!lastChallengeSucceeded) return false;
+
+            // Every blocked native request receives its own short retry slot.
+            // If another request triggers a fresh challenge while this caller waits,
+            // rejoin that generation instead of retrying with an obsolete clearance.
+            long now = android.os.SystemClock.elapsedRealtime();
+            long retryAt = Math.max(now, nextRetryPermitElapsedMs);
+            nextRetryPermitElapsedMs = retryAt + 650L;
+            while (now < retryAt) {
+                long remaining = deadline - now;
+                if (remaining <= 0) return false;
+                try {
+                    wait(Math.min(retryAt - now, remaining));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+                now = android.os.SystemClock.elapsedRealtime();
+                if (active.get()) break;
+            }
+            if (active.get()) continue;
+            if (now >= retryAt) return true;
         }
-        return lastChallengeSucceeded;
     }
 
     /** Release waiting requests without retrying when the challenge UI failed. */
