@@ -6307,7 +6307,7 @@ public class MainActivity extends Activity {
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
                 + "var realTorrentLinks=document.querySelectorAll('a[href*=\\\"details.php\\"]').length;"
                 + "var kinozalBrowseReady=!c&&!login&&!pageError&&(patronsBlock||(realTorrentLinks>0&&catalogLooksReady));"
-                + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,sitePageReady:sitePageReady,pageError:pageError,patronsBlock:patronsBlock,browserPage:browserPage,kinozalBrowseReady:kinozalBrowseReady});})()",
+                + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,pageError:pageError,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
