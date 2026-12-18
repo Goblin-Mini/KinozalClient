@@ -43,6 +43,16 @@ final class BrowserFeedFetcher {
     // another worker's override while its page is still loading.
     static synchronized Result fetch(Context context, String url, String userAgent, Integer localProxyPort,
             long timeoutMs) throws Exception {
+        return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs, 0);
+    }
+
+    private static Result fetchInternal(Context context, String url, String userAgent,
+            Integer localProxyPort, long timeoutMs, int challengeRetry) throws Exception {
+        CloudflareChallengeController coordinator =
+                KinozalHttpClient.getSharedCloudflareChallengeController();
+        if (coordinator.isInProgress() && !coordinator.awaitClearance(Math.max(timeoutMs, 180000L))) {
+            throw new java.io.IOException("Ожидание общей проверки Cloudflare завершилось без результата");
+        }
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Result> result = new AtomicReference<>();
         final AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -89,7 +99,15 @@ final class BrowserFeedFetcher {
                                     || text.contains("enable javascript and cookies")
                                     || text.contains("checking your browser")
                                     || text.contains("attention required");
-                            if (!html.isEmpty() && !challenge) {
+                            if (challenge) {
+                                // Transfer this challenge to the single visible Activity WebView.
+                                finished[0] = true;
+                                coordinator.report(finalUrl.get(),
+                                        httpStatus.get() < 0 ? 403 : httpStatus.get(), null);
+                                failure.set(new CloudflareChallengeDetectedException());
+                                cleanup.run();
+                                done.countDown();
+                            } else if (!html.isEmpty()) {
                                 finished[0] = true;
                                 cookies.flush();
                                 result.set(new Result(html, cookies.getCookie(url), httpStatus.get(),
@@ -178,8 +196,21 @@ final class BrowserFeedFetcher {
         }
         // ProxyController is process-wide. Keep the shared app proxy override;
         // clearing it here would silently disable proxy for the visible session.
+        if (failure.get() instanceof CloudflareChallengeDetectedException) {
+            if (challengeRetry >= 1
+                    || !coordinator.awaitClearance(Math.max(timeoutMs, 180000L))) {
+                throw new java.io.IOException("Cloudflare требует проверки в видимом окне; проверка не завершена");
+            }
+            return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs, challengeRetry + 1);
+        }
         if (failure.get() != null) throw new Exception(failure.get());
         if (result.get() == null) throw new java.io.IOException("Фоновый WebView не вернул страницу");
         return result.get();
+    }
+
+    private static final class CloudflareChallengeDetectedException extends Exception {
+        CloudflareChallengeDetectedException() {
+            super("Cloudflare challenge handed off to the visible Activity");
+        }
     }
 }

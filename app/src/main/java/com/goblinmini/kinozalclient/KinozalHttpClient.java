@@ -41,8 +41,13 @@ public final class KinozalHttpClient {
     private String baseUrl;
     private volatile String userAgent;
     private volatile java.net.Proxy networkProxy = java.net.Proxy.NO_PROXY;
-    private final CloudflareChallengeController cloudflareChallengeController =
+    // One process-wide coordinator shared by Activity, native clients and workers.
+    private static final CloudflareChallengeController CLOUDFLARE_CHALLENGE_CONTROLLER =
             new CloudflareChallengeController();
+    private static final java.util.concurrent.Semaphore CLOUDFLARE_RETRY_LANE =
+            new java.util.concurrent.Semaphore(1, true);
+    private static final java.util.concurrent.atomic.AtomicLong LAST_CLOUDFLARE_RETRY_AT =
+            new java.util.concurrent.atomic.AtomicLong(0L);
 
     public KinozalHttpClient(Context context, String mirror) {
         this.context = context.getApplicationContext();
@@ -74,11 +79,15 @@ public final class KinozalHttpClient {
 
     /** Register the UI callback for native HTTP Cloudflare challenges. */
     public void setCloudflareChallengeListener(CloudflareChallengeController.Listener listener) {
-        cloudflareChallengeController.setListener(listener);
+        CLOUDFLARE_CHALLENGE_CONTROLLER.setListener(listener);
     }
 
     public CloudflareChallengeController getCloudflareChallengeController() {
-        return cloudflareChallengeController;
+        return CLOUDFLARE_CHALLENGE_CONTROLLER;
+    }
+
+    static CloudflareChallengeController getSharedCloudflareChallengeController() {
+        return CLOUDFLARE_CHALLENGE_CONTROLLER;
     }
 
     /** Route native HTTP requests through the app-owned local SOCKS5 bridge. */
@@ -216,7 +225,7 @@ public final class KinozalHttpClient {
                 if (attempt >= 2 || !awaitSharedClearance()) throw challenge;
             } catch (Exception failure) {
                 if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    cloudflareChallengeController.report(baseUrl + "/", 403, null);
+                    CLOUDFLARE_CHALLENGE_CONTROLLER.report(baseUrl + "/", 403, null);
                     if (awaitSharedClearance()) continue;
                 }
                 throw failure;
@@ -229,23 +238,18 @@ public final class KinozalHttpClient {
      * retries so concurrent failures cannot stampede Kinozal immediately after
      * a single clearance cookie is issued.
      */
-    private final java.util.concurrent.Semaphore cloudflareRetryLane =
-            new java.util.concurrent.Semaphore(1, true);
-    private final java.util.concurrent.atomic.AtomicLong lastCloudflareRetryAt =
-            new java.util.concurrent.atomic.AtomicLong(0L);
-
-    private boolean awaitSharedClearance() throws InterruptedException {
-        if (!cloudflareChallengeController.awaitClearance(180000L)) return false;
-        cloudflareRetryLane.acquire();
+private boolean awaitSharedClearance() throws InterruptedException {
+        if (!CLOUDFLARE_CHALLENGE_CONTROLLER.awaitClearance(180000L)) return false;
+        CLOUDFLARE_RETRY_LANE.acquire();
         try {
             long now = android.os.SystemClock.elapsedRealtime();
-            long previous = lastCloudflareRetryAt.get();
+            long previous = LAST_CLOUDFLARE_RETRY_AT.get();
             long delay = Math.max(0L, 350L - (now - previous));
             if (delay > 0L) Thread.sleep(delay);
-            lastCloudflareRetryAt.set(android.os.SystemClock.elapsedRealtime());
+            LAST_CLOUDFLARE_RETRY_AT.set(android.os.SystemClock.elapsedRealtime());
             return true;
         } finally {
-            cloudflareRetryLane.release();
+            CLOUDFLARE_RETRY_LANE.release();
         }
     }
 
@@ -347,7 +351,7 @@ public final class KinozalHttpClient {
                 if (attempt >= 2 || !awaitSharedClearance()) throw challenge;
             } catch (Exception failure) {
                 if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    cloudflareChallengeController.report(target, 403, null);
+                    CLOUDFLARE_CHALLENGE_CONTROLLER.report(target, 403, null);
                     if (awaitSharedClearance()) continue;
                 }
                 throw failure;
@@ -426,7 +430,7 @@ public final class KinozalHttpClient {
                 if (attempt >= 2 || !awaitSharedClearance()) throw challenge;
             } catch (Exception failure) {
                 if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    cloudflareChallengeController.report(target, 403, null);
+                    CLOUDFLARE_CHALLENGE_CONTROLLER.report(target, 403, null);
                     if (awaitSharedClearance()) continue;
                 }
                 throw failure;
@@ -556,7 +560,7 @@ public final class KinozalHttpClient {
         boolean detected = explicitChallenge || (challengeMarkup
                 && (cloudflareServer || statusCode == 200 || statusCode == 403 || statusCode == 503));
         if (!detected) return false;
-        cloudflareChallengeController.report(url, statusCode, ray);
+        CLOUDFLARE_CHALLENGE_CONTROLLER.report(url, statusCode, ray);
         return true;
     }
 

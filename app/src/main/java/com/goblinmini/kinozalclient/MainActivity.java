@@ -6450,7 +6450,7 @@ public class MainActivity extends Activity {
                                 final String retryProtectedUrl = protectedUrl;
                                 AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_PROTECTED_URL",
                                         "from=" + view.getUrl() + ", target=" + retryProtectedUrl);
-                                client.getCloudflareChallengeController().onChallengeFinished();
+                                // Keep requests blocked until the protected page has loaded.
                                 view.loadUrl(retryProtectedUrl);
                                 browserHandler.postDelayed(() ->
                                         waitForCloudflarePage(view, retryProtectedUrl, callback, startedAt, attempt + 1), 900L);
