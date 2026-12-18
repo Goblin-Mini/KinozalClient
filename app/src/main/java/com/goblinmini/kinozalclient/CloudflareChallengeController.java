@@ -17,6 +17,7 @@ public final class CloudflareChallengeController {
     private volatile int pendingStatus;
     private volatile String pendingRay;
     private volatile boolean lastChallengeSucceeded = false;
+    private volatile long lastSuccessfulAtElapsedMs = 0L;
     private volatile long challengeGeneration = 0L;
 
     public void setListener(Listener value) {
@@ -25,6 +26,12 @@ public final class CloudflareChallengeController {
     }
 
     public boolean report(String url, int statusCode, String cfRay) {
+        // Late responses from requests sent with the previous clearance may arrive
+        // just after the browser has passed the challenge. Do not reopen the window
+        // during the short grace period; waiting requests will retry with fresh cookies.
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastSuccessfulAtElapsedMs > 0L
+                && now - lastSuccessfulAtElapsedMs < 15000L) return false;
         if (!active.compareAndSet(false, true)) return false;
         synchronized (this) {
             lastChallengeSucceeded = false;
@@ -63,6 +70,7 @@ public final class CloudflareChallengeController {
             if (!active.get() || generation != challengeGeneration) return;
             pendingUrl = null;
             lastChallengeSucceeded = true;
+            lastSuccessfulAtElapsedMs = android.os.SystemClock.elapsedRealtime();
             active.set(false);
             notifyAll();
         }
