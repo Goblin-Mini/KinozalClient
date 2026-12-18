@@ -774,15 +774,16 @@ public class MainActivity extends Activity {
     }
 
     private void flushCloudflareCookiesAndRetry() {
-        final String cookieOrigin = cloudflareCookieOrigin(pendingCloudflareChallengeUrl);
+        // The clearance cookie may be issued before the challenge document has
+        // redirected to Kinozal. Persist it immediately, but never release the
+        // native request gate or dismiss the visible challenge dialog here.
+        final String challengedUrl = pendingCloudflareChallengeUrl;
+        final String cookieOrigin = cloudflareCookieOrigin(challengedUrl);
         persistCloudflareCookies(cookieOrigin, () -> {
-            markCloudflareClearanceSuccessful(cookieOrigin);
-            // Cookie issuance alone is not enough to close the dialog. Keep the
-            // challenge page visible until waitForCloudflarePage reloads the exact
-            // protected URL and confirms that the requested site content is ready.
-            client.getCloudflareChallengeController().onChallengeFinished();
+            String currentUrl = sessionWebView == null ? "" : sessionWebView.getUrl();
             AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_SAVED_WAITING_FOR_PAGE",
                     "host=" + Uri.parse(cookieOrigin).getHost()
+                    + ", currentUrl=" + currentUrl
                     + ", challengeWindowVisible=" + (cloudflareDialog != null && cloudflareDialog.isShowing()));
         });
     }
@@ -6424,6 +6425,15 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean isCloudflareChallengeUrl(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("/cdn-cgi/challenge-platform")
+                || lower.contains("__cf_chl")
+                || lower.contains("cf_chl_")
+                || lower.contains("challenge-platform");
+    }
+
     private boolean isCloudflareChallengeContinuation(String requestedUrl, String currentUrl) {
         if (requestedUrl == null || currentUrl == null) return false;
         Uri requested = Uri.parse(requestedUrl);
@@ -6461,6 +6471,23 @@ public class MainActivity extends Activity {
             if (attempt == 0 || attempt % 5 == 0) {
                 AuthDiagnostics.log(this, "CF_POLL_URL_MISMATCH",
                         "attempt=" + attempt + ", expected=" + requestedUrl + ", actual=" + currentUrl);
+            }
+            Uri requestedUri = Uri.parse(requestedUrl);
+            Uri actualUri = currentUrl == null ? null : Uri.parse(currentUrl);
+            String requestedHost = requestedUri.getHost();
+            String actualHost = actualUri == null ? null : actualUri.getHost();
+            boolean returnedToKinozal = requestedHost != null && actualHost != null
+                    && requestedHost.equalsIgnoreCase(actualHost)
+                    && !isCloudflareChallengeContinuation(requestedUrl, currentUrl)
+                    && !isCloudflareChallengeUrl(currentUrl);
+            if (returnedToKinozal) {
+                // WebView can change its main-frame URL between polling callbacks.
+                // Rebind the poll to that URL instead of treating the successful
+                // Cloudflare redirect as a stale response and aborting the flow.
+                AuthDiagnostics.log(this, "CF_POLL_KINOZAL_REDIRECT",
+                        "from=" + requestedUrl + ", to=" + currentUrl);
+                waitForCloudflarePage(view, currentUrl, callback, startedAt, attempt + 1);
+                return;
             }
             if (isCloudflareChallengeContinuation(requestedUrl, currentUrl)) {
                 AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
@@ -6540,6 +6567,20 @@ public class MainActivity extends Activity {
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
+                        Uri requestedUri = Uri.parse(requestedUrl);
+                        Uri actualUri = currentUrl == null ? null : Uri.parse(currentUrl);
+                        String requestedHost = requestedUri.getHost();
+                        String actualHost = actualUri == null ? null : actualUri.getHost();
+                        boolean returnedToKinozal = requestedHost != null && actualHost != null
+                                && requestedHost.equalsIgnoreCase(actualHost)
+                                && !isCloudflareChallengeContinuation(requestedUrl, currentUrl)
+                                && !isCloudflareChallengeUrl(currentUrl);
+                        if (returnedToKinozal) {
+                            AuthDiagnostics.log(this, "CF_POLL_KINOZAL_REDIRECT",
+                                    "stage=result, from=" + requestedUrl + ", to=" + currentUrl);
+                            waitForCloudflarePage(view, currentUrl, callback, startedAt, attempt + 1);
+                            return;
+                        }
                         if (isCloudflareChallengeContinuation(requestedUrl, currentUrl)) {
                             AuthDiagnostics.log(this, "CLOUDFLARE_CHALLENGE_REDIRECT",
                                     "stage=result, from=" + requestedUrl + ", to=" + currentUrl);
@@ -8711,7 +8752,10 @@ public class MainActivity extends Activity {
         final String clearanceBeforeWindow =
                 getCloudflareClearanceCookie(cloudflareCookieOrigin(pendingCloudflareChallengeUrl));
         dialog.show();
-        // Poll HttpOnly clearance independently of page-finished callbacks.
+        // Poll only to durably persist a newly issued clearance cookie. Cookie
+        // appearance is not proof that the protected page has loaded; the dialog
+        // and waiting native requests remain active until waitForCloudflarePage()
+        // validates the real Kinozal document.
         final Runnable[] clearancePoll = new Runnable[1];
         clearancePoll[0] = () -> {
             if (cloudflareDialog != dialog || !dialog.isShowing()
@@ -8720,9 +8764,8 @@ public class MainActivity extends Activity {
                     getCloudflareClearanceCookie(cloudflareCookieOrigin(pendingCloudflareChallengeUrl));
             if (!currentClearance.isEmpty() && !currentClearance.equals(clearanceBeforeWindow)) {
                 AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_COOKIE_CHANGED",
-                        "source=500ms_window_poll, changed=true");
+                        "source=500ms_window_poll, persist_only=true");
                 flushCloudflareCookiesAndRetry();
-                return;
             }
             browserHandler.postDelayed(clearancePoll[0], 500L);
         };
