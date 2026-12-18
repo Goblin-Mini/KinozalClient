@@ -717,11 +717,62 @@ public class MainActivity extends Activity {
             });
             // If the invisible WebView receives an interactive Turnstile page,
             // expose that same WebView in the TV-friendly challenge window.
+            // First allow the invisible WebView to finish a managed challenge.
+            // Show an interactive window only if no clearance was issued after 15 seconds.
+            final String clearanceBefore = getCloudflareClearanceCookie(client.getMirror() + "/");
             browserHandler.postDelayed(() -> {
-                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
-                    openCloudflareWindow();
+                if (isFinishing() || isDestroyed() || !cloudflareChallengeInProgress) return;
+                String clearanceAfter = getCloudflareClearanceCookie(client.getMirror() + "/");
+                if (!clearanceAfter.isEmpty() && !clearanceAfter.equals(clearanceBefore)) {
+                    AuthDiagnostics.log(MainActivity.this, "CF_BACKGROUND_CLEARANCE_OBTAINED",
+                            "source=native_challenge_webview, windowSuppressed=true");
+                    flushCloudflareCookiesAndRetry();
+                    return;
                 }
-            }, 1200L);
+                openCloudflareWindow();
+            }, 15000L);
+        });
+    }
+
+    private String getCloudflareClearanceCookie(String url) {
+        try {
+            String header = CookieManager.getInstance().getCookie(url);
+            if (header == null) return "";
+            for (String pair : header.split(";")) {
+                String item = pair.trim();
+                int equals = item.indexOf('=');
+                if (equals > 0 && "cf_clearance".equalsIgnoreCase(item.substring(0, equals).trim())) {
+                    return item.substring(equals + 1).trim();
+                }
+            }
+        } catch (Exception ignored) { }
+        return "";
+    }
+
+    private void flushCloudflareCookiesAndRetry() {
+        executeSafely(sessionPersistenceIo, () -> {
+            try {
+                CookieManager manager = CookieManager.getInstance();
+                manager.flush();
+                String browserCookies = manager.getCookie(client.getMirror());
+                if (browserCookies != null && !browserCookies.trim().isEmpty()) {
+                    client.saveBrowserCookies(browserCookies);
+                    client.importBrowserCookies(browserCookies);
+                }
+                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_FLUSHED",
+                        "browserCookieCount=" + (browserCookies == null ? 0 : browserCookies.split(";").length));
+                browserHandler.post(() -> {
+                    if (cloudflareDialog != null && cloudflareDialog.isShowing()) cloudflareDialog.dismiss();
+                    if (sessionWebView != null && !pendingCloudflareChallengeUrl.isEmpty()) {
+                        String retryUrl = pendingCloudflareChallengeUrl;
+                        sessionWebView.loadUrl(retryUrl);
+                    }
+                    client.getCloudflareChallengeController().onChallengeFinished();
+                });
+            } catch (Exception e) {
+                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_FLUSH_FAILED",
+                        "error=" + e.getClass().getSimpleName());
+            }
         });
     }
 
@@ -6006,22 +6057,14 @@ public class MainActivity extends Activity {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setLoadsImagesAutomatically(false);
         web.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        // Use a Chrome-compatible HTTP User-Agent for the WebView navigation.
-        // Android WebView normally advertises both "Version/4.0" and the "; wv"
-        // marker; remove those WebView-specific tokens while retaining the actual
-        // Chromium major/minor version supplied by the installed Android WebView.
-        // This changes only the HTTP User-Agent, not the TLS/JA3 fingerprint.
-        String webViewUserAgent = web.getSettings().getUserAgentString();
-        String chromeCompatibleUserAgent = webViewUserAgent
-                .replace("; wv", "")
-                .replace("Version/4.0 ", "");
-        web.getSettings().setUserAgentString(chromeCompatibleUserAgent);
-        client.setUserAgent(chromeCompatibleUserAgent);
+        // Keep the exact Android System WebView UA on both browser and native requests.
+        // Do not strip WebView markers: Cloudflare binds clearance to the browser fingerprint.
+        String sharedUserAgent = WebSettings.getDefaultUserAgent(this);
+        web.getSettings().setUserAgentString(sharedUserAgent);
+        client.setUserAgent(sharedUserAgent);
         AuthDiagnostics.log(this, "WEBVIEW_USER_AGENT_CONFIGURED",
-                "webViewMarkerRemoved=" + !chromeCompatibleUserAgent.contains("; wv")
-                + ", versionMarkerRemoved=" + !chromeCompatibleUserAgent.contains("Version/4.0")
-                + ", chromeTokenPresent=" + chromeCompatibleUserAgent.contains("Chrome/")
-                + ", uaLength=" + chromeCompatibleUserAgent.length());
+                "source=WebSettings.getDefaultUserAgent, exactMatch=true, uaLength="
+                + sharedUserAgent.length());
         CookieManager manager = CookieManager.getInstance();
         manager.setAcceptCookie(true);
         manager.setAcceptThirdPartyCookies(web, true);
@@ -6181,11 +6224,19 @@ public class MainActivity extends Activity {
                             // The request WebView is normally kept at 1x1 and invisible.
                             // Show the same WebView in the interactive challenge window;
                             // otherwise Turnstile cannot be completed by the user.
+                            // Let the hidden WebView execute managed/Turnstile first.
+                            final String clearanceBefore = getCloudflareClearanceCookie(client.getMirror() + "/");
                             browserHandler.postDelayed(() -> {
-                                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
-                                    openCloudflareWindow();
+                                if (isFinishing() || isDestroyed() || !cloudflareChallengeInProgress) return;
+                                String clearanceAfter = getCloudflareClearanceCookie(client.getMirror() + "/");
+                                if (!clearanceAfter.isEmpty() && !clearanceAfter.equals(clearanceBefore)) {
+                                    AuthDiagnostics.log(MainActivity.this, "CF_BACKGROUND_CLEARANCE_OBTAINED",
+                                            "source=webview_navigation, windowSuppressed=true");
+                                    flushCloudflareCookiesAndRetry();
+                                    return;
                                 }
-                            }, 250L);
+                                openCloudflareWindow();
+                            }, 15000L);
                             waitForCloudflarePage(view, view.getUrl() == null ? url : view.getUrl(), cb,
                                     android.os.SystemClock.elapsedRealtime(), 0);
                             return;
