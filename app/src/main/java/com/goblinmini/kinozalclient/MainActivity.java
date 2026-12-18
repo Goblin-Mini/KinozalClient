@@ -6284,7 +6284,7 @@ public class MainActivity extends Activity {
                     + ", requested=" + requestedUrl + ", actual=" + view.getUrl());
             cloudflareChallengeInProgress = false;
             client.getCloudflareChallengeController().onChallengeDismissed();
-            lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
+            lastBrowserError = "Cloudflare не завершил проверку за 180 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
             appendFeedDiagnostic("CLOUDFLARE_WAIT_TIMEOUT", "url=" + requestedUrl);
             callback.onPage(null, lastBrowserError);
             return;
@@ -6353,7 +6353,8 @@ public class MainActivity extends Activity {
                         boolean siteDomReady = state.optBoolean("sitePageReady", false)
                                 && !state.optBoolean("browserPage", false);
                         boolean catalogReady = catalogExpected ? browseDomReady : siteDomReady;
-                        String nativeCookieSnapshot = CookieManager.getInstance().getCookie(requestedUrl);
+                        String cookieScopeUrl = expectedUri.getScheme() + "://" + expectedUri.getAuthority() + "/";
+                        String nativeCookieSnapshot = CookieManager.getInstance().getCookie(cookieScopeUrl);
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
                         boolean challengeStillActive = state.optBoolean("challenge", false);
