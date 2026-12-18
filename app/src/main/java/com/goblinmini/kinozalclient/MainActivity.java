@@ -601,24 +601,7 @@ public class MainActivity extends Activity {
                 }
             });
         });
-        final String clearanceBeforeWindow = getCloudflareClearanceCookie(base + "/");
         dialog.show();
-        // Cloudflare can replace the challenge document with script without a new
-        // navigation, so observe the HttpOnly cookie independently of onPageFinished.
-        final Runnable[] clearancePoll = new Runnable[1];
-        clearancePoll[0] = () -> {
-            if (cloudflareDialog != dialog || !dialog.isShowing()
-                    || isFinishing() || isDestroyed()) return;
-            String currentClearance = getCloudflareClearanceCookie(base + "/");
-            if (!currentClearance.isEmpty() && !currentClearance.equals(clearanceBeforeWindow)) {
-                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_COOKIE_CHANGED",
-                        "source=500ms_window_poll, changed=true");
-                flushCloudflareCookiesAndRetry();
-                return;
-            }
-            browserHandler.postDelayed(clearancePoll[0], 500L);
-        };
-        browserHandler.postDelayed(clearancePoll[0], 500L);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
             dialog.getWindow().setLayout(Math.min(dp(560),
@@ -8734,7 +8717,25 @@ public class MainActivity extends Activity {
                 markStartupCatalogReady();
             }
         });
+        final String clearanceBeforeWindow =
+                getCloudflareClearanceCookie(cloudflareCookieOrigin(pendingCloudflareChallengeUrl));
         dialog.show();
+        // Poll HttpOnly clearance independently of page-finished callbacks.
+        final Runnable[] clearancePoll = new Runnable[1];
+        clearancePoll[0] = () -> {
+            if (cloudflareDialog != dialog || !dialog.isShowing()
+                    || isFinishing() || isDestroyed()) return;
+            String currentClearance =
+                    getCloudflareClearanceCookie(cloudflareCookieOrigin(pendingCloudflareChallengeUrl));
+            if (!currentClearance.isEmpty() && !currentClearance.equals(clearanceBeforeWindow)) {
+                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_COOKIE_CHANGED",
+                        "source=500ms_window_poll, changed=true");
+                flushCloudflareCookiesAndRetry();
+                return;
+            }
+            browserHandler.postDelayed(clearancePoll[0], 500L);
+        };
+        browserHandler.postDelayed(clearancePoll[0], 500L);
         AuthDiagnostics.log(this, "CF_DIALOG_SHOWN",
                 "challengeWindow=" + challengeOnlyWindow + ", url=" + web.getUrl());
         // Keep the established compact dialog size in both login and challenge
