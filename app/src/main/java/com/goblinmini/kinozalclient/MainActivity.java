@@ -182,7 +182,10 @@ public class MainActivity extends Activity {
     private WebView cloudflareRefreshWebView;
     private boolean cloudflareSilentRefreshInProgress = false;
     private static final String CF_LAST_SUCCESS_WALL_KEY = "cloudflare_last_success_wall_ms";
+    private static final String CF_LAST_ATTEMPT_WALL_KEY = "cloudflare_last_attempt_wall_ms";
+    private static final String CF_KNOWN_HOSTS_KEY = "cloudflare_known_hosts";
     private static final long CF_REFRESH_INTERVAL_MS = 2L * 60L * 60L * 1000L;
+    private static final long CF_RETRY_INTERVAL_MS = 15L * 60L * 1000L;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
@@ -698,6 +701,7 @@ public class MainActivity extends Activity {
             cloudflareChallengeInProgress = true;
             cloudflareWindowForChallenge = true;
             pendingCloudflareChallengeUrl = url;
+            rememberCloudflareHost(url);
             if (sessionWebView == null) {
                 restoreBrowserSession(client.getSavedBrowserCookies() == null
                         ? "" : client.getSavedBrowserCookies());
@@ -830,30 +834,49 @@ public class MainActivity extends Activity {
      * It shares Chromium's cookie jar and the app-wide ProxyController route,
      * without interrupting catalogue or login navigation.
      */
+    private void rememberCloudflareHost(String url) {
+        String origin = cloudflareCookieOrigin(url);
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        java.util.Set<String> hosts = new java.util.HashSet<>(
+                prefs.getStringSet(CF_KNOWN_HOSTS_KEY, java.util.Collections.emptySet()));
+        hosts.add(origin);
+        prefs.edit().putStringSet(CF_KNOWN_HOSTS_KEY, hosts).apply();
+    }
+
     private void maybeRefreshCloudflareClearance() {
         if (isFinishing() || isDestroyed() || client == null || root == null) return;
         if (cloudflareSilentRefreshInProgress || cloudflareChallengeInProgress
                 || (cloudflareDialog != null && cloudflareDialog.isShowing())
                 || autoSessionRestoreInProgress || sessionRecheckInProgress) return;
-        long now = System.currentTimeMillis();
-        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        long lastSuccess = prefs.getLong(cloudflareSuccessKey(client.getMirror() + "/"), 0L);
-        String clearance = getCloudflareClearanceCookie(client.getMirror() + "/");
-        if (!clearance.isEmpty() && lastSuccess > 0L
-                && now - lastSuccess < CF_REFRESH_INTERVAL_MS) return;
         if (browserRequestInFlight || pendingBrowserCallback != null || browserResponseProcessing
                 || !browserRequestQueue.isEmpty()) {
             browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 5000L);
             return;
         }
-        startSilentCloudflareRefresh();
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        java.util.Set<String> origins = new java.util.LinkedHashSet<>();
+        origins.add(client.getMirror() + "/");
+        origins.addAll(prefs.getStringSet(CF_KNOWN_HOSTS_KEY, java.util.Collections.emptySet()));
+        long now = System.currentTimeMillis();
+        for (String origin : origins) {
+            long lastSuccess = prefs.getLong(cloudflareSuccessKey(origin), 0L);
+            long lastAttempt = prefs.getLong(CF_LAST_ATTEMPT_WALL_KEY + "_" + Uri.parse(origin).getHost(), 0L);
+            String clearance = getCloudflareClearanceCookie(origin);
+            boolean due = clearance.isEmpty() || lastSuccess <= 0L
+                    || now - lastSuccess >= CF_REFRESH_INTERVAL_MS;
+            if (!due || (lastAttempt > 0L && now - lastAttempt < CF_RETRY_INTERVAL_MS)) continue;
+            startSilentCloudflareRefresh(origin);
+            return;
+        }
     }
 
-    private void startSilentCloudflareRefresh() {
+    private void startSilentCloudflareRefresh(String url) {
         if (cloudflareSilentRefreshInProgress || isFinishing() || isDestroyed()) return;
         cloudflareSilentRefreshInProgress = true;
-        final String url = client.getMirror() + "/";
         final String before = getCloudflareClearanceCookie(url);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(CF_LAST_ATTEMPT_WALL_KEY + "_" + Uri.parse(url).getHost(),
+                        System.currentTimeMillis()).apply();
         CookieManager manager = CookieManager.getInstance();
         manager.setAcceptCookie(true);
         if (cloudflareRefreshWebView == null) {
@@ -934,16 +957,23 @@ public class MainActivity extends Activity {
                     AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_SUCCESS",
                             "host=" + Uri.parse(url).getHost()
                             + ", clearancePresent=" + !getCloudflareClearanceCookie(url).isEmpty());
-                    browserHandler.post(() -> cloudflareSilentRefreshInProgress = false);
+                    browserHandler.post(() -> {
+                        cloudflareSilentRefreshInProgress = false;
+                        maybeRefreshCloudflareClearance();
+                    });
                 } catch (Exception e) {
                     AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_PERSIST_FAILED",
                             "error=" + e.getClass().getSimpleName());
-                    browserHandler.post(() -> cloudflareSilentRefreshInProgress = false);
+                    browserHandler.post(() -> {
+                        cloudflareSilentRefreshInProgress = false;
+                        maybeRefreshCloudflareClearance();
+                    });
                 }
             });
         } else {
             cloudflareSilentRefreshInProgress = false;
             if (cloudflareRefreshWebView != null) cloudflareRefreshWebView.stopLoading();
+            browserHandler.post(this::maybeRefreshCloudflareClearance);
         }
     }
 
