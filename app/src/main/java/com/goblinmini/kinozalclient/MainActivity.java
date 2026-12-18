@@ -6606,6 +6606,7 @@ public class MainActivity extends Activity {
                         // Kinozal may serve the catalogue on a redirected URL. The actual
                         // rendered torrent rows plus catalogue text are the success signal.
                         boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
+                        boolean challengeStillActive = state.optBoolean("challenge", false);
                         // A generic browser/site page is not proof that Turnstile finished.
                         // Never dismiss the visible challenge while Cloudflare markers,
                         // a challenge URL, or a login/error document are still present.
@@ -6619,7 +6620,6 @@ public class MainActivity extends Activity {
                         String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
-                        boolean challengeStillActive = state.optBoolean("challenge", false);
                         if (attempt == 0 || attempt % 5 == 0 || catalogReady
                                 || state.optBoolean("login", false)) {
                             AuthDiagnostics.log(MainActivity.this, "CF_POLL_STATE",
