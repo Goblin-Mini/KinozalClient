@@ -179,6 +179,10 @@ public class MainActivity extends Activity {
     // Reload the original URL once with the newly issued cookie, then keep polling.
     private boolean cloudflareClearanceReloadIssued = false;
     private AlertDialog cloudflareDialog;
+    private WebView cloudflareRefreshWebView;
+    private boolean cloudflareSilentRefreshInProgress = false;
+    private static final String CF_LAST_SUCCESS_WALL_KEY = "cloudflare_last_success_wall_ms";
+    private static final long CF_REFRESH_INTERVAL_MS = 2L * 60L * 60L * 1000L;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
@@ -654,6 +658,7 @@ public class MainActivity extends Activity {
                 startInitialCatalogWhenReady();
             }
             scheduleAutomaticUpdateCheck();
+            browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 700L);
         }
     }
 
@@ -784,6 +789,7 @@ public class MainActivity extends Activity {
                         String retryUrl = pendingCloudflareChallengeUrl;
                         sessionWebView.loadUrl(retryUrl);
                     }
+                    markCloudflareClearanceSuccessful(client.getMirror() + "/");
                     client.getCloudflareChallengeController().onChallengeFinished();
                 });
             } catch (Exception e) {
@@ -791,6 +797,136 @@ public class MainActivity extends Activity {
                         "error=" + e.getClass().getSimpleName());
             }
         });
+    }
+
+    /**
+     * Quietly refresh Cloudflare clearance in an isolated invisible WebView.
+     * It shares Chromium's cookie jar and the app-wide ProxyController route,
+     * without interrupting catalogue or login navigation.
+     */
+    private void maybeRefreshCloudflareClearance() {
+        if (isFinishing() || isDestroyed() || client == null || root == null) return;
+        if (cloudflareSilentRefreshInProgress || cloudflareChallengeInProgress
+                || (cloudflareDialog != null && cloudflareDialog.isShowing())
+                || autoSessionRestoreInProgress || sessionRecheckInProgress) return;
+        long now = System.currentTimeMillis();
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        long lastSuccess = prefs.getLong(CF_LAST_SUCCESS_WALL_KEY, 0L);
+        String clearance = getCloudflareClearanceCookie(client.getMirror() + "/");
+        if (!clearance.isEmpty() && lastSuccess == 0L) {
+            prefs.edit().putLong(CF_LAST_SUCCESS_WALL_KEY, now).apply();
+            return;
+        }
+        if (!clearance.isEmpty() && lastSuccess > 0L
+                && now - lastSuccess < CF_REFRESH_INTERVAL_MS) return;
+        if (browserRequestInFlight || pendingBrowserCallback != null || browserResponseProcessing
+                || !browserRequestQueue.isEmpty()) {
+            browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 5000L);
+            return;
+        }
+        startSilentCloudflareRefresh();
+    }
+
+    private void startSilentCloudflareRefresh() {
+        if (cloudflareSilentRefreshInProgress || isFinishing() || isDestroyed()) return;
+        cloudflareSilentRefreshInProgress = true;
+        final String url = client.getMirror() + "/";
+        final String before = getCloudflareClearanceCookie(url);
+        CookieManager manager = CookieManager.getInstance();
+        manager.setAcceptCookie(true);
+        if (cloudflareRefreshWebView == null) {
+            cloudflareRefreshWebView = new WebView(this);
+            WebSettings settings = cloudflareRefreshWebView.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setDomStorageEnabled(true);
+            settings.setLoadsImagesAutomatically(true);
+            settings.setUserAgentString(WebSettings.getDefaultUserAgent(this));
+            manager.setAcceptThirdPartyCookies(cloudflareRefreshWebView, true);
+            cloudflareRefreshWebView.setVisibility(View.INVISIBLE);
+            cloudflareRefreshWebView.setFocusable(false);
+            root.addView(cloudflareRefreshWebView, new LinearLayout.LayoutParams(1, 1));
+        }
+        cloudflareRefreshWebView.stopLoading();
+        cloudflareRefreshWebView.setVisibility(View.INVISIBLE);
+        AuthDiagnostics.log(this, "CF_SILENT_REFRESH_START",
+                "host=" + Uri.parse(url).getHost() + ", clearancePresent=" + !before.isEmpty());
+        cloudflareRefreshWebView.loadUrl(url);
+        browserHandler.postDelayed(() -> pollSilentCloudflareRefresh(
+                cloudflareRefreshWebView, url, before, 0), 500L);
+    }
+
+    private void pollSilentCloudflareRefresh(WebView view, String url,
+            String before, int attempt) {
+        if (!cloudflareSilentRefreshInProgress || view == null || isFinishing() || isDestroyed()) return;
+        String current = getCloudflareClearanceCookie(url);
+        if (!current.isEmpty() && !current.equals(before)) {
+            finishSilentCloudflareRefresh(true, url);
+            return;
+        }
+        if (attempt >= 180) {
+            AuthDiagnostics.log(this, "CF_SILENT_REFRESH_TIMEOUT",
+                    "elapsedMs=" + (attempt * 500L) + ", clearanceChanged=false");
+            finishSilentCloudflareRefresh(false, url);
+            return;
+        }
+        view.evaluateJavascript("(function(){var t=(document.title||'')+' '+(document.body?document.body.innerText:'');"
+                + "var h=document.documentElement?document.documentElement.outerHTML:'';"
+                + "var challenge=!!document.querySelector('#challenge-form,#challenge-stage,#challenge-running,.cf-challenge')"
+                + "||/_cf_chl_opt|challenge-platform|just a moment|checking your browser/i.test(t+' '+h.slice(0,12000));"
+                + "return JSON.stringify({challenge:challenge,ready:document.readyState==='complete'});})()",
+                value -> {
+                    if (!cloudflareSilentRefreshInProgress) return;
+                    String fresh = getCloudflareClearanceCookie(url);
+                    if (!fresh.isEmpty() && !fresh.equals(before)) {
+                        finishSilentCloudflareRefresh(true, url);
+                        return;
+                    }
+                    try {
+                        org.json.JSONObject state = new org.json.JSONObject(
+                                new org.json.JSONArray("[" + value + "]").getString(0));
+                        if (state.optBoolean("ready", false)
+                                && !state.optBoolean("challenge", true) && !fresh.isEmpty()) {
+                            finishSilentCloudflareRefresh(true, url);
+                            return;
+                        }
+                    } catch (Exception ignored) { }
+                    browserHandler.postDelayed(() ->
+                            pollSilentCloudflareRefresh(view, url, before, attempt + 1), 500L);
+                });
+    }
+
+    private void finishSilentCloudflareRefresh(boolean success, String url) {
+        if (!cloudflareSilentRefreshInProgress) return;
+        cloudflareSilentRefreshInProgress = false;
+        if (success) {
+            executeSafely(sessionPersistenceIo, () -> {
+                try {
+                    CookieManager manager = CookieManager.getInstance();
+                    manager.flush();
+                    String header = manager.getCookie(url);
+                    if (header != null && !header.trim().isEmpty()) {
+                        client.saveBrowserCookies(header);
+                        client.importBrowserCookies(header);
+                    }
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putLong(CF_LAST_SUCCESS_WALL_KEY, System.currentTimeMillis()).apply();
+                    AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_SUCCESS",
+                            "host=" + Uri.parse(url).getHost()
+                            + ", clearancePresent=" + !getCloudflareClearanceCookie(url).isEmpty());
+                } catch (Exception e) {
+                    AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_PERSIST_FAILED",
+                            "error=" + e.getClass().getSimpleName());
+                }
+            });
+        } else if (cloudflareRefreshWebView != null) {
+            cloudflareRefreshWebView.stopLoading();
+        }
+    }
+
+    private void markCloudflareClearanceSuccessful(String url) {
+        if (getCloudflareClearanceCookie(url).isEmpty()) return;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(CF_LAST_SUCCESS_WALL_KEY, System.currentTimeMillis()).apply();
     }
 
     private void scheduleAutomaticUpdateCheck() {
@@ -10879,6 +11015,7 @@ public class MainActivity extends Activity {
         if (durationKnown && awayMs >= 5L * 60L * 1000L) {
             browserHandler.postDelayed(this::validateSessionAfterResume, 1200L);
         }
+        browserHandler.postDelayed(this::maybeRefreshCloudflareClearance, 1800L);
     }
 
     private void validateSessionAfterResume() {
