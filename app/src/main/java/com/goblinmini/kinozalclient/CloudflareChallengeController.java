@@ -24,6 +24,24 @@ public final class CloudflareChallengeController {
         dispatchPending();
     }
 
+    /**
+     * Register a challenge already detected by the Activity's own WebView.
+     * The Activity is already presenting this browser, so do not dispatch a
+     * second navigation callback; simply block all native/background callers.
+     */
+    public boolean beginBrowserChallenge(String url, int statusCode, String cfRay) {
+        synchronized (this) {
+            if (active.get()) return false;
+            active.set(true);
+            lastChallengeSucceeded = false;
+            challengeGeneration++;
+            pendingUrl = null;
+            pendingStatus = statusCode;
+            pendingRay = cfRay;
+            return true;
+        }
+    }
+
     public boolean report(String url, int statusCode, String cfRay) {
         synchronized (this) {
             if (active.get()) {

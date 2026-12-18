@@ -6125,6 +6125,8 @@ public class MainActivity extends Activity {
                         // the challenged catalogue request to login.php?m=5&__cf_chl_rt_tk=...
                         // before the DOM callback has a chance to identify the challenge.
                         cloudflareChallengeInProgress = true;
+                        client.getCloudflareChallengeController().beginBrowserChallenge(
+                                request.getUrl().toString(), response.getStatusCode(), null);
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
                                 "allowing WebView challenge document; url=" + request.getUrl());
                         return;
@@ -6174,6 +6176,8 @@ public class MainActivity extends Activity {
                                 cloudflareClearanceReloadIssued = false;
                             }
                             cloudflareChallengeInProgress = true;
+                            client.getCloudflareChallengeController().beginBrowserChallenge(
+                                    view.getUrl() == null ? url : view.getUrl(), 403, null);
                             cloudflareWindowForChallenge = true;
                             pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
