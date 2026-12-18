@@ -56,6 +56,12 @@ public final class CloudflareChallengeController {
         return active.get();
     }
 
+    public boolean isInPostSuccessGracePeriod() {
+        long completed = lastSuccessfulAtElapsedMs;
+        return completed > 0L
+                && android.os.SystemClock.elapsedRealtime() - completed < 15000L;
+    }
+
     /** Called when the browser has completed the challenge and cookies were flushed. */
     public void onChallengeFinished() {
         onChallengeFinished(challengeGeneration);
