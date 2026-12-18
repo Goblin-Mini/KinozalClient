@@ -765,6 +765,14 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { return client.getMirror() + "/"; }
     }
 
+    private boolean isMirrorCookieUrl(String url) {
+        try {
+            return java.util.Objects.equals(
+                    Uri.parse(client.getMirror()).getHost(),
+                    Uri.parse(url).getHost());
+        } catch (Exception ignored) { return false; }
+    }
+
     private String cloudflareSuccessKey(String url) {
         String host = Uri.parse(cloudflareCookieOrigin(url)).getHost();
         return CF_LAST_SUCCESS_WALL_KEY + "_" + (host == null ? "default" : host.replace('.', '_'));
@@ -802,7 +810,7 @@ public class MainActivity extends Activity {
                 manager.flush();
                 String header = manager.getCookie(cookieUrl);
                 if (header != null && !header.trim().isEmpty()) {
-                    client.saveBrowserCookies(header);
+                    if (isMirrorCookieUrl(cookieUrl)) client.saveBrowserCookies(header);
                     client.importBrowserCookies(header, cookieUrl);
                 }
                 AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_FLUSHED",
@@ -923,7 +931,7 @@ public class MainActivity extends Activity {
                     manager.flush();
                     String header = manager.getCookie(url);
                     if (header != null && !header.trim().isEmpty()) {
-                        client.saveBrowserCookies(header);
+                        if (isMirrorCookieUrl(url)) client.saveBrowserCookies(header);
                         client.importBrowserCookies(header, url);
                     }
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
