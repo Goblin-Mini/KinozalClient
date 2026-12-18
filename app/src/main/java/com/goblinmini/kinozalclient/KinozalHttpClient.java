@@ -212,6 +212,8 @@ public final class KinozalHttpClient {
         for (int attempt = 0; ; attempt++) {
             try {
                 return fetchBytesOnce(target, accept, referer);
+            } catch (StaleCloudflareResponseException stale) {
+                if (attempt >= 1) throw stale;
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             } catch (Exception failure) {
@@ -257,7 +259,7 @@ public final class KinozalHttpClient {
                 InputStream error = connection.getErrorStream();
                 String errorBody = error == null ? "" : readAll(error, connection.getContentType());
                 connection.disconnect();
-                if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, errorBody)) {
+                if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, errorBody, cookieHeader)) {
                     throw new CloudflareChallengeException(current, code);
                 }
                 throw new java.io.IOException("HTTP " + code + " при загрузке файла");
@@ -274,7 +276,7 @@ public final class KinozalHttpClient {
                 if (contentType != null
                         && contentType.toLowerCase(java.util.Locale.ROOT).contains("text/html")) {
                     String html = new String(payload, StandardCharsets.ISO_8859_1);
-                    if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, html)) {
+                    if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, html, cookieHeader)) {
                         throw new CloudflareChallengeException(current, code);
                     }
                     if (torrentRequest && isLoginPage(html)) {
@@ -318,6 +320,8 @@ public final class KinozalHttpClient {
         for (int attempt = 0; ; attempt++) {
             try {
                 return fetchTextWithRefererOnce(target, referer);
+            } catch (StaleCloudflareResponseException stale) {
+                if (attempt >= 1) throw stale;
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             } catch (Exception failure) {
@@ -369,7 +373,7 @@ public final class KinozalHttpClient {
             InputStream input = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String body = input == null ? "" : readAll(input, connection.getContentType());
             connection.disconnect();
-            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, body)) {
+            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, body, cookieHeader)) {
                 throw new CloudflareChallengeException(current, code);
             }
             if (code >= 200 && code < 300 && isLoginPage(body)) {
@@ -397,6 +401,8 @@ public final class KinozalHttpClient {
         for (int attempt = 0; ; attempt++) {
             try {
                 return requestOnce(target, method, body, formPost);
+            } catch (StaleCloudflareResponseException stale) {
+                if (attempt >= 1) throw stale;
             } catch (CloudflareChallengeException challenge) {
                 if (attempt >= 2 || !cloudflareChallengeController.awaitClearance(180000L)) throw challenge;
             } catch (Exception failure) {
@@ -456,7 +462,7 @@ public final class KinozalHttpClient {
             InputStream input = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String result = input == null ? "" : readAll(input, connection.getContentType());
             connection.disconnect();
-            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, result)) {
+            if (reportCloudflareChallenge(current, code, cfMitigated, serverHeader, cfRay, result, cookieHeader)) {
                 throw new CloudflareChallengeException(current, code);
             }
             if (code == 429) {
@@ -509,7 +515,8 @@ public final class KinozalHttpClient {
     }
 
     private boolean reportCloudflareChallenge(String url, int statusCode,
-            String mitigated, String server, String ray, String body) {
+            String mitigated, String server, String ray, String body, String sentCookieHeader)
+            throws StaleCloudflareResponseException {
         String lower = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
         boolean explicitChallenge = "challenge".equalsIgnoreCase(mitigated);
         boolean challengeMarkup = lower.contains("_cf_chl_opt")
@@ -531,8 +538,65 @@ public final class KinozalHttpClient {
         boolean detected = explicitChallenge || (challengeMarkup
                 && (cloudflareServer || statusCode == 200 || statusCode == 403 || statusCode == 503));
         if (!detected) return false;
-        cloudflareChallengeController.report(url, statusCode, ray);
+
+        // A request may have left with an older clearance while another WebView
+        // request already completed the challenge. Retry that stale response once
+        // with the current browser cookie instead of starting another challenge.
+        String currentBrowserCookie = "";
+        try {
+            String header = android.webkit.CookieManager.getInstance().getCookie(url);
+            currentBrowserCookie = cookieValue(header, "cf_clearance");
+        } catch (Exception ignored) { }
+        String sentClearance = cookieValue(sentCookieHeader, "cf_clearance");
+        if (!currentBrowserCookie.isEmpty()
+                && !currentBrowserCookie.equals(sentClearance)) {
+            android.util.Log.i("KinozalCloudflare", "stale_response_retry host="
+                    + safeHost(url) + " sentClearance=" + cookieFingerprint(sentClearance)
+                    + " currentClearance=" + cookieFingerprint(currentBrowserCookie));
+            throw new StaleCloudflareResponseException(url);
+        }
+
+        boolean accepted = cloudflareChallengeController.report(url, statusCode, ray);
+        if (!accepted && cloudflareChallengeController.isInPostSuccessGracePeriod()) {
+            android.util.Log.i("KinozalCloudflare", "post_clearance_stale_response_retry host="
+                    + safeHost(url) + " clearance=" + cookieFingerprint(currentBrowserCookie));
+            throw new StaleCloudflareResponseException(url);
+        }
         return true;
+    }
+
+    private static String cookieValue(String header, String wantedName) {
+        if (header == null) return "";
+        for (String part : header.split(";")) {
+            String item = part.trim();
+            int equals = item.indexOf('=');
+            if (equals > 0 && wantedName.equalsIgnoreCase(item.substring(0, equals).trim())) {
+                return item.substring(equals + 1).trim();
+            }
+        }
+        return "";
+    }
+
+    private static String safeHost(String url) {
+        try { return URI.create(url).getHost(); } catch (Exception ignored) { return "unknown"; }
+    }
+
+    /** Log only a one-way fingerprint; never write bearer cookie values to logs. */
+    private static String cookieFingerprint(String value) {
+        if (value == null || value.isEmpty()) return "absent";
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < 4; i++) out.append(String.format(java.util.Locale.ROOT, "%02x", digest[i]));
+            return out.toString();
+        } catch (Exception ignored) { return "present"; }
+    }
+
+    private static final class StaleCloudflareResponseException extends java.io.IOException {
+        StaleCloudflareResponseException(String url) {
+            super("Stale Cloudflare response; retry once with refreshed clearance: " + safeHost(url));
+        }
     }
 
     /** Cloudflare and Kinozal authentication are independent session states. */
