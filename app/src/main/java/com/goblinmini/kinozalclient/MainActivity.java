@@ -741,10 +741,11 @@ public class MainActivity extends Activity {
             // expose that same WebView in the TV-friendly challenge window.
             // First allow the invisible WebView to finish a managed challenge.
             // Show an interactive window only if no clearance was issued after 15 seconds.
-            final String clearanceBefore = getCloudflareClearanceCookie(client.getMirror() + "/");
+            final String challengeCookieOrigin = cloudflareCookieOrigin(url);
+            final String clearanceBefore = getCloudflareClearanceCookie(challengeCookieOrigin);
             browserHandler.postDelayed(() -> {
                 if (isFinishing() || isDestroyed() || !cloudflareChallengeInProgress) return;
-                String clearanceAfter = getCloudflareClearanceCookie(client.getMirror() + "/");
+                String clearanceAfter = getCloudflareClearanceCookie(challengeCookieOrigin);
                 if (!clearanceAfter.isEmpty() && !clearanceAfter.equals(clearanceBefore)) {
                     AuthDiagnostics.log(MainActivity.this, "CF_BACKGROUND_CLEARANCE_OBTAINED",
                             "source=native_challenge_webview, windowSuppressed=true");
@@ -754,6 +755,19 @@ public class MainActivity extends Activity {
                 openCloudflareWindow();
             }, 15000L);
         });
+    }
+
+    private String cloudflareCookieOrigin(String url) {
+        try {
+            Uri uri = Uri.parse(url);
+            if (uri.getScheme() == null || uri.getHost() == null) return client.getMirror() + "/";
+            return uri.getScheme() + "://" + uri.getHost() + "/";
+        } catch (Exception ignored) { return client.getMirror() + "/"; }
+    }
+
+    private String cloudflareSuccessKey(String url) {
+        String host = Uri.parse(cloudflareCookieOrigin(url)).getHost();
+        return CF_LAST_SUCCESS_WALL_KEY + "_" + (host == null ? "default" : host.replace('.', '_'));
     }
 
     private String getCloudflareClearanceCookie(String url) {
@@ -772,25 +786,24 @@ public class MainActivity extends Activity {
     }
 
     private void flushCloudflareCookiesAndRetry() {
-        persistCloudflareCookies(() -> {
+        final String cookieOrigin = cloudflareCookieOrigin(pendingCloudflareChallengeUrl);
+        persistCloudflareCookies(cookieOrigin, () -> {
             if (cloudflareDialog != null && cloudflareDialog.isShowing()) cloudflareDialog.dismiss();
-            markCloudflareClearanceSuccessful(client.getMirror() + "/");
-            // Native request workers waiting on the controller retry their own
-            // original URLs. Do not launch a competing WebView navigation here.
+            markCloudflareClearanceSuccessful(cookieOrigin);
             pendingCloudflareChallengeUrl = "";
             client.getCloudflareChallengeController().onChallengeFinished();
         });
     }
 
-    private void persistCloudflareCookies(Runnable afterPersist) {
+    private void persistCloudflareCookies(String cookieUrl, Runnable afterPersist) {
         executeSafely(sessionPersistenceIo, () -> {
             try {
                 CookieManager manager = CookieManager.getInstance();
                 manager.flush();
-                String header = manager.getCookie(client.getMirror() + "/");
+                String header = manager.getCookie(cookieUrl);
                 if (header != null && !header.trim().isEmpty()) {
                     client.saveBrowserCookies(header);
-                    client.importBrowserCookies(header);
+                    client.importBrowserCookies(header, url);
                 }
                 AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_FLUSHED",
                         "browserCookieCount=" + (header == null ? 0 : header.split(";").length));
@@ -816,10 +829,10 @@ public class MainActivity extends Activity {
                 || autoSessionRestoreInProgress || sessionRecheckInProgress) return;
         long now = System.currentTimeMillis();
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        long lastSuccess = prefs.getLong(CF_LAST_SUCCESS_WALL_KEY, 0L);
+        long lastSuccess = prefs.getLong(cloudflareSuccessKey(client.getMirror() + "/"), 0L);
         String clearance = getCloudflareClearanceCookie(client.getMirror() + "/");
         if (!clearance.isEmpty() && lastSuccess == 0L) {
-            prefs.edit().putLong(CF_LAST_SUCCESS_WALL_KEY, now).apply();
+            prefs.edit().putLong(cloudflareSuccessKey(client.getMirror() + "/"), now).apply();
             return;
         }
         if (!clearance.isEmpty() && lastSuccess > 0L
@@ -914,7 +927,7 @@ public class MainActivity extends Activity {
                         client.importBrowserCookies(header);
                     }
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putLong(CF_LAST_SUCCESS_WALL_KEY, System.currentTimeMillis()).apply();
+                             .putLong(cloudflareSuccessKey(url), System.currentTimeMillis()).apply();
                     AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_SUCCESS",
                             "host=" + Uri.parse(url).getHost()
                             + ", clearancePresent=" + !getCloudflareClearanceCookie(url).isEmpty());
@@ -6663,8 +6676,8 @@ public class MainActivity extends Activity {
                                 final String retryProtectedUrl = protectedUrl;
                                 AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_PROTECTED_URL",
                                         "from=" + view.getUrl() + ", target=" + retryProtectedUrl);
-                                persistCloudflareCookies(() -> {
-                                    markCloudflareClearanceSuccessful(client.getMirror() + "/");
+                                persistCloudflareCookies(cloudflareCookieOrigin(retryProtectedUrl), () -> {
+                                    markCloudflareClearanceSuccessful(cloudflareCookieOrigin(retryProtectedUrl));
                                     client.getCloudflareChallengeController().onChallengeFinished();
                                     view.loadUrl(retryProtectedUrl);
                                     browserHandler.postDelayed(() ->
@@ -6676,8 +6689,8 @@ public class MainActivity extends Activity {
                             cloudflareChallengeInProgress = false;
                             cloudflareChallengeResolvedForReload = true;
                             pendingCloudflareChallengeUrl = "";
-                            persistCloudflareCookies(() -> {
-                                markCloudflareClearanceSuccessful(client.getMirror() + "/");
+                            persistCloudflareCookies(cloudflareCookieOrigin(view.getUrl()), () -> {
+                                markCloudflareClearanceSuccessful(cloudflareCookieOrigin(view.getUrl()));
                                 client.getCloudflareChallengeController().onChallengeFinished();
                             });
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
@@ -8210,6 +8223,11 @@ public class MainActivity extends Activity {
                 selectedHost = selectedHost.toLowerCase(java.util.Locale.ROOT);
                 allowedHosts.add(selectedHost);
                 allowedHosts.add("www." + selectedHost);
+            }
+            if (challengeOnlyWindow && pendingCloudflareChallengeUrl != null
+                    && !pendingCloudflareChallengeUrl.isEmpty()) {
+                String challengeHost = Uri.parse(pendingCloudflareChallengeUrl).getHost();
+                if (challengeHost != null) allowedHosts.add(challengeHost.toLowerCase(java.util.Locale.ROOT));
             }
         } catch (Exception e) { showMessage("Некорректный адрес зеркала."); return; }
 
