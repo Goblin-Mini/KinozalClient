@@ -25,14 +25,19 @@ public final class CloudflareChallengeController {
     }
 
     public boolean report(String url, int statusCode, String cfRay) {
-        if (!active.compareAndSet(false, true)) return false;
         synchronized (this) {
+            if (active.get()) {
+                // Concurrent native workers join the active generation; do not
+                // replace the pending URL or dispatch another browser challenge.
+                return false;
+            }
+            active.set(true);
             lastChallengeSucceeded = false;
             challengeGeneration++;
+            pendingUrl = url;
+            pendingStatus = statusCode;
+            pendingRay = cfRay;
         }
-        pendingUrl = url;
-        pendingStatus = statusCode;
-        pendingRay = cfRay;
         dispatchPending();
         return true;
     }

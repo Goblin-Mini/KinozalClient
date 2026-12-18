@@ -6302,12 +6302,11 @@ public class MainActivity extends Activity {
                 + "var payLink=!!document.querySelector('a[href*=\\\"pay.php\\\"]');"
                 + "var payBody=!!(document.body&&/pay\\.php/i.test(document.body.innerHTML));"
                 + "var patronsBlock=payLink||payBody;"
-                + "var browserPage=/\\/browser\\.php(?:[?#]|$)/.test(l);"
                 + "var login=!!document.querySelector('form input[type=password]')||/login\\.php|takelogin\\.php/.test(l);"
                 + "var title=(document.title||'').trim();"
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
-                + "var sitePageReady=catalogText.length>80&&title.length>0&&!c&&!login&&!pageError;"
-                + "var kinozalBrowseReady=patronsBlock||browserPage||sitePageReady||(catalogRows>0&&catalogLooksReady);"
+                + "var realTorrentLinks=document.querySelectorAll('a[href*=\\\"details.php\\"]').length;"
+                + "var kinozalBrowseReady=!c&&!login&&!pageError&&(patronsBlock||(realTorrentLinks>0&&catalogLooksReady));"
                 + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,sitePageReady:sitePageReady,pageError:pageError,patronsBlock:patronsBlock,browserPage:browserPage,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
@@ -6333,11 +6332,9 @@ public class MainActivity extends Activity {
                         Uri expectedUri = Uri.parse(requestedUrl);
                         String expectedPath = expectedUri.getPath() == null ? "" : expectedUri.getPath();
                         boolean catalogExpected = expectedPath.toLowerCase(java.util.Locale.ROOT).endsWith("/browse.php");
-                        // Do not require browse.php in the address bar: after Turnstile,
-                        // Kinozal may serve the catalogue on a redirected URL. The actual
-                        // rendered torrent rows plus catalogue text are the success signal.
-                        boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
-                        boolean catalogReady = patronsBlockReady;
+                        // Only rendered Kinozal torrent rows plus catalogue labels, or
+                        // the known patrons post-check page, can complete the challenge.
+                        boolean catalogReady = state.optBoolean("kinozalBrowseReady", false);
                         String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
@@ -6439,12 +6436,13 @@ public class MainActivity extends Activity {
                             }
                             Uri protectedUri = Uri.parse(protectedUrl);
                             Uri currentUri = Uri.parse(view.getUrl() == null ? "" : view.getUrl());
-                            boolean onProtectedPage = actualCatalogReady || (protectedUri.getHost() != null
+                            boolean onProtectedPage = actualCatalogReady
+                                    && protectedUri.getHost() != null
                                     && protectedUri.getHost().equalsIgnoreCase(currentUri.getHost())
-                                    && java.util.Objects.equals(
-                                            protectedUri.getPath() == null ? "/" : protectedUri.getPath(),
-                                            currentUri.getPath() == null ? "/" : currentUri.getPath())
-                                    && java.util.Objects.equals(protectedUri.getQuery(), currentUri.getQuery()));
+                                    && protectedUri.getScheme() != null
+                                    && protectedUri.getScheme().equalsIgnoreCase(currentUri.getScheme())
+                                    && !"/login.php".equalsIgnoreCase(currentUri.getPath())
+                                    && !"/takelogin.php".equalsIgnoreCase(currentUri.getPath());
                             if (!onProtectedPage) {
                                 // Clearance is ready, but the browser is still on Cloudflare's
                                 // interstitial. Reload the exact original endpoint and wait for
@@ -6459,8 +6457,8 @@ public class MainActivity extends Activity {
                                 return;
                             }
 
-                            cloudflareChallengeInProgress = false;
-                            client.getCloudflareChallengeController().onChallengeFinished();
+                            // Release native workers only after the catalogue callback
+                            // is delivered, not while its cookies/DOM are still processing.
                             cloudflareChallengeResolvedForReload = true;
                             pendingCloudflareChallengeUrl = "";
                             appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
@@ -6488,6 +6486,8 @@ public class MainActivity extends Activity {
                                         "dialogShowingBeforeDismiss=true");
                             }
                             deliverBrowserPage(view, view.getUrl(), html, callback, 0L);
+                            cloudflareChallengeInProgress = false;
+                            client.getCloudflareChallengeController().onChallengeFinished();
                             return;
                         }
                         if (state.optBoolean("login", false)) {
@@ -8415,33 +8415,19 @@ public class MainActivity extends Activity {
                             client.importBrowserCookies(cookiesAfterClose);
                         }
                     } catch (Exception ignored) { }
-                    // Closing the challenge window is the user's explicit handoff to the
-                    // catalogue. Do not require JS-visible cf_clearance here: it may be
-                    // HttpOnly or the page may already have left the challenge document.
+                    // Manual close is cancellation, not successful clearance. Do not
+                    // clear queued work or race a second catalogue load against the active one.
                     cloudflareChallengeInProgress = false;
                     client.getCloudflareChallengeController().onChallengeDismissed();
                     pendingCloudflareChallengeUrl = "";
-                    browserRequestQueue.clear();
                     BrowserPageCallback interruptedCallback = pendingBrowserCallback;
                     if (interruptedCallback != null) {
-                        interruptedCallback.onPage(null, "Окно Cloudflare закрыто: повторно загружаем каталог.");
-                    } else {
-                        if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
-                        browserRequestTimeout = null;
-                        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
-                        browserWatchdogFuture = null;
-                        browserRequestInFlight = false;
-                        browserResponseProcessing = false;
-                        activeBrowserRequestUrl = "";
+                        interruptedCallback.onPage(null, "Проверка Cloudflare закрыта пользователем.");
                     }
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                            "resolved=false, manualReload=true, path=" + reloadPath
+                            "resolved=false, cancelled=true, path=" + reloadPath
                             + ", cookieCount=" + cookieCountAfterClose);
-                    if (status != null) status.setText("Проверка закрыта. Обновляем каталог…");
-                    browserHandler.postDelayed(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        load(reloadPath, reloadTitle);
-                    }, 650L);
+                    if (status != null) status.setText("Проверка Cloudflare отменена.");
                 } else {
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
                             "resolved=true, path=" + reloadPath + ", title=" + reloadTitle);
