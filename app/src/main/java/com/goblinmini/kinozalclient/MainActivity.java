@@ -6562,7 +6562,7 @@ public class MainActivity extends Activity {
                 + "var title=(document.title||'').trim();"
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
                 + "var sitePageReady=catalogText.length>80&&title.length>0&&!c&&!login&&!pageError;"
-                + "var kinozalBrowseReady=patronsBlock||browserPage||sitePageReady||(catalogRows>0&&catalogLooksReady);"
+                + "var kinozalBrowseReady=patronsBlock||(catalogRows>0&&catalogLooksReady);"
                 + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,sitePageReady:sitePageReady,pageError:pageError,patronsBlock:patronsBlock,browserPage:browserPage,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
@@ -6606,7 +6606,16 @@ public class MainActivity extends Activity {
                         // Kinozal may serve the catalogue on a redirected URL. The actual
                         // rendered torrent rows plus catalogue text are the success signal.
                         boolean patronsBlockReady = state.optBoolean("kinozalBrowseReady", false);
-                        boolean catalogReady = patronsBlockReady;
+                        // A generic browser/site page is not proof that Turnstile finished.
+                        // Never dismiss the visible challenge while Cloudflare markers,
+                        // a challenge URL, or a login/error document are still present.
+                        boolean challengePageStillVisible = challengeStillActive
+                                || isCloudflareChallengeUrl(view.getUrl())
+                                || isCloudflareChallengeContinuation(requestedUrl, view.getUrl());
+                        boolean loginOrErrorPage = state.optBoolean("login", false)
+                                || state.optBoolean("pageError", false);
+                        boolean catalogReady = patronsBlockReady
+                                && !challengePageStillVisible && !loginOrErrorPage;
                         String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
