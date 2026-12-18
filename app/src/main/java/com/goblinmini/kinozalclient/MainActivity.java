@@ -171,6 +171,8 @@ public class MainActivity extends Activity {
     // True while the shared WebView is displaying an active Cloudflare challenge.
     // The user must be able to open the interactive window without navigating away.
     private boolean cloudflareChallengeInProgress = false;
+    // Challenge generation fences delayed WebView callbacks.
+    private long cloudflareUiGeneration = 0L;
     // Original protected URL that must remain visible while the user completes a Cloudflare check.
     private String pendingCloudflareChallengeUrl = "";
     private boolean cloudflareWindowForChallenge = false;
@@ -646,6 +648,7 @@ public class MainActivity extends Activity {
      * Cloudflare polling instead of creating a competing WebView.
      */
     private void onNativeCloudflareChallenge(String url, int statusCode, String cfRay) {
+        final long challengeGeneration = client.getCloudflareChallengeController().getChallengeGeneration();
         final long challengeGeneration =
                 client.getCloudflareChallengeController().getChallengeGeneration();
         AuthDiagnostics.log(this, "CF_NATIVE_CALLBACK_RECEIVED",
@@ -653,6 +656,7 @@ public class MainActivity extends Activity {
                 + ", dialogShowing=" + (cloudflareDialog != null && cloudflareDialog.isShowing())
                 + ", inProgress=" + cloudflareChallengeInProgress + ", url=" + url);
         browserHandler.post(() -> {
+            if (challengeGeneration != client.getCloudflareChallengeController().getChallengeGeneration()) return;
             if (isFinishing() || isDestroyed()) {
                 client.getCloudflareChallengeController().onChallengeDismissed();
                 return;
@@ -673,6 +677,7 @@ public class MainActivity extends Activity {
                         "challenge window already visible; url=" + url);
                 return;
             }
+            cloudflareUiGeneration = challengeGeneration;
             cloudflareChallengeInProgress = true;
             cloudflareWindowForChallenge = true;
             pendingCloudflareChallengeUrl = url;
@@ -6215,6 +6220,8 @@ public class MainActivity extends Activity {
 
     private void waitForCloudflarePage(WebView view, String requestedUrl,
             BrowserPageCallback callback, long startedAt, int attempt) {
+        final long pollGeneration = cloudflareUiGeneration;
+        if (pollGeneration == 0L || pollGeneration != client.getCloudflareChallengeController().getChallengeGeneration()) return;
         if (view != sessionWebView || isFinishing() || isDestroyed()) {
             AuthDiagnostics.log(this, "CF_POLL_ABORTED",
                     "attempt=" + attempt + ", sameWebView=" + (view == sessionWebView)
@@ -6268,7 +6275,7 @@ public class MainActivity extends Activity {
             callback.onPage(null, lastBrowserError);
             return;
         }
-        if (android.os.SystemClock.elapsedRealtime() - startedAt > 80000L) {
+        if (android.os.SystemClock.elapsedRealtime() - startedAt > 180000L) {
             AuthDiagnostics.log(this, "CF_POLL_TIMEOUT",
                     "attempt=" + attempt + ", elapsedMs="
                     + (android.os.SystemClock.elapsedRealtime() - startedAt)
@@ -6280,7 +6287,10 @@ public class MainActivity extends Activity {
             callback.onPage(null, lastBrowserError);
             return;
         }
-        browserHandler.postDelayed(() -> view.evaluateJavascript(
+        browserHandler.postDelayed(() -> {
+            if (!cloudflareChallengeInProgress || pollGeneration != cloudflareUiGeneration
+                    || pollGeneration != client.getCloudflareChallengeController().getChallengeGeneration()) return;
+            view.evaluateJavascript(
                 "(function(){var h=document.documentElement?document.documentElement.outerHTML:'';"
                 + "var t=(document.title||'')+' '+(document.body?document.body.innerText:'');"
                 + "var l=(location.href||'').toLowerCase();"
@@ -6481,6 +6491,11 @@ public class MainActivity extends Activity {
                                     + ", dialogShowing=" + dialogWasShowing
                                     + ", resolved=" + cloudflareChallengeResolvedForReload
                                     + ", currentUrl=" + view.getUrl());
+                            if (pollGeneration != cloudflareUiGeneration
+                                    || pollGeneration != client.getCloudflareChallengeController().getChallengeGeneration()) {
+                                AuthDiagnostics.log(MainActivity.this, "CF_AUTO_CLOSE_REJECTED", "reason=stale_generation");
+                                return;
+                            }
                             if (cloudflareWindowForChallenge && cloudflareDialog != null
                                     && cloudflareDialog.isShowing()) {
                                 cloudflareDialog.dismiss();
@@ -6498,7 +6513,8 @@ public class MainActivity extends Activity {
                         }
                     } catch (Exception ignored) { }
                     waitForCloudflarePage(view, requestedUrl, callback, startedAt, attempt + 1);
-                }), attempt == 0 ? 1000 : 1200);
+                });
+        }, attempt == 0 ? 1000 : 1200);
     }
 
     private void deliverBrowserPage(WebView view, String url, String html,

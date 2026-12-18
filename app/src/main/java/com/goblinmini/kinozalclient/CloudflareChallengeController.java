@@ -24,17 +24,18 @@ public final class CloudflareChallengeController {
         dispatchPending();
     }
 
-    public boolean report(String url, int statusCode, String cfRay) {
-        if (!active.compareAndSet(false, true)) return false;
-        synchronized (this) {
-            lastChallengeSucceeded = false;
-            challengeGeneration++;
-        }
+    /** All parallel blocked requests join the same challenge generation. */
+    public synchronized long report(String url, int statusCode, String cfRay) {
+        if (active.get()) return challengeGeneration;
+        active.set(true);
+        lastChallengeSucceeded = false;
+        challengeGeneration++;
         pendingUrl = url;
         pendingStatus = statusCode;
         pendingRay = cfRay;
+        long generation = challengeGeneration;
         dispatchPending();
-        return true;
+        return generation;
     }
 
     private void dispatchPending() {
@@ -92,12 +93,15 @@ public final class CloudflareChallengeController {
     }
 
     /** Release waiting requests without retrying when the challenge UI failed. */
-    public void onChallengeDismissed() {
-        synchronized (this) {
-            pendingUrl = null;
-            lastChallengeSucceeded = false;
-            active.set(false);
-            notifyAll();
-        }
+    public synchronized void onChallengeDismissed(long generation) {
+        if (!active.get() || generation != challengeGeneration) return;
+        pendingUrl = null;
+        lastChallengeSucceeded = false;
+        active.set(false);
+        notifyAll();
+    }
+
+    public synchronized void onChallengeDismissed() {
+        onChallengeDismissed(challengeGeneration);
     }
 }
