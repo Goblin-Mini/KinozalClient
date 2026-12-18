@@ -839,10 +839,6 @@ public class MainActivity extends Activity {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         long lastSuccess = prefs.getLong(cloudflareSuccessKey(client.getMirror() + "/"), 0L);
         String clearance = getCloudflareClearanceCookie(client.getMirror() + "/");
-        if (!clearance.isEmpty() && lastSuccess == 0L) {
-            prefs.edit().putLong(cloudflareSuccessKey(client.getMirror() + "/"), now).apply();
-            return;
-        }
         if (!clearance.isEmpty() && lastSuccess > 0L
                 && now - lastSuccess < CF_REFRESH_INTERVAL_MS) return;
         if (browserRequestInFlight || pendingBrowserCallback != null || browserResponseProcessing
@@ -923,7 +919,6 @@ public class MainActivity extends Activity {
 
     private void finishSilentCloudflareRefresh(boolean success, String url) {
         if (!cloudflareSilentRefreshInProgress) return;
-        cloudflareSilentRefreshInProgress = false;
         if (success) {
             executeSafely(sessionPersistenceIo, () -> {
                 try {
@@ -939,13 +934,16 @@ public class MainActivity extends Activity {
                     AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_SUCCESS",
                             "host=" + Uri.parse(url).getHost()
                             + ", clearancePresent=" + !getCloudflareClearanceCookie(url).isEmpty());
+                    browserHandler.post(() -> cloudflareSilentRefreshInProgress = false);
                 } catch (Exception e) {
                     AuthDiagnostics.log(MainActivity.this, "CF_SILENT_REFRESH_PERSIST_FAILED",
                             "error=" + e.getClass().getSimpleName());
+                    browserHandler.post(() -> cloudflareSilentRefreshInProgress = false);
                 }
             });
-        } else if (cloudflareRefreshWebView != null) {
-            cloudflareRefreshWebView.stopLoading();
+        } else {
+            cloudflareSilentRefreshInProgress = false;
+            if (cloudflareRefreshWebView != null) cloudflareRefreshWebView.stopLoading();
         }
     }
 
