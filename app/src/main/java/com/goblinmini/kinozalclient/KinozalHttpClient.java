@@ -683,9 +683,16 @@ public final class KinozalHttpClient {
 
     /** Import cookies created by the browser-based Cloudflare check. */
     public synchronized void importBrowserCookies(String cookieHeader) throws Exception {
+        importBrowserCookies(cookieHeader, baseUrl + "/");
+    }
+
+    /** Import cookies for the exact challenged host (including dl.kinozal.tv mirrors). */
+    public synchronized void importBrowserCookies(String cookieHeader, String cookieUrl) throws Exception {
         if (cookieHeader == null || cookieHeader.trim().isEmpty()) return;
-        URI origin = URI.create(baseUrl);
+        URI origin = URI.create(cookieUrl == null || cookieUrl.trim().isEmpty()
+                ? baseUrl + "/" : cookieUrl);
         String host = origin.getHost();
+        if (host == null) return;
         for (String part : cookieHeader.split(";")) {
             String item = part.trim();
             int equals = item.indexOf('=');
