@@ -594,7 +594,24 @@ public class MainActivity extends Activity {
                 }
             });
         });
+        final String clearanceBeforeWindow = getCloudflareClearanceCookie(base + "/");
         dialog.show();
+        // Cloudflare can replace the challenge document with script without a new
+        // navigation, so observe the HttpOnly cookie independently of onPageFinished.
+        final Runnable[] clearancePoll = new Runnable[1];
+        clearancePoll[0] = () -> {
+            if (cloudflareDialog != dialog || !dialog.isShowing()
+                    || isFinishing() || isDestroyed()) return;
+            String currentClearance = getCloudflareClearanceCookie(base + "/");
+            if (!currentClearance.isEmpty() && !currentClearance.equals(clearanceBeforeWindow)) {
+                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_COOKIE_CHANGED",
+                        "source=500ms_window_poll, changed=true");
+                flushCloudflareCookiesAndRetry();
+                return;
+            }
+            browserHandler.postDelayed(clearancePoll[0], 500L);
+        };
+        browserHandler.postDelayed(clearancePoll[0], 500L);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
             dialog.getWindow().setLayout(Math.min(dp(560),
@@ -6328,7 +6345,7 @@ public class MainActivity extends Activity {
                     + ", requested=" + requestedUrl + ", actual=" + view.getUrl());
             cloudflareChallengeInProgress = false;
             client.getCloudflareChallengeController().onChallengeDismissed();
-            lastBrowserError = "Cloudflare не завершил проверку за 80 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
+            lastBrowserError = "Cloudflare не завершил проверку за 180 секунд. Откройте Авторизация и завершите проверку в окне Kinozal.";
             appendFeedDiagnostic("CLOUDFLARE_WAIT_TIMEOUT", "url=" + requestedUrl);
             callback.onPage(null, lastBrowserError);
             return;
