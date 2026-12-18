@@ -6499,10 +6499,10 @@ public class MainActivity extends Activity {
             // on my.php while a protected catalogue request is waiting for clearance.
             // Do not abandon the challenge or report a false stale response: restore
             // the original protected URL and continue polling the same request.
-            Uri actualUri = currentUrl == null ? null : Uri.parse(currentUrl);
-            String actualPath = actualUri == null ? "" : actualUri.getPath();
-            if (actualUri != null && actualUri.getHost() != null
-                    && actualUri.getHost().equalsIgnoreCase(Uri.parse(client.getMirror()).getHost())
+            Uri profileUri = currentUrl == null ? null : Uri.parse(currentUrl);
+            String actualPath = profileUri == null ? "" : profileUri.getPath();
+            if (profileUri != null && profileUri.getHost() != null
+                    && profileUri.getHost().equalsIgnoreCase(Uri.parse(client.getMirror()).getHost())
                     && "/my.php".equalsIgnoreCase(actualPath)
                     && activeBrowserRequestUrl != null && !activeBrowserRequestUrl.isEmpty()) {
                 String retryUrl = activeBrowserRequestUrl;
