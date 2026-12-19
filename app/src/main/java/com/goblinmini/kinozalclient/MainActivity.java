@@ -178,6 +178,9 @@ public class MainActivity extends Activity {
     // A successful clearance can arrive before Kinozal renders the protected page.
     // Reload the original URL once with the newly issued cookie, then keep polling.
     private boolean cloudflareClearanceReloadIssued = false;
+    // Snapshot the clearance value before this challenge; an old cookie must not
+    // be mistaken for completion of the challenge currently on screen.
+    private String cloudflareClearanceCookieAtChallengeStart = "";
     private AlertDialog cloudflareDialog;
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
@@ -6174,6 +6177,11 @@ public class MainActivity extends Activity {
                                 || isCloudflareChallengeContinuation(url, view.getUrl())) {
                             if (!cloudflareChallengeInProgress) {
                                 cloudflareClearanceReloadIssued = false;
+                                cloudflareClearanceCookieAtChallengeStart =
+                                        getCloudflareClearanceCookieValue(
+                                                CookieManager.getInstance().getCookie(client.getMirror()));
+                                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
+                                        "cookiePresent=" + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
                             }
                             cloudflareChallengeInProgress = true;
                             client.getCloudflareChallengeController().beginBrowserChallenge(
@@ -6342,6 +6350,9 @@ public class MainActivity extends Activity {
                         String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
+                        String currentClearanceCookie = getCloudflareClearanceCookieValue(nativeCookieSnapshot);
+                        boolean clearanceChanged = !currentClearanceCookie.isEmpty()
+                                && !currentClearanceCookie.equals(cloudflareClearanceCookieAtChallengeStart);
                         boolean challengeStillActive = state.optBoolean("challenge", false);
                         if (attempt == 0 || attempt % 5 == 0 || catalogReady
                                 || state.optBoolean("login", false)) {
@@ -6351,6 +6362,7 @@ public class MainActivity extends Activity {
                                     + ", challenge=" + state.optBoolean("challenge", false)
                                     + ", clearanceCookie=" + clearanceReady
                                     + ", nativeClearanceCookie=" + nativeClearanceReady
+                                    + ", clearanceChanged=" + clearanceChanged
                                     + ", turnstileToken=" + state.optBoolean("turnstileToken", false)
                                     + ", readyState=" + state.optString("ready", "")
                                     + ", catalogRows=" + catalogRows
@@ -6366,7 +6378,10 @@ public class MainActivity extends Activity {
                         // Turnstile can set cf_clearance before Kinozal has rendered browse.php.
                         // In that case persist the native (including HttpOnly) cookie and reload
                         // the original protected URL exactly once; the next poll waits for real rows.
-                        if (clearanceReady && !challengeStillActive
+                        // Presence alone is not proof that this challenge was solved:
+                        // an old cf_clearance cookie may already exist when the challenge starts.
+                        // Reload only after Cloudflare issues a different clearance value.
+                        if (clearanceChanged
                                 && !state.optBoolean("login", false) && !catalogReady
                                 && !cloudflareClearanceReloadIssued) {
                             String protectedUrl = pendingCloudflareChallengeUrl;
@@ -6816,7 +6831,19 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasCloudflareClearanceCookie(String cookies) {
-        return cookies != null && cookies.matches("(?is).*\\bcf_clearance=[^;\\s]+.*");
+        return !getCloudflareClearanceCookieValue(cookies).isEmpty();
+    }
+
+    private String getCloudflareClearanceCookieValue(String cookies) {
+        if (cookies == null || cookies.trim().isEmpty()) return "";
+        for (String part : cookies.split(";")) {
+            String cookie = part.trim();
+            if (cookie.regionMatches(true, 0, "cf_clearance=", 0, 13)) {
+                String value = cookie.substring(13).trim();
+                return value;
+            }
+        }
+        return "";
     }
 
     private boolean isCloudflareOnlyQueryChange(Uri expected, Uri actual) {
