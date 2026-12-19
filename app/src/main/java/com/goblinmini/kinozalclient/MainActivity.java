@@ -6296,7 +6296,7 @@ public class MainActivity extends Activity {
                 "(function(){var h=document.documentElement?document.documentElement.outerHTML:'';"
                 + "var t=(document.title||'')+' '+(document.body?document.body.innerText:'');"
                 + "var l=(location.href||'').toLowerCase();"
-                + "var phrase=/just a moment|one moment|один момент|проверка браузера|проверяем ваш браузер|checking your browser|enable javascript and cookies|attention required|verify you are human|performing security verification/i.test(t);
+                + "var phrase=/just a moment|one moment|один момент|проверка браузера|проверяем ваш браузер|checking your browser|enable javascript and cookies|attention required|verify you are human|performing security verification/i.test(t);"
                 + "var form=document.querySelector('#challenge-form,.cf-challenge');"
                 + "var response=document.querySelector('input[name=cf-turnstile-response],textarea[name=cf-turnstile-response]');"
                 + "var token=!!(response&&response.value&&response.value.length>10);"
