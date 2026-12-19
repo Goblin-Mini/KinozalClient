@@ -8433,13 +8433,14 @@ public class MainActivity extends Activity {
                             + ", cookieCount=" + cookieCountAfterClose);
                     if (status != null) status.setText("Проверка Cloudflare отменена.");
                 } else {
+                    // waitForCloudflarePage() already delivered the protected page
+                    // through deliverBrowserPage(). Loading the catalogue again here
+                    // creates a second protected request immediately after clearance
+                    // and can trigger another Cloudflare challenge.
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                            "resolved=true, path=" + reloadPath + ", title=" + reloadTitle);
-                    browserHandler.postDelayed(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        pendingCloudflareChallengeUrl = "";
-                        load(reloadPath, reloadTitle);
-                    }, 700L);
+                            "resolved=true, alreadyDelivered=true, path=" + reloadPath
+                            + ", title=" + reloadTitle);
+                    pendingCloudflareChallengeUrl = "";
                 }
             }
             // If the user closes the first-launch authorization window without
