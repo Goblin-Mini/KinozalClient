@@ -6366,10 +6366,7 @@ public class MainActivity extends Activity {
                         // Turnstile can set cf_clearance before Kinozal has rendered browse.php.
                         // In that case persist the native (including HttpOnly) cookie and reload
                         // the original protected URL exactly once; the next poll waits for real rows.
-                        // cf_clearance is the server-issued proof of clearance. Cloudflare can keep
-                        // challenge wording/DOM markers in the interstitial briefly after
-                        // issuing it, so do not let stale text prevent the one protected reload.
-                        if (clearanceReady
+                        if (clearanceReady && !challengeStillActive
                                 && !state.optBoolean("login", false) && !catalogReady
                                 && !cloudflareClearanceReloadIssued) {
                             String protectedUrl = pendingCloudflareChallengeUrl;
