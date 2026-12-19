@@ -6296,7 +6296,7 @@ public class MainActivity extends Activity {
                 "(function(){var h=document.documentElement?document.documentElement.outerHTML:'';"
                 + "var t=(document.title||'')+' '+(document.body?document.body.innerText:'');"
                 + "var l=(location.href||'').toLowerCase();"
-                + "var phrase=/just a moment|checking your browser|enable javascript and cookies|attention required|verify you are human|performing security verification/i.test(t);"
+                + "var phrase=/just a moment|one moment|один момент|проверка браузера|проверяем ваш браузер|checking your browser|enable javascript and cookies|attention required|verify you are human|performing security verification/i.test(t);
                 + "var form=document.querySelector('#challenge-form,.cf-challenge');"
                 + "var response=document.querySelector('input[name=cf-turnstile-response],textarea[name=cf-turnstile-response]');"
                 + "var token=!!(response&&response.value&&response.value.length>10);"
@@ -6381,7 +6381,7 @@ public class MainActivity extends Activity {
                         // Presence alone is not proof that this challenge was solved:
                         // an old cf_clearance cookie may already exist when the challenge starts.
                         // Reload only after Cloudflare issues a different clearance value.
-                        if (clearanceChanged
+                        if (clearanceChanged && !challengeStillActive
                                 && !state.optBoolean("login", false) && !catalogReady
                                 && !cloudflareClearanceReloadIssued) {
                             String protectedUrl = pendingCloudflareChallengeUrl;
@@ -6615,6 +6615,10 @@ public class MainActivity extends Activity {
         if (html == null || html.isEmpty()) return false;
         String lower = html.toLowerCase(java.util.Locale.ROOT);
         return lower.contains("just a moment")
+                || lower.contains("one moment")
+                || lower.contains("один момент")
+                || lower.contains("проверка браузера")
+                || lower.contains("проверяем ваш браузер")
                 || lower.contains("cf-chl-")
                 || lower.contains("challenge-platform")
                 || lower.contains("checking your browser")
