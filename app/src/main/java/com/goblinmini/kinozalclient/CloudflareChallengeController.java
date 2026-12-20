@@ -99,6 +99,15 @@ public final class CloudflareChallengeController {
      * Native request workers wait here while the UI completes the browser
      * challenge. Returning true means the original request may be retried.
      */
+    /**
+     * Wait only when a challenge is active. Background catalogue work uses this
+     * gate before starting a request; a completed/no challenge is not a failure.
+     */
+    public synchronized boolean awaitIfActive(long timeoutMs) {
+        if (!active.get()) return true;
+        return awaitClearance(timeoutMs);
+    }
+
     public synchronized boolean awaitClearance(long timeoutMs) {
         long deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs;
         while (active.get()) {
