@@ -43,11 +43,11 @@ final class BrowserFeedFetcher {
     // another worker's override while its page is still loading.
     static synchronized Result fetch(Context context, String url, String userAgent, Integer localProxyPort,
             long timeoutMs) throws Exception {
-        return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs, 0);
+        return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs);
     }
 
     private static Result fetchInternal(Context context, String url, String userAgent,
-            Integer localProxyPort, long timeoutMs, int challengeRetry) throws Exception {
+            Integer localProxyPort, long timeoutMs) throws Exception {
         CloudflareChallengeController coordinator =
                 KinozalHttpClient.getSharedCloudflareChallengeController();
         if (coordinator.isInProgress() && !coordinator.awaitClearance(Math.max(timeoutMs, 180000L))) {
@@ -88,17 +88,24 @@ final class BrowserFeedFetcher {
                 poll[0] = () -> {
                     if (finished[0]) return;
                     web.evaluateJavascript("(function(){return JSON.stringify({html:"
-                            + "document.documentElement.outerHTML,text:(document.body&&document.body.innerText)||''});})()", value -> {
+                            + "document.documentElement.outerHTML,text:(document.body&&document.body.innerText)||'',title:document.title||''});})()", value -> {
                         if (finished[0]) return;
                         try {
                             String json = new JSONArray("[" + value + "]").getString(0);
                             org.json.JSONObject page = new org.json.JSONObject(json);
                             String html = page.optString("html", "");
-                            String text = page.optString("text", "").toLowerCase(java.util.Locale.ROOT);
+                            String text = (page.optString("title", "") + " "
+                                    + page.optString("text", "")).toLowerCase(java.util.Locale.ROOT);
                             boolean challenge = text.contains("just a moment")
+                                    || text.contains("one moment")
+                                    || text.contains("один момент")
+                                    || text.contains("проверка браузера")
+                                    || text.contains("проверяем ваш браузер")
                                     || text.contains("enable javascript and cookies")
                                     || text.contains("checking your browser")
-                                    || text.contains("attention required");
+                                    || text.contains("attention required")
+                                    || text.contains("verify you are human")
+                                    || text.contains("performing security verification");
                             if (challenge) {
                                 // Transfer this challenge to the single visible Activity WebView.
                                 finished[0] = true;
@@ -196,13 +203,6 @@ final class BrowserFeedFetcher {
         }
         // ProxyController is process-wide. Keep the shared app proxy override;
         // clearing it here would silently disable proxy for the visible session.
-        if (failure.get() instanceof CloudflareChallengeDetectedException) {
-            if (challengeRetry >= 1
-                    || !coordinator.awaitClearance(Math.max(timeoutMs, 180000L))) {
-                throw new java.io.IOException("Cloudflare требует проверки в видимом окне; проверка не завершена");
-            }
-            return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs, challengeRetry + 1);
-        }
         if (failure.get() != null) throw new Exception(failure.get());
         if (result.get() == null) throw new java.io.IOException("Фоновый WebView не вернул страницу");
         return result.get();
