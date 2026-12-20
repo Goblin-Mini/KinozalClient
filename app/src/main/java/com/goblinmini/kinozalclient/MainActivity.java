@@ -8033,6 +8033,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    private String safeWebViewLogUrl(String value) {
+        if (value == null || value.trim().isEmpty()) return "";
+        try {
+            Uri uri = Uri.parse(value);
+            // Query strings may contain Cloudflare challenge tokens; never log them.
+            return uri.buildUpon().clearQuery().fragment(null).build().toString();
+        } catch (Exception ignored) {
+            return value.split("\\?", 2)[0];
+        }
+    }
+
+    private String safeWebViewLogText(String value, int maxLength) {
+        if (value == null) return "";
+        String safe = value.replaceAll("(?i)(token|cookie|password|passwd|authorization)\\s*[:=]\\s*[^\\s,;]+", "$1=[redacted]")
+                .replaceAll("[\\r\\n\\t]+", " ").trim();
+        return safe.length() <= maxLength ? safe : safe.substring(0, maxLength);
+    }
+
     private void showLogin() {
         // Check the saved Kinozal session first; an expired session redirects to login.php.
         openCloudflareWindow();
@@ -8183,6 +8201,15 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onCreateWindow(WebView view, boolean isDialog,
                     boolean isUserGesture, android.os.Message resultMsg) { return false; }
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_CONSOLE_ERROR",
+                            "line=" + message.lineNumber()
+                            + ", source=" + safeWebViewLogUrl(message.sourceId())
+                            + ", message=" + safeWebViewLogText(message.message(), 180));
+                }
+                return true;
+            }
         });
         web.setWebViewClient(new WebViewClient() {
             private boolean allowed(Uri uri) {
@@ -8204,8 +8231,39 @@ public class MainActivity extends Activity {
                 showMessage("Переход на посторонний сайт заблокирован.");
                 return true;
             }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_PAGE_STARTED",
+                        "mainFrame=true, url=" + safeWebViewLogUrl(url)
+                        + ", challengeWindow=" + challengeOnlyWindow);
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) {
+                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_MAIN_FRAME_ERROR",
+                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            + ", code=" + error.getErrorCode()
+                            + ", description=" + safeWebViewLogText(error.getDescription().toString(), 160));
+                }
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceResponse response) {
+                super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame()) {
+                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_HTTP_ERROR",
+                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            + ", status=" + response.getStatusCode()
+                            + ", reason=" + safeWebViewLogText(response.getReasonPhrase(), 120));
+                }
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_PAGE_FINISHED",
+                        "mainFrame=true, url=" + safeWebViewLogUrl(url)
+                        + ", title=" + safeWebViewLogText(view.getTitle(), 120)
+                        + ", progress=" + view.getProgress()
+                        + ", challengeWindow=" + challengeOnlyWindow);
                 // This WebViewClient belongs to the interactive login dialog.
                 // It must never consume the Activity's pending catalogue request callback:
                 // the normal request-aware client owns that callback and its lifecycle.
@@ -8283,6 +8341,11 @@ public class MainActivity extends Activity {
         doneTopParams.leftMargin = dp(6);
         credentials.addView(done, doneTopParams);
         panel.addView(credentials, new LinearLayout.LayoutParams(-1, -2));
+        Button exitAuthorization = button("Выход");
+        LinearLayout.LayoutParams exitAuthorizationParams =
+                new LinearLayout.LayoutParams(-1, dp(42));
+        exitAuthorizationParams.topMargin = dp(4);
+        panel.addView(exitAuthorization, exitAuthorizationParams);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -8302,7 +8365,7 @@ public class MainActivity extends Activity {
         actions.addView(closeChallenge, closeParams);
         if (!challengeOnlyWindow) closeChallenge.setVisibility(View.GONE);
         if (challengeOnlyWindow) {
-            // Keep the TV cursor and explicit close control available during Turnstile.
+            // Keep the TV cursor and explicit exit control available during Turnstile.
             credentials.setVisibility(View.GONE);
         }
 
@@ -8357,6 +8420,15 @@ public class MainActivity extends Activity {
         });
         closeChallenge.setOnClickListener(v -> {
             // Manual close is a fallback only; it does not signal successful clearance.
+            if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
+                cloudflareDialog.dismiss();
+            }
+        });
+        exitAuthorization.setOnClickListener(v -> {
+            AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_EXIT_CLICKED",
+                    "challengeWindow=" + challengeOnlyWindow
+                    + ", challengeInProgress=" + cloudflareChallengeInProgress
+                    + ", url=" + safeWebViewLogUrl(web.getUrl()));
             if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
                 cloudflareDialog.dismiss();
             }
