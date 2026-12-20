@@ -201,6 +201,48 @@ public final class KinozalHttpClient {
                 .remove(SAVED_LOGIN_KEY).remove(SAVED_PASSWORD_KEY).apply();
     }
 
+    /** Clear Kinozal account state while retaining Cloudflare clearance for this mirror. */
+    public synchronized void clearAccountSessionPreserveCloudflareClearance(String browserCookieHeader)
+            throws Exception {
+        String clearance = null;
+        if (browserCookieHeader != null) {
+            for (String pair : browserCookieHeader.split(";")) {
+                String item = pair.trim();
+                int equals = item.indexOf('=');
+                if (equals > 0 && "cf_clearance".equalsIgnoreCase(item.substring(0, equals).trim())) {
+                    clearance = item;
+                    break;
+                }
+            }
+        }
+        java.net.CookieStore store = cookies.getCookieStore();
+        for (URI uri : new ArrayList<>(store.getURIs())) {
+            for (HttpCookie cookie : new ArrayList<>(store.get(uri))) {
+                if (cookie == null || !"cf_clearance".equalsIgnoreCase(cookie.getName())) {
+                    store.remove(uri, cookie);
+                }
+            }
+        }
+        if (clearance != null) {
+            String[] pair = clearance.split("=", 2);
+            HttpCookie cookie = new HttpCookie(pair[0].trim(), pair.length > 1 ? pair[1].trim() : "");
+            cookie.setDomain(URI.create(baseUrl).getHost());
+            cookie.setPath("/");
+            cookie.setSecure(true);
+            store.add(URI.create(baseUrl + "/"), cookie);
+        }
+        persistCookies();
+        SharedPreferences.Editor edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(SAVED_LOGIN_KEY).remove(SAVED_PASSWORD_KEY);
+        if (clearance == null) edit.remove(BROWSER_COOKIE_KEY);
+        else {
+            String encoded = Base64.encodeToString(
+                    encrypt(clearance.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+            edit.putString(BROWSER_COOKIE_KEY, encoded);
+        }
+        edit.commit();
+    }
+
     public synchronized void logout() {
         cookies.getCookieStore().removeAll();
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
