@@ -676,18 +676,18 @@ public class MainActivity extends Activity {
                         "challenge window already visible; url=" + url);
                 return;
             }
-                        if (!cloudflareChallengeInProgress) {
-                            cloudflareClearanceReloadIssued = false;
-                            cloudflareClearanceCookieAtChallengeStart =
-                                    getCloudflareClearanceCookieValue(
-                                            CookieManager.getInstance().getCookie(client.getMirror()));
-                            AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
-                                    "source=webview_http_403, cookiePresent="
-                                    + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
-                        }
-                        cloudflareChallengeInProgress = true;
-                        client.getCloudflareChallengeController().beginBrowserChallenge(
-                                request.getUrl().toString(), response.getStatusCode(), null);
+            if (!cloudflareChallengeInProgress) {
+                cloudflareClearanceReloadIssued = false;
+                cloudflareClearanceCookieAtChallengeStart =
+                        getCloudflareClearanceCookieValue(
+                                CookieManager.getInstance().getCookie(client.getMirror()));
+                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
+                        "source=native_http, cookiePresent="
+                        + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
+            }
+            cloudflareChallengeInProgress = true;
+            cloudflareWindowForChallenge = true;
+            pendingCloudflareChallengeUrl = url;
             if (sessionWebView == null) {
                 restoreBrowserSession(client.getSavedBrowserCookies() == null
                         ? "" : client.getSavedBrowserCookies());
@@ -6136,8 +6136,18 @@ public class MainActivity extends Activity {
                         // Mark the challenge before onPageFinished. Cloudflare may redirect
                         // the challenged catalogue request to login.php?m=5&__cf_chl_rt_tk=...
                         // before the DOM callback has a chance to identify the challenge.
+                        if (!cloudflareChallengeInProgress) {
+                            cloudflareClearanceReloadIssued = false;
+                            cloudflareClearanceCookieAtChallengeStart =
+                                    getCloudflareClearanceCookieValue(
+                                            CookieManager.getInstance().getCookie(client.getMirror()));
+                            AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
+                                    "source=webview_http_403, cookiePresent="
+                                    + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
+                        }
                         cloudflareChallengeInProgress = true;
                         client.getCloudflareChallengeController().beginBrowserChallenge(
+                                request.getUrl().toString(), response.getStatusCode(), null);
                                 request.getUrl().toString(), response.getStatusCode(), null);
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
                                 "allowing WebView challenge document; url=" + request.getUrl());
@@ -6194,18 +6204,9 @@ public class MainActivity extends Activity {
                             }
                             cloudflareChallengeInProgress = true;
                             client.getCloudflareChallengeController().beginBrowserChallenge(
-            if (!cloudflareChallengeInProgress) {
-                cloudflareClearanceReloadIssued = false;
-                cloudflareClearanceCookieAtChallengeStart =
-                        getCloudflareClearanceCookieValue(
-                                CookieManager.getInstance().getCookie(client.getMirror()));
-                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
-                        "source=native_http, cookiePresent="
-                        + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
-            }
-            cloudflareChallengeInProgress = true;
-            cloudflareWindowForChallenge = true;
-            pendingCloudflareChallengeUrl = url;
+                                    view.getUrl() == null ? url : view.getUrl(), 403, null);
+                            cloudflareWindowForChallenge = true;
+                            pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
                             // The request WebView is normally kept at 1x1 and invisible.
