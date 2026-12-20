@@ -44,10 +44,6 @@ public final class KinozalHttpClient {
     // One process-wide coordinator shared by Activity, native clients and workers.
     private static final CloudflareChallengeController CLOUDFLARE_CHALLENGE_CONTROLLER =
             new CloudflareChallengeController();
-    private static final java.util.concurrent.Semaphore CLOUDFLARE_RETRY_LANE =
-            new java.util.concurrent.Semaphore(1, true);
-    private static final java.util.concurrent.atomic.AtomicLong LAST_CLOUDFLARE_RETRY_AT =
-            new java.util.concurrent.atomic.AtomicLong(0L);
 
     public KinozalHttpClient(Context context, String mirror) {
         this.context = context.getApplicationContext();
@@ -218,39 +214,7 @@ public final class KinozalHttpClient {
 
     /** Download a protected file with the details page as Referer (Kinozal checks hotlink origin). */
     public byte[] fetchBytes(String target, String accept, String referer) throws Exception {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return fetchBytesOnce(target, accept, referer);
-            } catch (CloudflareChallengeException challenge) {
-                if (attempt >= 2 || !awaitSharedClearance()) throw challenge;
-            } catch (Exception failure) {
-                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    CLOUDFLARE_CHALLENGE_CONTROLLER.report(baseUrl + "/", 403, null);
-                    if (awaitSharedClearance()) continue;
-                }
-                throw failure;
-            }
-        }
-    }
-
-    /**
-     * All workers wait on one completed challenge generation. Serialize their
-     * retries so concurrent failures cannot stampede Kinozal immediately after
-     * a single clearance cookie is issued.
-     */
-private boolean awaitSharedClearance() throws InterruptedException {
-        if (!CLOUDFLARE_CHALLENGE_CONTROLLER.awaitClearance(180000L)) return false;
-        CLOUDFLARE_RETRY_LANE.acquire();
-        try {
-            long now = android.os.SystemClock.elapsedRealtime();
-            long previous = LAST_CLOUDFLARE_RETRY_AT.get();
-            long delay = Math.max(0L, 350L - (now - previous));
-            if (delay > 0L) Thread.sleep(delay);
-            LAST_CLOUDFLARE_RETRY_AT.set(android.os.SystemClock.elapsedRealtime());
-            return true;
-        } finally {
-            CLOUDFLARE_RETRY_LANE.release();
-        }
+        return fetchBytesOnce(target, accept, referer);
     }
 
     private byte[] fetchBytesOnce(String target, String accept, String referer) throws Exception {
@@ -344,19 +308,7 @@ private boolean awaitSharedClearance() throws InterruptedException {
      * request flow while avoiding WebView fetch stalls.
      */
     public String fetchTextWithReferer(String target, String referer) throws Exception {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return fetchTextWithRefererOnce(target, referer);
-            } catch (CloudflareChallengeException challenge) {
-                if (attempt >= 2 || !awaitSharedClearance()) throw challenge;
-            } catch (Exception failure) {
-                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    CLOUDFLARE_CHALLENGE_CONTROLLER.report(target, 403, null);
-                    if (awaitSharedClearance()) continue;
-                }
-                throw failure;
-            }
-        }
+        return fetchTextWithRefererOnce(target, referer);
     }
 
     private String fetchTextWithRefererOnce(String target, String referer) throws Exception {
@@ -423,19 +375,7 @@ private boolean awaitSharedClearance() throws InterruptedException {
     }
 
     private String request(String target, String method, String body, boolean formPost) throws Exception {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return requestOnce(target, method, body, formPost);
-            } catch (CloudflareChallengeException challenge) {
-                if (attempt >= 2 || !awaitSharedClearance()) throw challenge;
-            } catch (Exception failure) {
-                if (looksLikeCloudflareFailure(failure) && attempt < 2) {
-                    CLOUDFLARE_CHALLENGE_CONTROLLER.report(target, 403, null);
-                    if (awaitSharedClearance()) continue;
-                }
-                throw failure;
-            }
-        }
+        return requestOnce(target, method, body, formPost);
     }
 
     private String requestOnce(String target, String method, String body, boolean formPost) throws Exception {
