@@ -182,6 +182,8 @@ public class MainActivity extends Activity {
     // be mistaken for completion of the challenge currently on screen.
     private String cloudflareClearanceCookieAtChallengeStart = "";
     private AlertDialog cloudflareDialog;
+    private boolean pendingKinozalLogout = false;
+    private String pendingKinozalLogoutHost = "";
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
@@ -8294,6 +8296,31 @@ public class MainActivity extends Activity {
                         + ", title=" + safeWebViewLogText(view.getTitle(), 120)
                         + ", progress=" + view.getProgress()
                         + ", challengeWindow=" + challengeOnlyWindow);
+                if (pendingKinozalLogout) {
+                    view.evaluateJavascript("(function(){return !!document.querySelector('a[href*=\"logout.php?hash4u=\"]');})()", result -> {
+                        boolean stillAuthenticated = "true".equals(result);
+                        if (!stillAuthenticated && pendingKinozalLogout) {
+                            pendingKinozalLogout = false;
+                            String browserCookies = CookieManager.getInstance().getCookie(client.getMirror() + "/");
+                            try {
+                                client.clearAccountSessionPreserveCloudflareClearance(browserCookies);
+                                updateSidebarLoginStatus(false);
+                                AuthDiagnostics.log(MainActivity.this, "KINOZAL_LOGOUT_LOCAL_CLEANUP",
+                                        "confirmed=true, browserCookieCount=" + (browserCookies == null ? 0 : browserCookies.split(";").length));
+                                showMessage("Выход из аккаунта Kinozal выполнен. Сохранённые логин и пароль удалены.");
+                                if (cloudflareDialog != null && cloudflareDialog.isShowing()) cloudflareDialog.dismiss();
+                            } catch (Exception e) {
+                                AuthDiagnostics.log(MainActivity.this, "KINOZAL_LOGOUT_FAILED", "reason=local_cleanup");
+                                showMessage("Сайт выполнил выход, но не удалось очистить локальную сессию.");
+                            }
+                        } else if (pendingKinozalLogout) {
+                            pendingKinozalLogout = false;
+                            AuthDiagnostics.log(MainActivity.this, "KINOZAL_LOGOUT_FAILED", "reason=server_still_authenticated");
+                            showMessage("Kinozal не подтвердил выход из аккаунта.");
+                        }
+                    });
+                    return;
+                }
                 // This WebViewClient belongs to the interactive login dialog.
                 // It must never consume the Activity's pending catalogue request callback:
                 // the normal request-aware client owns that callback and its lifecycle.
@@ -8371,7 +8398,8 @@ public class MainActivity extends Activity {
         doneTopParams.leftMargin = dp(6);
         credentials.addView(done, doneTopParams);
         panel.addView(credentials, new LinearLayout.LayoutParams(-1, -2));
-        Button exitAuthorization = button("Выход");
+        Button exitAuthorization = button(challengeOnlyWindow ? "Закрыть" : "Выйти из аккаунта");
+        if (challengeOnlyWindow) exitAuthorization.setVisibility(View.GONE);
         LinearLayout.LayoutParams exitAuthorizationParams =
                 new LinearLayout.LayoutParams(-1, dp(42));
         exitAuthorizationParams.topMargin = dp(4);
@@ -8455,13 +8483,36 @@ public class MainActivity extends Activity {
             }
         });
         exitAuthorization.setOnClickListener(v -> {
-            AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_EXIT_CLICKED",
-                    "challengeWindow=" + challengeOnlyWindow
-                    + ", challengeInProgress=" + cloudflareChallengeInProgress
-                    + ", url=" + safeWebViewLogUrl(web.getUrl()));
-            if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
-                cloudflareDialog.dismiss();
-            }
+            if (challengeOnlyWindow) return;
+            if (pendingKinozalLogout) return;
+            AuthDiagnostics.log(MainActivity.this, "KINOZAL_LOGOUT_START",
+                    "url=" + safeWebViewLogUrl(web.getUrl()));
+            web.evaluateJavascript("(function(){var a=document.querySelector('a[href*="logout.php?hash4u="]');return a?a.href:'';})()", value -> {
+                String logoutUrl = "";
+                try { logoutUrl = new org.json.JSONTokener(value == null ? "\"\"" : value).nextValue().toString(); }
+                catch (Exception ignored) { }
+                try {
+                    Uri target = Uri.parse(logoutUrl);
+                    Uri origin = Uri.parse(client.getMirror());
+                    boolean valid = "https".equalsIgnoreCase(target.getScheme())
+                            && target.getHost() != null && target.getHost().equalsIgnoreCase(origin.getHost())
+                            && target.getPath() != null
+                            && target.getPath().toLowerCase(java.util.Locale.ROOT).endsWith("/logout.php")
+                            && target.getQueryParameter("hash4u") != null;
+                    if (!valid) {
+                        AuthDiagnostics.log(MainActivity.this, "KINOZAL_LOGOUT_FAILED", "reason=logout_link_not_found_or_invalid");
+                        showMessage("На странице Kinozal не найдена действующая ссылка выхода. Сначала откройте страницу профиля.");
+                        return;
+                    }
+                    pendingKinozalLogout = true;
+                    pendingKinozalLogoutHost = target.getHost();
+                    exitAuthorization.setEnabled(false);
+                    web.loadUrl(logoutUrl);
+                } catch (Exception e) {
+                    AuthDiagnostics.log(MainActivity.this, "KINOZAL_LOGOUT_FAILED", "reason=invalid_logout_url");
+                    showMessage("Не удалось определить ссылку выхода Kinozal.");
+                }
+            });
         });
         insert.setOnClickListener(v -> {
             String username = loginField.getText().toString();
