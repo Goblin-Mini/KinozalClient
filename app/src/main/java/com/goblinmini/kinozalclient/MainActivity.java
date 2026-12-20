@@ -6323,9 +6323,11 @@ public class MainActivity extends Activity {
                 + "var response=document.querySelector('input[name=cf-turnstile-response],textarea[name=cf-turnstile-response]');"
                 + "var token=!!(response&&response.value&&response.value.length>10);"
                 + "var clearance=document.cookie.split(';').some(function(x){return /^\\s*cf_clearance=/.test(x)&&x.split('=').slice(1).join('=').trim().length>0;});"
-                 + "var markers=!!document.querySelector('#challenge-running,#challenge-spinner,.cf-challenge')||!!form;"
+                + "var turnstileFrame=!!document.querySelector('iframe[src*=turnstile],iframe[src*=challenge],iframe[title*=challenge i]');"
+                + "var cfOptions=typeof window._cf_chl_opt!=='undefined';"
+                + "var markers=!!document.querySelector('#challenge-running,#challenge-spinner,.cf-challenge')||!!form||turnstileFrame||cfOptions;"
                 + "var challengeUrl=/cdn-cgi\\/challenge-platform|__cf_chl|cf_chl_/.test(l);"
-                 + "var c=!token&&(phrase||markers||challengeUrl);"
+                + "var c=phrase||markers||challengeUrl;"
                 + "var ready=document.readyState;"
                 + "var catalogRows=Math.max(document.querySelectorAll('table.t_peer td.nam a[href*=\\\"details.php\\\"],table.t_peer tr td.nam a').length,"
                 + "document.querySelectorAll('a[href*=\\\"details.php\\\"]').length,"
@@ -6485,16 +6487,27 @@ public class MainActivity extends Activity {
                                     && !"/login.php".equalsIgnoreCase(currentUri.getPath())
                                     && !"/takelogin.php".equalsIgnoreCase(currentUri.getPath());
                             if (!onProtectedPage) {
-                                // Clearance is ready, but the browser is still on Cloudflare's
-                                // interstitial. Reload the exact original endpoint and wait for
-                                // that response before completing the catalogue callback.
-                                final String retryProtectedUrl = protectedUrl;
-                                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_PROTECTED_URL",
-                                        "from=" + view.getUrl() + ", target=" + retryProtectedUrl);
-                                // Keep requests blocked until the protected page has loaded.
-                                view.loadUrl(retryProtectedUrl);
-                                browserHandler.postDelayed(() ->
-                                        waitForCloudflarePage(view, retryProtectedUrl, callback, startedAt, attempt + 1), 900L);
+                                // The protected URL may be retried only once after clearance.
+                                // A second forced navigation can restart Turnstile and produce
+                                // the repeated CAPTCHA loop seen in the automatic challenge window.
+                                if (!cloudflareClearanceReloadIssued) {
+                                    cloudflareClearanceReloadIssued = true;
+                                    final String retryProtectedUrl = protectedUrl;
+                                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_PROTECTED_URL",
+                                            "from=" + view.getUrl() + ", target=" + retryProtectedUrl
+                                            + ", attempt=" + (attempt + 1));
+                                    view.loadUrl(retryProtectedUrl);
+                                    browserHandler.postDelayed(() ->
+                                            waitForCloudflarePage(view, retryProtectedUrl, callback,
+                                                    startedAt, attempt + 1), 900L);
+                                } else {
+                                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_SUPPRESSED",
+                                            "reason=protected_url_retry_already_used"
+                                            + ", current=" + view.getUrl()
+                                            + ", target=" + protectedUrl);
+                                    waitForCloudflarePage(view, requestedUrl, callback,
+                                            startedAt, attempt + 1);
+                                }
                                 return;
                             }
 
