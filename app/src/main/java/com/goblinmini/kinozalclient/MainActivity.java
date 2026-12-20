@@ -676,9 +676,18 @@ public class MainActivity extends Activity {
                         "challenge window already visible; url=" + url);
                 return;
             }
-            cloudflareChallengeInProgress = true;
-            cloudflareWindowForChallenge = true;
-            pendingCloudflareChallengeUrl = url;
+                        if (!cloudflareChallengeInProgress) {
+                            cloudflareClearanceReloadIssued = false;
+                            cloudflareClearanceCookieAtChallengeStart =
+                                    getCloudflareClearanceCookieValue(
+                                            CookieManager.getInstance().getCookie(client.getMirror()));
+                            AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
+                                    "source=webview_http_403, cookiePresent="
+                                    + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
+                        }
+                        cloudflareChallengeInProgress = true;
+                        client.getCloudflareChallengeController().beginBrowserChallenge(
+                                request.getUrl().toString(), response.getStatusCode(), null);
             if (sessionWebView == null) {
                 restoreBrowserSession(client.getSavedBrowserCookies() == null
                         ? "" : client.getSavedBrowserCookies());
@@ -6185,9 +6194,18 @@ public class MainActivity extends Activity {
                             }
                             cloudflareChallengeInProgress = true;
                             client.getCloudflareChallengeController().beginBrowserChallenge(
-                                    view.getUrl() == null ? url : view.getUrl(), 403, null);
-                            cloudflareWindowForChallenge = true;
-                            pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
+            if (!cloudflareChallengeInProgress) {
+                cloudflareClearanceReloadIssued = false;
+                cloudflareClearanceCookieAtChallengeStart =
+                        getCloudflareClearanceCookieValue(
+                                CookieManager.getInstance().getCookie(client.getMirror()));
+                AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
+                        "source=native_http, cookiePresent="
+                        + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
+            }
+            cloudflareChallengeInProgress = true;
+            cloudflareWindowForChallenge = true;
+            pendingCloudflareChallengeUrl = url;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
                             // The request WebView is normally kept at 1x1 and invisible.
@@ -6301,9 +6319,9 @@ public class MainActivity extends Activity {
                 + "var response=document.querySelector('input[name=cf-turnstile-response],textarea[name=cf-turnstile-response]');"
                 + "var token=!!(response&&response.value&&response.value.length>10);"
                 + "var clearance=document.cookie.split(';').some(function(x){return /^\\s*cf_clearance=/.test(x)&&x.split('=').slice(1).join('=').trim().length>0;});"
-                + "var markers=!!document.querySelector('#challenge-running,#challenge-stage,#challenge-spinner,form#challenge-form,.cf-challenge');"
+                 + "var markers=!!document.querySelector('#challenge-running,#challenge-spinner,.cf-challenge')||!!form;"
                 + "var challengeUrl=/cdn-cgi\\/challenge-platform|__cf_chl|cf_chl_/.test(l);"
-                + "var c=phrase||markers||!!form;"
+                 + "var c=!token&&(phrase||markers||challengeUrl);"
                 + "var ready=document.readyState;"
                 + "var catalogRows=Math.max(document.querySelectorAll('table.t_peer td.nam a[href*=\\\"details.php\\\"],table.t_peer tr td.nam a').length,"
                 + "document.querySelectorAll('a[href*=\\\"details.php\\\"]').length,"
