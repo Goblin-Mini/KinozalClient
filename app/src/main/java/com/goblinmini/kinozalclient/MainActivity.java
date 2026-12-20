@@ -8487,7 +8487,7 @@ public class MainActivity extends Activity {
             if (pendingKinozalLogout) return;
             AuthDiagnostics.log(MainActivity.this, "KINOZAL_LOGOUT_START",
                     "url=" + safeWebViewLogUrl(web.getUrl()));
-            web.evaluateJavascript("(function(){var a=document.querySelector('a[href*="logout.php?hash4u="]');return a?a.href:'';})()", value -> {
+            web.evaluateJavascript("(function(){var a=document.querySelector(\"a[href*=\\'logout.php?hash4u=\\']\");return a?a.href:'';})()", value -> {
                 String logoutUrl = "";
                 try { logoutUrl = new org.json.JSONTokener(value == null ? "\"\"" : value).nextValue().toString(); }
                 catch (Exception ignored) { }
