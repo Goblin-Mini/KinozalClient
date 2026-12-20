@@ -6093,9 +6093,22 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return request.isForMainFrame() && !isMirror(request.getUrl());
             }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_PAGE_STARTED",
+                        "url=" + safeWebViewLogUrl(url)
+                        + ", requestInFlight=" + browserRequestInFlight
+                        + ", challenge=" + cloudflareChallengeInProgress);
+            }
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) {
+                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_MAIN_FRAME_ERROR",
+                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            + ", code=" + error.getErrorCode()
+                            + ", description=" + safeWebViewLogText(error.getDescription().toString(), 160));
+                }
                 if (request.isForMainFrame() && pendingBrowserCallback != null
                         && isCurrentBrowserResponse(view, request.getUrl().toString())) {
                     // Android reports DNS resolution failures as ERROR_HOST_LOOKUP
@@ -6170,8 +6183,25 @@ public class MainActivity extends Activity {
                     cb.onPage(null, lastBrowserError);
                 }
             }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceResponse response) {
+                super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame()) {
+                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_HTTP_ERROR",
+                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            + ", status=" + response.getStatusCode()
+                            + ", reason=" + safeWebViewLogText(response.getReasonPhrase(), 120)
+                            + ", challenge=" + cloudflareChallengeInProgress);
+                }
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_PAGE_FINISHED",
+                        "url=" + safeWebViewLogUrl(url)
+                        + ", title=" + safeWebViewLogText(view.getTitle(), 120)
+                        + ", progress=" + view.getProgress()
+                        + ", requestInFlight=" + browserRequestInFlight
+                        + ", challenge=" + cloudflareChallengeInProgress);
                 if (pendingBrowserCallback != null && !browserResponseProcessing
                         && isCurrentBrowserResponse(view, url)) {
                     browserResponseProcessing = true;
