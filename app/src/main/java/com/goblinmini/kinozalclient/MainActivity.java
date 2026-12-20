@@ -6146,6 +6146,7 @@ public class MainActivity extends Activity {
                                     + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
                         }
                         cloudflareChallengeInProgress = true;
+                        browserRequestQueue.clear();
                         client.getCloudflareChallengeController().beginBrowserChallenge(
                                 request.getUrl().toString(), response.getStatusCode(), null);
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
@@ -6202,6 +6203,7 @@ public class MainActivity extends Activity {
                                         "cookiePresent=" + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
                             }
                             cloudflareChallengeInProgress = true;
+                            browserRequestQueue.clear();
                             client.getCloudflareChallengeController().beginBrowserChallenge(
                                     view.getUrl() == null ? url : view.getUrl(), 403, null);
                             cloudflareWindowForChallenge = true;
@@ -6525,6 +6527,9 @@ public class MainActivity extends Activity {
                             deliverBrowserPage(view, view.getUrl(), html, callback, 0L);
                             cloudflareChallengeInProgress = false;
                             client.getCloudflareChallengeController().onChallengeFinished();
+                            // Requests queued before the challenge may resume only
+                            // after the protected page has been delivered.
+                            runNextBrowserRequest();
                             return;
                         }
                         if (state.optBoolean("login", false)) {
@@ -6648,6 +6653,19 @@ public class MainActivity extends Activity {
             java.util.function.Consumer<String> callback) {
         final long webRequestStartedAt = RuntimeDiagnostics.now();
         RuntimeDiagnostics.event("WEB_REQUEST_START", "path=" + path + ", queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
+        // Cloudflare owns the single WebView/network lane until the protected
+        // page has been reloaded and delivered. Never let queued catalogue work
+        // start another request while the challenge is active.
+        String requestedTarget = path.startsWith("http") ? path
+                : client.getMirror() + "/" + path.replaceFirst("^/+", "");
+        if (cloudflareChallengeInProgress
+                && !isAllowedCloudflareChallengeNavigation(requestedTarget)) {
+            lastBrowserError = "Запрос каталога отложен до завершения проверки Cloudflare.";
+            AuthDiagnostics.log(this, "WEB_REQUEST_BLOCKED_DURING_CLOUDFLARE",
+                    "path=" + path + ", pending=" + pendingCloudflareChallengeUrl);
+            callback.accept(null);
+            return;
+        }
         WebView web = sessionWebView;
         if (web == null) {
             lastBrowserError = "Браузерная сессия недоступна.";
@@ -6681,8 +6699,7 @@ public class MainActivity extends Activity {
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
         web.setVisibility(View.INVISIBLE);
         if (web.getParent() == null) root.addView(web, new LinearLayout.LayoutParams(1, 1));
-        String target = path.startsWith("http") ? path
-                : client.getMirror() + "/" + path.replaceFirst("^/+", "");
+        String target = requestedTarget;
         activeBrowserRequestUrl = target;
         browserDnsRetryCount = 0;
         browserRequestInFlight = true;
@@ -6808,8 +6825,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isAllowedCloudflareChallengeNavigation(String target) {
+        if (target == null || target.trim().isEmpty()) return false;
+        String pending = pendingCloudflareChallengeUrl;
+        if (pending == null || pending.trim().isEmpty()) return false;
+        try {
+            Uri targetUri = Uri.parse(target);
+            Uri pendingUri = Uri.parse(pending);
+            if (targetUri.getHost() == null || pendingUri.getHost() == null
+                    || !targetUri.getHost().equalsIgnoreCase(pendingUri.getHost())) return false;
+            // Permit only the active challenge document and the one original
+            // protected URL used for the post-cookie control reload.
+            return target.equals(pending)
+                    || isCloudflareChallengeContinuation(pending, target)
+                    || isCloudflareChallengeContinuation(target, pending);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private void runNextBrowserRequest() {
-        if (browserRequestInFlight || autoSessionRestoreInProgress || browserRequestQueue.isEmpty()) return;
+        if (cloudflareChallengeInProgress || client.getCloudflareChallengeController().isInProgress()
+                || browserRequestInFlight || autoSessionRestoreInProgress
+                || browserRequestQueue.isEmpty()) return;
         Runnable next = browserRequestQueue.remove(0);
         browserHandler.post(next);
     }
