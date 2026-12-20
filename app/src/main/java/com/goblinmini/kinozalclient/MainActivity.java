@@ -113,6 +113,7 @@ public class MainActivity extends Activity {
     private TextView sidebarCountryInfo;
     private TextView sidebarVersionInfo;
     private TextView sidebarLoginInfo;
+    private Button sidebarLogoutButton;
     private int lastLoadedTorrentCount = 0;
     private String lastKinozalConnectionStatus = "не проверено";
     private String activeTorrentDetailsHref = "";
@@ -1971,10 +1972,71 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void logoutFromSidebar() {
+        if (client == null || sessionWebView == null) {
+            showMessage("Браузер Kinozal ещё не готов.");
+            return;
+        }
+        if (pendingKinozalLogout) return;
+        AuthDiagnostics.log(this, "KINOZAL_LOGOUT_START", "source=sidebar");
+        sessionWebView.evaluateJavascript("(function(){var a=document.querySelector(\"a[href*=\\'logout.php?hash4u=\\']\");return a?a.href:'';})()", value -> {
+            String logoutUrl = "";
+            try { logoutUrl = new org.json.JSONTokener(value == null ? "\"\\\"" : value).nextValue().toString(); }
+            catch (Exception ignored) { }
+            try {
+                Uri target = Uri.parse(logoutUrl);
+                Uri origin = Uri.parse(client.getMirror());
+                boolean valid = "https".equalsIgnoreCase(target.getScheme())
+                        && target.getHost() != null && target.getHost().equalsIgnoreCase(origin.getHost())
+                        && target.getPath() != null
+                        && target.getPath().toLowerCase(java.util.Locale.ROOT).endsWith("/logout.php")
+                        && target.getQueryParameter("hash4u") != null;
+                if (!valid) {
+                    showMessage("Не найдена ссылка выхода Kinozal. Откройте «Авторизация» и повторите.");
+                    AuthDiagnostics.log(this, "KINOZAL_LOGOUT_FAILED", "source=sidebar, reason=logout_link_missing");
+                    return;
+                }
+                pendingKinozalLogout = true;
+                pendingKinozalLogoutHost = target.getHost();
+                if (sidebarLogoutButton != null) sidebarLogoutButton.setEnabled(false);
+                sessionWebView.loadUrl(logoutUrl);
+            } catch (Exception e) {
+                showMessage("Не удалось выполнить выход из Kinozal.");
+                AuthDiagnostics.log(this, "KINOZAL_LOGOUT_FAILED", "source=sidebar, reason=invalid_url");
+            }
+        });
+    }
+
+    private void finishSidebarLogout(WebView view) {
+        view.evaluateJavascript("(function(){return !!document.querySelector('a[href*=\\\"logout.php?hash4u=\\\"]');})()", result -> {
+            if (!pendingKinozalLogout) return;
+            if ("true".equals(result)) {
+                pendingKinozalLogout = false;
+                if (sidebarLogoutButton != null) sidebarLogoutButton.setEnabled(true);
+                showMessage("Kinozal не подтвердил выход из аккаунта.");
+                AuthDiagnostics.log(this, "KINOZAL_LOGOUT_FAILED", "source=sidebar, reason=server_still_authenticated");
+                return;
+            }
+            pendingKinozalLogout = false;
+            String browserCookies = CookieManager.getInstance().getCookie(client.getMirror() + "/");
+            try {
+                client.clearAccountSessionPreserveCloudflareClearance(browserCookies);
+                updateSidebarLoginStatus(false);
+                AuthDiagnostics.log(this, "KINOZAL_LOGOUT_LOCAL_CLEANUP", "source=sidebar, confirmed=true");
+                showMessage("Выход из аккаунта Kinozal выполнен. Логин и пароль удалены.");
+            } catch (Exception e) {
+                if (sidebarLogoutButton != null) sidebarLogoutButton.setEnabled(true);
+                AuthDiagnostics.log(this, "KINOZAL_LOGOUT_FAILED", "source=sidebar, reason=local_cleanup");
+                showMessage("Сайт выполнил выход, но локальную сессию очистить не удалось.");
+            }
+        });
+    }
+
     private void updateSidebarLoginStatus(boolean loggedIn) {
         if (sidebarLoginInfo == null) return;
         sidebarLoginInfo.setText(loggedIn ? "Вход: выполнен" : "Вход: не выполнен");
         sidebarLoginInfo.setTextColor(loggedIn ? Color.rgb(115, 190, 135) : Color.rgb(230, 105, 90));
+        if (sidebarLogoutButton != null) sidebarLogoutButton.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
     }
 
     private String getAppVersionName() {
@@ -3281,6 +3343,8 @@ public class MainActivity extends Activity {
         addMenu("★", "Избранное", this::showFavorites, true);
         addMenu("◷", "Недавно смотрели", this::showRecentlyViewed, true);
         addMenu("⇥", "Авторизация", () -> showLogin());
+        sidebarLogoutButton = addMenu("⇤", "Выйти из аккаунта", this::logoutFromSidebar, false);
+        sidebarLogoutButton.setVisibility(View.GONE);
         addMenu("⚙", "Настройки", () -> showSettings());
         // Keep status available for internal progress updates, but do not show
         // diagnostic counters or connection state in the sidebar.
@@ -5545,7 +5609,7 @@ public class MainActivity extends Activity {
         addMenu(icon, label, action, false);
     }
 
-    private void addMenu(String icon, String label, Runnable action, boolean premium) {
+    private Button addMenu(String icon, String label, Runnable action, boolean premium) {
 
         String displayLabel = icon + "   " + label;
         Button b = button(displayLabel);
@@ -5573,6 +5637,7 @@ public class MainActivity extends Activity {
             if (feature != null && !requirePlusFeature(feature)) return;
             action.run();
         });
+        return b;
     }
 
     private void onPlusEntitlementsUpdated() {
@@ -6200,6 +6265,10 @@ public class MainActivity extends Activity {
                         + ", progress=" + view.getProgress()
                         + ", requestInFlight=" + browserRequestInFlight
                         + ", challenge=" + cloudflareChallengeInProgress);
+                if (pendingKinozalLogout && view == sessionWebView) {
+                    finishSidebarLogout(view);
+                    return;
+                }
                 if (pendingBrowserCallback != null && !browserResponseProcessing
                         && isCurrentBrowserResponse(view, url)) {
                     browserResponseProcessing = true;
