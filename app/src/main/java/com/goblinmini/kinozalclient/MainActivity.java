@@ -6148,7 +6148,6 @@ public class MainActivity extends Activity {
                         cloudflareChallengeInProgress = true;
                         client.getCloudflareChallengeController().beginBrowserChallenge(
                                 request.getUrl().toString(), response.getStatusCode(), null);
-                                request.getUrl().toString(), response.getStatusCode(), null);
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
                                 "allowing WebView challenge document; url=" + request.getUrl());
                         return;
