@@ -6144,6 +6144,13 @@ public class MainActivity extends Activity {
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceResponse response) {
                 super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame()) {
+                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_HTTP_ERROR",
+                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            + ", status=" + response.getStatusCode()
+                            + ", reason=" + safeWebViewLogText(response.getReasonPhrase(), 120)
+                            + ", challenge=" + cloudflareChallengeInProgress);
+                }
                 if (request.isForMainFrame() && pendingBrowserCallback != null
                         && isCurrentBrowserResponse(view, request.getUrl().toString())) {
                     // Cloudflare commonly serves its JavaScript challenge with HTTP 403.
@@ -6183,17 +6190,6 @@ public class MainActivity extends Activity {
                     lastBrowserError = "Ошибка SSL: " + error.toString();
                     BrowserPageCallback cb = pendingBrowserCallback;
                     cb.onPage(null, lastBrowserError);
-                }
-            }
-            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
-                    android.webkit.WebResourceResponse response) {
-                super.onReceivedHttpError(view, request, response);
-                if (request.isForMainFrame()) {
-                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_HTTP_ERROR",
-                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
-                            + ", status=" + response.getStatusCode()
-                            + ", reason=" + safeWebViewLogText(response.getReasonPhrase(), 120)
-                            + ", challenge=" + cloudflareChallengeInProgress);
                 }
             }
             @Override public void onPageFinished(WebView view, String url) {
