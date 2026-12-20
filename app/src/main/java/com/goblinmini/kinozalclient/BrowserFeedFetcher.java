@@ -50,7 +50,7 @@ final class BrowserFeedFetcher {
             Integer localProxyPort, long timeoutMs) throws Exception {
         CloudflareChallengeController coordinator =
                 KinozalHttpClient.getSharedCloudflareChallengeController();
-        if (coordinator.isInProgress() && !coordinator.awaitClearance(Math.max(timeoutMs, 180000L))) {
+        if (!coordinator.awaitIfActive(Math.max(timeoutMs, 180000L))) {
             throw new java.io.IOException("Ожидание общей проверки Cloudflare завершилось без результата");
         }
         final CountDownLatch done = new CountDownLatch(1);
@@ -87,9 +87,29 @@ final class BrowserFeedFetcher {
                 };
                 poll[0] = () -> {
                     if (finished[0]) return;
+                    // A challenge may be raised by the Activity's shared WebView
+                    // while this headless feed request is already running. Stop
+                    // this catalogue navigation immediately; WorkManager retries
+                    // it only after the shared challenge gate is released.
+                    if (coordinator.isInProgress()) {
+                        finished[0] = true;
+                        failure.set(new java.io.IOException(
+                                "Каталожный запрос остановлен до завершения общей проверки Cloudflare"));
+                        cleanup.run();
+                        done.countDown();
+                        return;
+                    }
                     web.evaluateJavascript("(function(){return JSON.stringify({html:"
                             + "document.documentElement.outerHTML,text:(document.body&&document.body.innerText)||'',title:document.title||''});})()", value -> {
                         if (finished[0]) return;
+                        if (coordinator.isInProgress()) {
+                            finished[0] = true;
+                            failure.set(new java.io.IOException(
+                                    "Каталожный запрос остановлен до завершения общей проверки Cloudflare"));
+                            cleanup.run();
+                            done.countDown();
+                            return;
+                        }
                         try {
                             String json = new JSONArray("[" + value + "]").getString(0);
                             org.json.JSONObject page = new org.json.JSONObject(json);
