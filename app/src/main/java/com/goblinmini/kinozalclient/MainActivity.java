@@ -103,6 +103,7 @@ public class MainActivity extends Activity {
     }
     private KinozalHttpClient client;
     private Socks5ProxyBridge socks5Bridge;
+    private DnsOverHttpsProxy dohProxy;
     private DiskCache diskCache;
     private LruCache<String, Bitmap> decodedImageCache;
     private String mirror;
@@ -406,33 +407,123 @@ public class MainActivity extends Activity {
 
     private void initializeNetwork(String savedBrowserCookies) {
         Socks5ProxyBridge.Settings config = socks5Bridge.getSettings();
+        dohProxy = new DnsOverHttpsProxy(this);
         if (config.enabled && !PlusAccess.hasFeature(this, "proxy")) {
             socks5Bridge.stop();
             client.setProxy(Proxy.NO_PROXY);
             continueStartup(savedBrowserCookies);
             return;
         }
-        if (!config.enabled) {
+        try {
+            if (config.enabled) {
+                Proxy localProxy = socks5Bridge.start();
+                applyWebViewProxy(true, () -> {
+                    client.setProxy(localProxy);
+                    continueStartup(savedBrowserCookies);
+                });
+                return;
+            }
             client.setProxy(Proxy.NO_PROXY);
-            continueStartup(savedBrowserCookies);
+            String endpoint = dohProxy.endpoint();
+            if (!DnsOverHttpsProxy.SYSTEM.equals(endpoint)) {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE))
+                    throw new IllegalStateException("Эта версия WebView не поддерживает локальный DNS-прокси");
+                int localPort = dohProxy.start();
+                applyLocalWebViewProxy(localPort, () -> continueStartup(savedBrowserCookies));
+                AuthDiagnostics.log(this, "DOH_PROXY_STARTED", "endpoint=" + endpoint + ", port=" + localPort);
+                return;
+            }
+            applyWebViewDirect(() -> continueStartup(savedBrowserCookies));
+        } catch (Exception e) {
+            client.setProxy(Proxy.NO_PROXY);
+            status.setText("DNS/прокси не запущен: " + safe(e.getMessage()));
+            showMessage("Не удалось запустить DNS-прокси: " + safe(e.getMessage()));
+        }
+    }
+
+    private void applyLocalWebViewProxy(int localPort, Runnable callback) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE))
+            throw new IllegalStateException("WebView не поддерживает ProxyController");
+        ProxyConfig config = new ProxyConfig.Builder()
+                .addProxyRule("http://127.0.0.1:" + localPort).build();
+        ProxyController.getInstance().setProxyOverride(config,
+                command -> runOnUiThread(command), callback);
+    }
+
+    private void applyWebViewDirect(Runnable callback) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            callback.run();
             return;
         }
-        try {
-            Proxy localProxy = socks5Bridge.start();
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-                socks5Bridge.stop();
-                throw new IllegalStateException("Компонент WebView не поддерживает прокси. Обновите Android System WebView.");
+        ProxyController.getInstance().setProxyOverride(new ProxyConfig.Builder().addDirect().build(),
+                command -> runOnUiThread(command), callback);
+    }
+
+    private void showDohSettings() {
+        if (dohProxy == null) dohProxy = new DnsOverHttpsProxy(this);
+        String current = dohProxy.endpoint();
+        String[] names = DnsOverHttpsProxy.providerNames();
+        String[] urls = DnsOverHttpsProxy.providerUrls();
+        int selected = 0;
+        for (int i=0;i<urls.length;i++) if (urls[i].equals(current)) selected=i;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(12), dp(18), dp(8));
+        panel.setBackgroundColor(BG);
+        android.widget.Spinner provider = new android.widget.Spinner(this);
+        provider.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        provider.setSelection(selected);
+        panel.addView(provider);
+        EditText custom = proxyField("Пользовательский DoH URL", current.equals(DnsOverHttpsProxy.SYSTEM)
+                ? "" : current, android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        panel.addView(custom);
+        TextView note = text("DoH применяется к запросам WebView через локальный прокси. VPN и системный DNS не меняются. Для SOCKS5 приоритет остаётся у SOCKS5.", 13, TEAL, false);
+        note.setPadding(0, dp(8), 0, 0); panel.addView(note);
+        provider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (position < urls.length - 1) custom.setText(urls[position].equals(DnsOverHttpsProxy.SYSTEM) ? "" : urls[position]);
             }
-            applyWebViewProxy(true, () -> {
-                client.setProxy(localProxy);
-                continueStartup(savedBrowserCookies);
-            });
-        } catch (Exception e) {
-            client.setProxy(blockedProxy());
-            status.setText("SOCKS5 не запущен: " + safe(e.getMessage()));
-            showMessage("Не удалось включить SOCKS5: " + safe(e.getMessage())
-                    + "\\nПрямое подключение не используется.");
-        }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("DNS over HTTPS").setView(panel)
+                .setNegativeButton("Отмена", null).setPositiveButton("Сохранить", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int pos = provider.getSelectedItemPosition();
+            String endpoint = pos == 0 ? DnsOverHttpsProxy.SYSTEM
+                    : (pos == urls.length - 1 ? custom.getText().toString().trim() : urls[pos]);
+            if (!DnsOverHttpsProxy.SYSTEM.equals(endpoint)
+                    && (!endpoint.startsWith("https://") || !endpoint.contains("/"))) {
+                showMessage("Укажите корректный HTTPS DoH URL"); return;
+            }
+            try {
+                dohProxy.saveEndpoint(endpoint);
+                Socks5ProxyBridge.Settings socks = socks5Bridge.getSettings();
+                if (socks.enabled) {
+                    showMessage("DoH сохранён. Сейчас WebView использует SOCKS5; DoH включится после отключения SOCKS5.");
+                    dialog.dismiss(); return;
+                }
+                if (DnsOverHttpsProxy.SYSTEM.equals(endpoint)) {
+                    dohProxy.stop();
+                    applyWebViewDirect(() -> {
+                        dialog.dismiss();
+                        showMessage("Системный DNS включён");
+                        if (sessionWebView != null) loadInitialCatalog();
+                    });
+                } else {
+                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                        showMessage("Эта версия WebView не поддерживает локальный DNS-прокси"); return;
+                    }
+                    int p = dohProxy.start();
+                    applyLocalWebViewProxy(p, () -> {
+                        dialog.dismiss();
+                        showMessage("DoH выбран. WebView направлен через локальный DNS-прокси.");
+                        if (sessionWebView != null) loadInitialCatalog();
+                    });
+                }
+            } catch (Exception e) { showMessage("Не удалось применить DoH: " + safe(e.getMessage())); }
+        }));
+        dialog.show();
+        if (dialog.getWindow()!=null) dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
     }
 
     private Proxy blockedProxy() {
@@ -3952,6 +4043,7 @@ public class MainActivity extends Activity {
         addSettingsAction(left, "Начальный раздел", () -> chooseStartupSource());
         addSettingsAction(left, "Размер шрифта", () -> showFontSizeSettings());
         addSettingsAction(left, "Поиск Jackett", () -> showJackettSettings());
+        addSettingsAction(left, "DNS over HTTPS", () -> showDohSettings());
         Button proxyAction = addSettingsAction(left, "Прокси", this::showSocks5Settings);
         registerPlusFeatureControl(proxyAction, "proxy");
         addSettingsAction(left, "Очистить кэш", () -> confirmClearCache());
