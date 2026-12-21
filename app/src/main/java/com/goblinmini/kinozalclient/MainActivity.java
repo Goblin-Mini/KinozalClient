@@ -6441,7 +6441,7 @@ public class MainActivity extends Activity {
                 + "var realTorrentLinks=[].filter.call(document.querySelectorAll('a[href]'),function(a){return (a.getAttribute('href')||'').indexOf('details.php')>=0;}).length;"
                 + "var kinozalBrowseReady=!c&&!login&&!pageError&&(patronsBlock||(realTorrentLinks>0&&catalogLooksReady));"
                 + "var protectedPageReady=!c&&!login&&!pageError&&ready==='complete';"
-                + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,pageError:pageError,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady});})()",
+                + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,pageError:pageError,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady,protectedPageReady:protectedPageReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
@@ -6533,7 +6533,7 @@ public class MainActivity extends Activity {
                          // a Cloudflare challenge or login form and has a clearance cookie,
                          // persist that browser session and validate the protected URL itself.
                          // Catalogue parsing is a separate step, not a prerequisite for CF success.
-                         if (catalogReady || protectedPageReady) {
+                         if (catalogReady || (protectedPageReady && clearanceReady)) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
