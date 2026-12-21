@@ -6422,7 +6422,7 @@ public class MainActivity extends Activity {
                 + "var clearance=document.cookie.split(';').some(function(x){return /^\\s*cf_clearance=/.test(x)&&x.split('=').slice(1).join('=').trim().length>0;});"
                 + "var turnstileFrame=!!document.querySelector('iframe[src*=turnstile],iframe[src*=challenge],iframe[title*=challenge i]');"
                 + "var cfOptions=typeof window._cf_chl_opt!=='undefined';"
-                + "var markers=!!document.querySelector('#challenge-running,#challenge-spinner,.cf-challenge')||!!form||turnstileFrame||cfOptions;"
+                + "var markers=!!document.querySelector('#challenge-running,#challenge-spinner,.cf-challenge')||!!form;"
                 + "var challengeUrl=/cdn-cgi\\/challenge-platform|__cf_chl|cf_chl_/.test(l);"
                 + "var c=phrase||markers||challengeUrl;"
                 + "var ready=document.readyState;"
@@ -6440,6 +6440,7 @@ public class MainActivity extends Activity {
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
                 + "var realTorrentLinks=[].filter.call(document.querySelectorAll('a[href]'),function(a){return (a.getAttribute('href')||'').indexOf('details.php')>=0;}).length;"
                 + "var kinozalBrowseReady=!c&&!login&&!pageError&&(patronsBlock||(realTorrentLinks>0&&catalogLooksReady));"
+                + "var protectedPageReady=!c&&!login&&!pageError&&ready==='complete';"
                 + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,pageError:pageError,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
@@ -6468,6 +6469,7 @@ public class MainActivity extends Activity {
                         // Only rendered Kinozal torrent rows plus catalogue labels, or
                         // the known patrons post-check page, can complete the challenge.
                         boolean catalogReady = state.optBoolean("kinozalBrowseReady", false);
+                        boolean protectedPageReady = state.optBoolean("protectedPageReady", false);
                         String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
@@ -6502,7 +6504,7 @@ public class MainActivity extends Activity {
                         // Presence alone is not proof that this challenge was solved:
                         // an old cf_clearance cookie may already exist when the challenge starts.
                         // Reload only after Cloudflare issues a different clearance value.
-                        if (clearanceChanged && !challengeStillActive
+                        if (clearanceReady && !challengeStillActive
                                 && !state.optBoolean("login", false) && !catalogReady
                                 && !cloudflareClearanceReloadIssued) {
                             String protectedUrl = pendingCloudflareChallengeUrl;
@@ -6527,9 +6529,11 @@ public class MainActivity extends Activity {
                             }
                         }
                         boolean actualCatalogReady = catalogReady;
-                         // Automatic completion requires the agreed pay.php marker
-                         // in the rendered Kinozal DOM; generic page readiness is not enough.
-                         if (catalogReady) {
+                         // Match the authorization window: once the browser no longer shows
+                         // a Cloudflare challenge or login form and has a clearance cookie,
+                         // persist that browser session and validate the protected URL itself.
+                         // Catalogue parsing is a separate step, not a prerequisite for CF success.
+                         if (catalogReady || protectedPageReady) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
                             CookieManager manager = CookieManager.getInstance();
@@ -6576,11 +6580,13 @@ public class MainActivity extends Activity {
                             }
                             Uri protectedUri = Uri.parse(protectedUrl);
                             Uri currentUri = Uri.parse(view.getUrl() == null ? "" : view.getUrl());
-                            boolean onProtectedPage = actualCatalogReady
+                            boolean onProtectedPage = protectedPageReady
                                     && protectedUri.getHost() != null
                                     && protectedUri.getHost().equalsIgnoreCase(currentUri.getHost())
                                     && protectedUri.getScheme() != null
                                     && protectedUri.getScheme().equalsIgnoreCase(currentUri.getScheme())
+                                    && protectedUri.getPath() != null
+                                    && protectedUri.getPath().equalsIgnoreCase(currentUri.getPath())
                                     && !"/login.php".equalsIgnoreCase(currentUri.getPath())
                                     && !"/takelogin.php".equalsIgnoreCase(currentUri.getPath());
                             if (!onProtectedPage) {
