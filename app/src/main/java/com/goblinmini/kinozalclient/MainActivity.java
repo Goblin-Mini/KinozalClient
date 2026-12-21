@@ -60,6 +60,7 @@ import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewFeature;
 
 public class MainActivity extends Activity {
+    private static final int REQUEST_CLOUDFLARE_ACTIVITY = 9417;
     private static final int BG = Color.rgb(16, 19, 23);
     private static final int PANEL = Color.rgb(29, 34, 39);
     private int GOLD = Color.rgb(251, 226, 173);
@@ -6309,16 +6310,11 @@ public class MainActivity extends Activity {
                             pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
-                            // The request WebView is normally kept at 1x1 and invisible.
-                            // Show the same WebView in the interactive challenge window;
-                            // otherwise Turnstile cannot be completed by the user.
-                            browserHandler.postDelayed(() -> {
-                                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
-                                    openCloudflareWindow();
-                                }
-                            }, 250L);
-                            waitForCloudflarePage(view, view.getUrl() == null ? url : view.getUrl(), cb,
-                                    android.os.SystemClock.elapsedRealtime(), 0);
+                            // Keep the original request pending. Complete the challenge in a
+                            // dedicated Activity/WebView; do not reparent the hidden catalogue WebView.
+                            pendingCloudflareChallengeUrl = activeBrowserRequestUrl == null
+                                    || activeBrowserRequestUrl.isEmpty() ? url : activeBrowserRequestUrl;
+                            browserHandler.post(() -> launchCloudflareActivity(pendingCloudflareChallengeUrl));
                             return;
                         }
                         deliverBrowserPage(view, url, html, cb, evaluateDuration);
@@ -7551,6 +7547,42 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         TvHomeChannels.onBrowsableRequestResult(this, requestCode);
 
+        if (requestCode == REQUEST_CLOUDFLARE_ACTIVITY) {
+            if (resultCode == RESULT_OK && sessionWebView != null
+                    && pendingBrowserCallback != null && !isFinishing() && !isDestroyed()) {
+                executeSafely(sessionPersistenceIo, () -> {
+                    CookieManager manager = CookieManager.getInstance();
+                    manager.flush();
+                    String cookies = manager.getCookie(client.getMirror());
+                    if (cookies != null && !cookies.trim().isEmpty()) {
+                        client.saveBrowserCookies(cookies);
+                        client.importBrowserCookies(cookies);
+                    }
+                    browserHandler.post(() -> {
+                        cloudflareChallengeInProgress = false;
+                        browserResponseProcessing = false;
+                        String retry = pendingCloudflareChallengeUrl;
+                        if (retry == null || retry.isEmpty()) retry = activeBrowserRequestUrl;
+                        AuthDiagnostics.log(MainActivity.this, "CF_ACTIVITY_RETURN",
+                                "success=true, retryUrl=" + safeWebViewLogUrl(retry));
+                        if (retry != null && !retry.isEmpty() && pendingBrowserCallback != null) {
+                            sessionWebView.stopLoading();
+                            sessionWebView.loadUrl(retry);
+                        }
+                    });
+                });
+            } else {
+                cloudflareChallengeInProgress = false;
+                browserResponseProcessing = false;
+                AuthDiagnostics.log(this, "CF_ACTIVITY_RETURN", "success=false; challenge cancelled");
+                if (pendingBrowserCallback != null) {
+                    BrowserPageCallback cb = pendingBrowserCallback;
+                    cb.onPage(null, "Проверка Cloudflare не завершена.");
+                }
+            }
+            return;
+        }
+
         if (requestCode == REQUEST_VOICE_SEARCH) {
             if (resultCode != RESULT_OK || data == null) return;
             java.util.ArrayList<String> results = data.getStringArrayListExtra(
@@ -8152,6 +8184,20 @@ public class MainActivity extends Activity {
         String safe = value.replaceAll("(?i)(token|cookie|password|passwd|authorization)\\s*[:=]\\s*[^\\s,;]+", "$1=[redacted]")
                 .replaceAll("[\\r\\n\\t]+", " ").trim();
         return safe.length() <= maxLength ? safe : safe.substring(0, maxLength);
+    }
+
+    private void launchCloudflareActivity(String targetUrl) {
+        if (isFinishing() || isDestroyed() || !cloudflareChallengeInProgress) return;
+        if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
+            cloudflareDialog.dismiss();
+            cloudflareDialog = null;
+        }
+        android.content.Intent intent = new android.content.Intent(this, CloudflareActivity.class);
+        intent.putExtra(CloudflareActivity.EXTRA_URL,
+                targetUrl == null || targetUrl.isEmpty() ? client.getMirror() + "/browse.php" : targetUrl);
+        startActivityForResult(intent, REQUEST_CLOUDFLARE_ACTIVITY);
+        AuthDiagnostics.log(this, "CF_ACTIVITY_OPEN",
+                "url=" + safeWebViewLogUrl(targetUrl));
     }
 
     private void showLogin() {
