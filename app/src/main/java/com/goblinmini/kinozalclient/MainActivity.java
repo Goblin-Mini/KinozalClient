@@ -8216,6 +8216,8 @@ public class MainActivity extends Activity {
                 targetUrl == null || targetUrl.isEmpty() ? client.getMirror() + "/browse.php" : targetUrl);
         // Cloudflare clearance is bound to the browser fingerprint, including UA.
         intent.putExtra(CloudflareActivity.EXTRA_USER_AGENT, client.getUserAgent());
+        // Pass the saved Kinozal session explicitly; browser cookie restoration may still be in flight.
+        intent.putExtra(CloudflareActivity.EXTRA_COOKIE_HEADER, client.getSavedBrowserCookies());
         startActivityForResult(intent, REQUEST_CLOUDFLARE_ACTIVITY);
         AuthDiagnostics.log(this, "CF_ACTIVITY_OPEN",
                 "url=" + safeWebViewLogUrl(targetUrl));
