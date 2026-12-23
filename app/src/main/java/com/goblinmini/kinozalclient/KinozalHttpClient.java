@@ -628,6 +628,61 @@ public final class KinozalHttpClient {
         }
     }
 
+    /**
+     * Update only Cloudflare's clearance cookie from the browser.
+     * Kinozal account cookies (uid/pass and any other session values) are deliberately
+     * left untouched in both the native CookieStore and the saved browser header.
+     */
+    public synchronized boolean updateCloudflareClearanceCookie(String browserCookieHeader)
+            throws Exception {
+        if (browserCookieHeader == null || browserCookieHeader.trim().isEmpty()) return false;
+        String clearanceValue = null;
+        for (String part : browserCookieHeader.split(";")) {
+            String item = part.trim();
+            int equals = item.indexOf('=');
+            if (equals <= 0) continue;
+            if ("cf_clearance".equalsIgnoreCase(item.substring(0, equals).trim())) {
+                clearanceValue = item.substring(equals + 1).trim();
+                break;
+            }
+        }
+        if (clearanceValue == null || clearanceValue.isEmpty()) return false;
+
+        URI origin = URI.create(baseUrl);
+        String host = origin.getHost();
+
+        // Merge into the separately persisted browser cookie header; do not replace
+        // the saved Kinozal cookies with a partial/short-lived Cloudflare response.
+        java.util.LinkedHashMap<String, String> merged = new java.util.LinkedHashMap<>();
+        String previous = getSavedBrowserCookies();
+        if (previous != null) {
+            for (String part : previous.split(";")) {
+                String item = part.trim();
+                int equals = item.indexOf('=');
+                if (equals > 0) merged.put(item.substring(0, equals).trim(),
+                        item.substring(equals + 1).trim());
+            }
+        }
+        merged.put("cf_clearance", clearanceValue);
+        StringBuilder header = new StringBuilder();
+        for (java.util.Map.Entry<String, String> entry : merged.entrySet()) {
+            if (header.length() > 0) header.append("; ");
+            header.append(entry.getKey()).append('=').append(entry.getValue());
+        }
+        saveBrowserCookies(header.toString());
+
+        // Replace only cf_clearance in the native cookie jar. All Kinozal account
+        // cookies remain as they were, including their existing expiry/domain flags.
+        HttpCookie clearance = new HttpCookie("cf_clearance", clearanceValue);
+        clearance.setDomain(host);
+        clearance.setPath("/");
+        clearance.setVersion(0);
+        clearance.setSecure("https".equalsIgnoreCase(origin.getScheme()));
+        cookies.getCookieStore().add(origin, clearance);
+        persistCookies();
+        return true;
+    }
+
     /** Import cookies created by the browser-based Cloudflare check. */
     public synchronized void importBrowserCookies(String cookieHeader) throws Exception {
         if (cookieHeader == null || cookieHeader.trim().isEmpty()) return;
