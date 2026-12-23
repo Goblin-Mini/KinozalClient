@@ -21,6 +21,7 @@ import android.widget.TextView;
 public final class CloudflareActivity extends Activity {
     public static final String EXTRA_URL = "cloudflare_target_url";
     public static final String EXTRA_USER_AGENT = "cloudflare_user_agent";
+    public static final String EXTRA_COOKIE_HEADER = "cloudflare_cookie_header";
     private WebView webView;
 
     @Override protected void onCreate(Bundle state) {
@@ -77,7 +78,32 @@ public final class CloudflareActivity extends Activity {
             finish();
             return;
         }
-        webView.loadUrl(url);
+        // Restore authenticated Kinozal cookies before the first challenge request.
+        // setCookie is asynchronous: loading immediately can send a guest request.
+        String cookieHeader = getIntent().getStringExtra(EXTRA_COOKIE_HEADER);
+        String[] cookiePairs = cookieHeader == null ? new String[0] : cookieHeader.split(";");
+        java.util.List<String> validPairs = new java.util.ArrayList<>();
+        for (String pair : cookiePairs) {
+            String item = pair.trim();
+            int equals = item.indexOf('=');
+            if (equals > 0 && !item.substring(0, equals).trim().isEmpty()) validPairs.add(item);
+        }
+        if (validPairs.isEmpty()) {
+            webView.loadUrl(url);
+        } else {
+            final int[] remaining = {validPairs.size()};
+            final boolean[] started = {false};
+            for (String pair : validPairs) {
+                cookies.setCookie(url, pair + "; Path=/; Secure; SameSite=Lax", accepted -> {
+                    remaining[0]--;
+                    if (remaining[0] == 0 && !started[0]) {
+                        started[0] = true;
+                        cookies.flush();
+                        webView.post(() -> webView.loadUrl(url));
+                    }
+                });
+            }
+        }
         done.requestFocus();
     }
 
