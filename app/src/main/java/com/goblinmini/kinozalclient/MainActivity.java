@@ -701,39 +701,25 @@ public class MainActivity extends Activity {
                 client.getCloudflareChallengeController().onChallengeDismissed();
                 return;
             }
-            // A native challenge has priority over background WebView work. The old
-            // implementation queued this navigation behind a stalled catalogue request,
-            // then opened the dialog on the old page: the user saw an endless spinner.
-            // Transfer the single WebView lane to the challenge URL before showing the dialog.
+            // Pause the current WebView navigation without discarding its completion
+            // callback or queued catalogue work. The callback is the owner of the
+            // original request and must receive the response after clearance is renewed.
             if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
             browserRequestTimeout = null;
             if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
             browserWatchdogFuture = null;
-            BrowserPageCallback interrupted = pendingBrowserCallback;
-            pendingBrowserCallback = null;
+            String interruptedUrl = activeBrowserRequestUrl;
+            if (interruptedUrl != null && !interruptedUrl.isEmpty()) {
+                pendingCloudflareChallengeUrl = interruptedUrl;
+            }
+            if (sessionWebView != null) sessionWebView.stopLoading();
             browserRequestInFlight = false;
             browserResponseProcessing = false;
-            activeBrowserRequestUrl = "";
-            browserRequestQueue.clear();
-            sessionWebView.stopLoading();
-            if (interrupted != null) {
-                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_PREEMPTED_WEBVIEW_REQUEST",
-                        "challengeUrl=" + url);
-            }
-            fetchBrowserPage(url, null, html -> {
-                if (html == null || html.isEmpty()) {
-                    AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_FAILED",
-                            "error=" + (lastBrowserError == null ? "unknown" : lastBrowserError));
-                    status.setText("Не удалось открыть проверку Cloudflare: "
-                            + (lastBrowserError == null ? "нет ответа WebView" : lastBrowserError));
-                    return;
-                }
-                AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_PAGE_RECEIVED",
-                        "url=" + url + ", htmlChars=" + html.length());
-            });
-            // Interactive challenges are handled only by the dedicated CloudflareActivity.
-            // Do not reopen the legacy dialog here: its delayed callback used to show
-            // a second browser over the app after the user had already completed the check.
+            AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_NATIVE_PAUSE",
+                    "callbackPreserved=" + (pendingBrowserCallback != null)
+                    + ", queuedRequests=" + browserRequestQueue.size()
+                    + ", retryUrl=" + safeWebViewLogUrl(pendingCloudflareChallengeUrl));
+            launchCloudflareActivity(url);
         });
     }
 
@@ -7546,43 +7532,58 @@ public class MainActivity extends Activity {
         if (requestCode == REQUEST_CLOUDFLARE_ACTIVITY) {
             if (resultCode == RESULT_OK && sessionWebView != null
                     && !isFinishing() && !isDestroyed()) {
-                // A Cloudflare challenge refreshes only cf_clearance. It must never
-                // trigger Kinozal login/profile validation or overwrite uid/pass.
+                // Import only cf_clearance. uid/pass and the active Kinozal login
+                // remain untouched in both browser and native cookie stores.
                 executeSafely(sessionPersistenceIo, () -> {
                     CookieManager manager = CookieManager.getInstance();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
-                    boolean clearanceUpdated = false;
+                    boolean updated = false;
                     try {
-                        clearanceUpdated = client.updateCloudflareClearanceCookie(cookies);
+                        updated = client.updateCloudflareClearanceCookie(cookies);
                     } catch (Exception e) {
                         AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_HANDOFF_FAILED",
                                 "reason=" + safe(e.getMessage()));
                     }
-                    final boolean updated = clearanceUpdated;
+                    final boolean clearanceUpdated = updated;
                     browserHandler.post(() -> {
-                        cloudflareChallengeInProgress = false;
-                        cloudflareWindowForChallenge = false;
-                        browserResponseProcessing = false;
                         String retry = pendingCloudflareChallengeUrl;
                         if (retry == null || retry.isEmpty()) retry = activeBrowserRequestUrl;
                         pendingCloudflareChallengeUrl = "";
-                        AuthDiagnostics.log(MainActivity.this, "CF_ACTIVITY_RETURN",
-                                "success=true, clearanceUpdated=" + updated
-                                + ", pendingRequest=" + (pendingBrowserCallback != null)
-                                + ", retryUrl=" + safeWebViewLogUrl(retry));
-                        if (pendingBrowserCallback != null) {
-                            if (retry != null && !retry.isEmpty()) {
-                                sessionWebView.stopLoading();
-                                sessionWebView.loadUrl(retry);
-                            } else {
-                                BrowserPageCallback cb = pendingBrowserCallback;
-                                cb.onPage(null, "Проверка Cloudflare завершена, исходный запрос не найден.");
-                            }
-                        } else if (updated) {
-                            showMessage("Проверка Cloudflare пройдена. Сессия Kinozal сохранена.");
+                        if (!clearanceUpdated) {
+                            cloudflareChallengeInProgress = false;
+                            cloudflareWindowForChallenge = false;
+                            client.getCloudflareChallengeController().onChallengeDismissed();
+                            AuthDiagnostics.log(MainActivity.this, "CF_ACTIVITY_RETURN",
+                                    "success=false; cf_clearance missing; callbackPreserved="
+                                    + (pendingBrowserCallback != null));
+                            showMessage("Cloudflare не выдал cf_clearance. Запрос каталога не возобновлён.");
+                            return;
+                        }
+                        cloudflareChallengeInProgress = false;
+                        cloudflareWindowForChallenge = false;
+                        browserResponseProcessing = false;
+                        client.getCloudflareChallengeController().onChallengeFinished();
+                        if (pendingBrowserCallback != null && retry != null && !retry.isEmpty()) {
+                            // Re-arm the same request owner before navigating. This lets
+                            // onPageFinished deliver HTML to the original callback instead
+                            // of loading a detached page with no consumer.
+                            activeBrowserRequestUrl = retry;
+                            browserRequestInFlight = true;
+                            sessionWebView.stopLoading();
+                            sessionWebView.loadUrl(retry);
+                            AuthDiagnostics.log(MainActivity.this, "CF_REQUEST_RESUMED",
+                                    "callbackPreserved=true, url=" + safeWebViewLogUrl(retry)
+                                    + ", queuedRequests=" + browserRequestQueue.size());
                         } else {
-                            showMessage("Cloudflare не выдал cookie cf_clearance. Проверьте страницу и повторите проверку.");
+                            browserRequestInFlight = false;
+                            activeBrowserRequestUrl = "";
+                            AuthDiagnostics.log(MainActivity.this, "CF_REQUEST_RESUMED",
+                                    "callbackPreserved=false, queuedRequests=" + browserRequestQueue.size());
+                            runNextBrowserRequest();
+                            if (retry == null || retry.isEmpty()) {
+                                showMessage("Проверка Cloudflare пройдена. Сессия Kinozal сохранена.");
+                            }
                         }
                     });
                 });
@@ -7591,6 +7592,7 @@ public class MainActivity extends Activity {
                 cloudflareWindowForChallenge = false;
                 browserResponseProcessing = false;
                 pendingCloudflareChallengeUrl = "";
+                client.getCloudflareChallengeController().onChallengeDismissed();
                 AuthDiagnostics.log(this, "CF_ACTIVITY_RETURN", "success=false; challenge cancelled");
                 if (pendingBrowserCallback != null) {
                     BrowserPageCallback cb = pendingBrowserCallback;
@@ -8212,6 +8214,8 @@ public class MainActivity extends Activity {
         android.content.Intent intent = new android.content.Intent(this, CloudflareActivity.class);
         intent.putExtra(CloudflareActivity.EXTRA_URL,
                 targetUrl == null || targetUrl.isEmpty() ? client.getMirror() + "/browse.php" : targetUrl);
+        // Cloudflare clearance is bound to the browser fingerprint, including UA.
+        intent.putExtra(CloudflareActivity.EXTRA_USER_AGENT, client.getUserAgent());
         startActivityForResult(intent, REQUEST_CLOUDFLARE_ACTIVITY);
         AuthDiagnostics.log(this, "CF_ACTIVITY_OPEN",
                 "url=" + safeWebViewLogUrl(targetUrl));
