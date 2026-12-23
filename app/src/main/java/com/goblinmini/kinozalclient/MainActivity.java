@@ -7545,36 +7545,79 @@ public class MainActivity extends Activity {
 
         if (requestCode == REQUEST_CLOUDFLARE_ACTIVITY) {
             if (resultCode == RESULT_OK && sessionWebView != null
-                    && pendingBrowserCallback != null && !isFinishing() && !isDestroyed()) {
+                    && !isFinishing() && !isDestroyed()) {
+                // CloudflareActivity can be opened for two different owners:
+                // (1) a pending catalogue request, or (2) the explicit login flow.
+                // Persist the shared WebView cookie jar in both cases. Previously
+                // RESULT_OK was accepted only when pendingBrowserCallback existed,
+                // so a successful challenge during manual authorization was treated
+                // as cancellation and its cookies were never handed to the native client.
                 executeSafely(sessionPersistenceIo, () -> {
                     CookieManager manager = CookieManager.getInstance();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
+                    boolean cookieHandoffOk = false;
                     if (cookies != null && !cookies.trim().isEmpty()) {
                         try {
                             client.saveBrowserCookies(cookies);
                             client.importBrowserCookies(cookies);
+                            cookieHandoffOk = true;
                         } catch (Exception e) {
                             AuthDiagnostics.log(MainActivity.this, "CF_COOKIE_HANDOFF_FAILED",
                                     "reason=" + safe(e.getMessage()));
                         }
                     }
+                    final boolean saved = cookieHandoffOk;
                     browserHandler.post(() -> {
                         cloudflareChallengeInProgress = false;
+                        cloudflareWindowForChallenge = false;
                         browserResponseProcessing = false;
                         String retry = pendingCloudflareChallengeUrl;
                         if (retry == null || retry.isEmpty()) retry = activeBrowserRequestUrl;
+                        pendingCloudflareChallengeUrl = "";
                         AuthDiagnostics.log(MainActivity.this, "CF_ACTIVITY_RETURN",
-                                "success=true, retryUrl=" + safeWebViewLogUrl(retry));
-                        if (retry != null && !retry.isEmpty() && pendingBrowserCallback != null) {
-                            sessionWebView.stopLoading();
-                            sessionWebView.loadUrl(retry);
+                                "success=true, cookiesSaved=" + saved
+                                + ", pendingRequest=" + (pendingBrowserCallback != null)
+                                + ", retryUrl=" + safeWebViewLogUrl(retry));
+                        if (pendingBrowserCallback != null) {
+                            if (retry != null && !retry.isEmpty()) {
+                                sessionWebView.stopLoading();
+                                sessionWebView.loadUrl(retry);
+                            } else {
+                                BrowserPageCallback cb = pendingBrowserCallback;
+                                cb.onPage(null, "Проверка Cloudflare завершена, но исходный запрос потерян.");
+                            }
+                            return;
+                        }
+                        // No pending catalogue callback means the challenge belonged
+                        // to the explicit authorization window. Verify the actual Kinozal
+                        // profile now instead of silently returning to the app as logged out.
+                        if (saved) {
+                            fetchBrowserPage("my.php", null, html -> {
+                                if (html != null && containsAuthenticatedLogoutLink(html)) {
+                                    lastKinozalConnectionStatus = "установлено";
+                                    updateSidebarConnectionInfo();
+                                    updateSidebarLoginStatus(true);
+                                    AuthDiagnostics.log(MainActivity.this, "CF_AUTH_SESSION_CONFIRMED",
+                                            "profile_logout_link_present=true");
+                                    showMessage("Проверка Cloudflare пройдена. Авторизация подтверждена.");
+                                } else {
+                                    AuthDiagnostics.log(MainActivity.this, "CF_AUTH_SESSION_NOT_CONFIRMED",
+                                            "profilePageReceived=" + (html != null));
+                                    updateSidebarLoginStatus(false);
+                                    showMessage("Проверка Cloudflare пройдена, но вход на Kinozal не подтверждён.");
+                                }
+                            });
+                        } else {
+                            showMessage("Проверка завершена, но cookies Kinozal не удалось сохранить.");
                         }
                     });
                 });
             } else {
                 cloudflareChallengeInProgress = false;
+                cloudflareWindowForChallenge = false;
                 browserResponseProcessing = false;
+                pendingCloudflareChallengeUrl = "";
                 AuthDiagnostics.log(this, "CF_ACTIVITY_RETURN", "success=false; challenge cancelled");
                 if (pendingBrowserCallback != null) {
                     BrowserPageCallback cb = pendingBrowserCallback;
