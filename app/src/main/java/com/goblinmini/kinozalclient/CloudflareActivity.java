@@ -20,6 +20,7 @@ import android.widget.TextView;
  */
 public final class CloudflareActivity extends Activity {
     public static final String EXTRA_URL = "cloudflare_target_url";
+    public static final String EXTRA_USER_AGENT = "cloudflare_user_agent";
     private WebView webView;
 
     @Override protected void onCreate(Bundle state) {
@@ -43,6 +44,10 @@ public final class CloudflareActivity extends Activity {
 
         webView = new WebView(this);
         WebSettings settings = webView.getSettings();
+        String matchingUserAgent = getIntent().getStringExtra(EXTRA_USER_AGENT);
+        if (matchingUserAgent != null && !matchingUserAgent.trim().isEmpty()) {
+            settings.setUserAgentString(matchingUserAgent.trim());
+        }
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
