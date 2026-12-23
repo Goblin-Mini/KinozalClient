@@ -731,13 +731,9 @@ public class MainActivity extends Activity {
                 AuthDiagnostics.log(MainActivity.this, "NATIVE_CLOUDFLARE_BROWSER_PAGE_RECEIVED",
                         "url=" + url + ", htmlChars=" + html.length());
             });
-            // If the invisible WebView receives an interactive Turnstile page,
-            // expose that same WebView in the TV-friendly challenge window.
-            browserHandler.postDelayed(() -> {
-                if (!isFinishing() && !isDestroyed() && cloudflareChallengeInProgress) {
-                    openCloudflareWindow();
-                }
-            }, 1200L);
+            // Interactive challenges are handled only by the dedicated CloudflareActivity.
+            // Do not reopen the legacy dialog here: its delayed callback used to show
+            // a second browser over the app after the user had already completed the check.
         });
     }
 
