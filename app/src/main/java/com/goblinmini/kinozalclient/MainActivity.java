@@ -7555,8 +7555,13 @@ public class MainActivity extends Activity {
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
                     if (cookies != null && !cookies.trim().isEmpty()) {
-                        client.saveBrowserCookies(cookies);
-                        client.importBrowserCookies(cookies);
+                        try {
+                            client.saveBrowserCookies(cookies);
+                            client.importBrowserCookies(cookies);
+                        } catch (Exception e) {
+                            AuthDiagnostics.log(MainActivity.this, "CF_COOKIE_HANDOFF_FAILED",
+                                    "reason=" + safe(e.getMessage()));
+                        }
                     }
                     browserHandler.post(() -> {
                         cloudflareChallengeInProgress = false;
