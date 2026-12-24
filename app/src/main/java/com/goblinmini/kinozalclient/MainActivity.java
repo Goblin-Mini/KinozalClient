@@ -8958,8 +8958,20 @@ public class MainActivity extends Activity {
             switch (keyCode) {
                 case KeyEvent.KEYCODE_DPAD_LEFT: cursorX = Math.max(dp(12), cursorX - step); break;
                 case KeyEvent.KEYCODE_DPAD_RIGHT: cursorX = Math.min(maxX, cursorX + step); break;
-                case KeyEvent.KEYCODE_DPAD_UP: cursorY = Math.max(dp(12), cursorY - step); break;
-                case KeyEvent.KEYCODE_DPAD_DOWN: cursorY = Math.min(maxY, cursorY + step); break;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    if (cursorY <= dp(18)) {
+                        leavePointerMode("cf_cursor_toggle");
+                        return true;
+                    }
+                    cursorY = Math.max(dp(12), cursorY - step);
+                    break;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    if (cursorY >= maxY - dp(18)) {
+                        leavePointerMode(null);
+                        return true;
+                    }
+                    cursorY = Math.min(maxY, cursorY + step);
+                    break;
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
@@ -8979,13 +8991,7 @@ public class MainActivity extends Activity {
                     }, 120L);
                     return true;
                 case KeyEvent.KEYCODE_BACK:
-                case KeyEvent.KEYCODE_DPAD_UP:
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP && cursorY > dp(18)) break;
                     leavePointerMode("cf_cursor_toggle");
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_DOWN:
-                    if (cursorY < maxY - dp(18)) break;
-                    leavePointerMode(null);
                     return true;
                 default:
                     return super.onKeyDown(keyCode, event);
