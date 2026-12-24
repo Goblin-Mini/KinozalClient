@@ -668,6 +668,18 @@ public class MainActivity extends Activity {
             // request, attach this native request to that active clearance cycle.
             if (challengeGeneration != client.getCloudflareChallengeController()
                     .getChallengeGeneration()) return;
+            // On a clean install, the authorization dialog owns the only visible
+            // browser. A native/background challenge must never replace it with a
+            // second window before the user has completed the first login.
+            if (firstLaunchAuthorizationShown
+                    || (cloudflareDialog != null && cloudflareDialog.isShowing()
+                    && !cloudflareWindowForChallenge)) {
+                AuthDiagnostics.log(MainActivity.this, "NATIVE_CHALLENGE_DEFERRED_DURING_LOGIN",
+                        "firstLaunch=" + firstLaunchAuthorizationShown
+                        + ", loginDialogShowing=" + (cloudflareDialog != null && cloudflareDialog.isShowing()));
+                client.getCloudflareChallengeController().onChallengeDismissed();
+                return;
+            }
             AuthDiagnostics.log(this, "NATIVE_CLOUDFLARE_CHALLENGE",
                     "status=" + statusCode + ", cfRay=" + (cfRay == null ? "none" : cfRay)
                     + ", url=" + url);
@@ -8207,20 +8219,21 @@ public class MainActivity extends Activity {
 
     private void launchCloudflareActivity(String targetUrl) {
         if (isFinishing() || isDestroyed() || !cloudflareChallengeInProgress) return;
+        // Use the same authorization dialog, dimensions, palette and TV controls.
+        // The dedicated Activity used a different full-screen window and trapped
+        // DPAD focus inside its pointer overlay.
+        pendingCloudflareChallengeUrl = targetUrl == null || targetUrl.isEmpty()
+                ? client.getMirror() + "/browse.php" : targetUrl;
+        cloudflareWindowForChallenge = true;
         if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
-            cloudflareDialog.dismiss();
-            cloudflareDialog = null;
+            // An already-open login dialog must stay on screen; its WebView is the
+            // browser surface that will complete the challenge.
+            if (sessionWebView != null) sessionWebView.loadUrl(pendingCloudflareChallengeUrl);
+            return;
         }
-        android.content.Intent intent = new android.content.Intent(this, CloudflareActivity.class);
-        intent.putExtra(CloudflareActivity.EXTRA_URL,
-                targetUrl == null || targetUrl.isEmpty() ? client.getMirror() + "/browse.php" : targetUrl);
-        // Cloudflare clearance is bound to the browser fingerprint, including UA.
-        intent.putExtra(CloudflareActivity.EXTRA_USER_AGENT, client.getUserAgent());
-        // Pass the saved Kinozal session explicitly; browser cookie restoration may still be in flight.
-        intent.putExtra(CloudflareActivity.EXTRA_COOKIE_HEADER, client.getSavedBrowserCookies());
-        startActivityForResult(intent, REQUEST_CLOUDFLARE_ACTIVITY);
-        AuthDiagnostics.log(this, "CF_ACTIVITY_OPEN",
-                "url=" + safeWebViewLogUrl(targetUrl));
+        openCloudflareWindow();
+        AuthDiagnostics.log(this, "CF_DIALOG_CHALLENGE_OPEN",
+                "url=" + safeWebViewLogUrl(pendingCloudflareChallengeUrl));
     }
 
     private void showLogin() {
@@ -8557,10 +8570,8 @@ public class MainActivity extends Activity {
         refreshParams.leftMargin = dp(6);
         actions.addView(refresh, refreshParams);
         panel.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        Button closeChallenge = button("Закрыть");
-        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        closeParams.leftMargin = dp(6);
-        actions.addView(closeChallenge, closeParams);
+        Button closeChallenge = button("Готово");
+        closeChallenge.setTag("cf_challenge_done");
         if (!challengeOnlyWindow) closeChallenge.setVisibility(View.GONE);
         if (challengeOnlyWindow) {
             // Keep the TV cursor and explicit exit control available during Turnstile.
@@ -8574,6 +8585,10 @@ public class MainActivity extends Activity {
         webContainer.addView(web, new FrameLayout.LayoutParams(-1, -1));
         webContainer.addView(tvCursor, new FrameLayout.LayoutParams(-1, -1));
         panel.addView(webContainer, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout.LayoutParams challengeDoneParams =
+                new LinearLayout.LayoutParams(-1, dp(46));
+        challengeDoneParams.topMargin = dp(6);
+        panel.addView(closeChallenge, challengeDoneParams);
         cursorToggle.setOnClickListener(v -> {
             boolean enabled = tvCursor.getVisibility() != View.VISIBLE;
             tvCursor.setVisibility(enabled ? View.VISIBLE : View.GONE);
@@ -8964,14 +8979,13 @@ public class MainActivity extends Activity {
                     }, 120L);
                     return true;
                 case KeyEvent.KEYCODE_BACK:
-                    setVisibility(View.GONE);
-                    if (cloudflareDialog != null && cloudflareDialog.isShowing()
-                            && cloudflareDialog.getWindow() != null) {
-                        View rootView = cloudflareDialog.getWindow().getDecorView();
-                        View cursorButton = rootView.findViewWithTag("cf_cursor_toggle");
-                        if (cursorButton != null) cursorButton.requestFocus();
-                        else rootView.requestFocus();
-                    }
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP && cursorY > dp(18)) break;
+                    leavePointerMode("cf_cursor_toggle");
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    if (cursorY < maxY - dp(18)) break;
+                    leavePointerMode(null);
                     return true;
                 default:
                     return super.onKeyDown(keyCode, event);
@@ -8982,6 +8996,20 @@ public class MainActivity extends Activity {
                 post(this::requestFocus);
             }
             return true;
+        }
+
+        private void leavePointerMode(String preferredTag) {
+            setVisibility(View.GONE);
+            if (cloudflareDialog == null || !cloudflareDialog.isShowing()
+                    || cloudflareDialog.getWindow() == null) return;
+            View rootView = cloudflareDialog.getWindow().getDecorView();
+            View targetView = preferredTag == null ? null : rootView.findViewWithTag(preferredTag);
+            if (targetView == null) {
+                View doneButton = rootView.findViewWithTag("cf_challenge_done");
+                targetView = doneButton;
+            }
+            if (targetView != null) targetView.requestFocus();
+            else rootView.requestFocus();
         }
     }
 
