@@ -6308,7 +6308,22 @@ public class MainActivity extends Activity {
                             // dedicated Activity/WebView; do not reparent the hidden catalogue WebView.
                             pendingCloudflareChallengeUrl = activeBrowserRequestUrl == null
                                     || activeBrowserRequestUrl.isEmpty() ? url : activeBrowserRequestUrl;
-                            browserHandler.post(() -> launchCloudflareActivity(pendingCloudflareChallengeUrl));
+                            final String challengeRequestUrl = pendingCloudflareChallengeUrl;
+                            final long challengeStartedAt = android.os.SystemClock.elapsedRealtime();
+                            browserHandler.post(() -> launchCloudflareActivity(challengeRequestUrl));
+                            // Start polling immediately. waitForCloudflarePage() only
+                            // reschedules itself; without this first invocation no DOM
+                            // completion check ever runs and the dialog stays open.
+                            browserHandler.postDelayed(() -> {
+                                if (!isFinishing() && !isDestroyed()
+                                        && cloudflareChallengeInProgress
+                                        && pendingBrowserCallback == cb) {
+                                    waitForCloudflarePage(view, challengeRequestUrl, cb,
+                                            challengeStartedAt, 0);
+                                }
+                            }, 1200L);
+                            AuthDiagnostics.log(MainActivity.this, "CF_POLL_STARTED",
+                                    "url=" + safeWebViewLogUrl(challengeRequestUrl));
                             return;
                         }
                         deliverBrowserPage(view, url, html, cb, evaluateDuration);
@@ -8768,18 +8783,14 @@ public class MainActivity extends Activity {
                             + ", cookieCount=" + cookieCountAfterClose);
                     if (status != null) status.setText("Проверка Cloudflare отменена.");
                 } else {
-                    // The visible Kinozal "Меценаты" marker confirmed that the browser
-                    // reached the site. Now that the dialog is detached and cookies are
-                    // synchronized, reload the exact category that was open beforehand.
+                    // The polling callback has already delivered the authenticated
+                    // catalogue HTML to the original load() request. Reloading here
+                    // would issue the same protected request a second time and can
+                    // immediately trigger another Cloudflare challenge.
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                            "resolved=true, reloadPreviousScreen=true, path=" + reloadPath
+                            "resolved=true, reloadPreviousScreen=false, path=" + reloadPath
                             + ", title=" + reloadTitle);
                     pendingCloudflareChallengeUrl = "";
-                    browserHandler.post(() -> {
-                        if (!isFinishing() && !isDestroyed()) {
-                            load(reloadPath, reloadTitle);
-                        }
-                    });
                 }
             }
             // If the user closes the first-launch authorization window without
