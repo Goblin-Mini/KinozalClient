@@ -269,14 +269,16 @@ final class AfishaPanel extends LinearLayout {
         dateCol.addView(day);
         dateCol.addView(text(monthShort(date.get(Calendar.MONTH)), 10, RED, true));
 
-        int availablePx = Math.max(dp(180), content.getWidth() - dp(76));
-        int columns = Math.max(2, Math.min(5, availablePx / dp(190)));
+        int availablePx = Math.max(dp(138), content.getWidth() - dp(76));
+        // Match the home/collections poster footprint: 138dp card, 126x178dp poster.
+        // Keep the calendar date column, but pack more compact cards into each day.
+        int cardSlotWidth = dp(146);
+        int columns = Math.max(1, availablePx / cardSlotWidth);
         GridLayout grid = new GridLayout(activity);
         grid.setColumnCount(columns);
         grid.setUseDefaultMargins(false);
         row.addView(grid, new LayoutParams(0, -2, 1f));
-        int cardWidthPx = availablePx / columns;
-        for (AfishaExternalSources.Item item : dayItems) addCard(grid, item, cardWidthPx);
+        for (AfishaExternalSources.Item item : dayItems) addCard(grid, item);
 
         View line = new View(activity);
         line.setBackgroundColor(Color.rgb(48, 54, 61));
@@ -288,10 +290,13 @@ final class AfishaPanel extends LinearLayout {
         return m[Math.max(0, Math.min(11, month))];
     }
 
-    private void addCard(GridLayout grid, AfishaExternalSources.Item item, int widthPx) {
+    private void addCard(GridLayout grid, AfishaExternalSources.Item item) {
+        final int cardWidth = dp(138);
+        final int innerWidth = dp(126);
+        final int posterHeight = dp(178);
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(VERTICAL);
-        card.setPadding(dp(3), dp(3), dp(3), dp(7));
+        card.setPadding(dp(3), dp(3), dp(3), dp(5));
         card.setBackground(shape(CARD, accent));
         card.setFocusable(true);
         card.setFocusableInTouchMode(false);
@@ -302,66 +307,58 @@ final class AfishaPanel extends LinearLayout {
         });
         card.setOnFocusChangeListener((v, focused) ->
                 v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD, accent)));
-        int posterHeight = (int) ((widthPx - dp(16)) * 1.38f);
         GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
-        cp.width = Math.max(dp(100), widthPx - dp(7));
-        cp.height = posterHeight + dp(filter == 2 ? 174 : 116);
+        cp.width = cardWidth;
+        cp.height = -2;
         cp.setMargins(dp(3), dp(2), dp(3), dp(6));
         grid.addView(card, cp);
 
         FrameLayout imageFrame = new FrameLayout(activity);
         imageFrame.setBackground(shape(PANEL, 0));
         imageFrame.setClipToOutline(true);
-        card.addView(imageFrame, new LayoutParams(-1, posterHeight));
+        card.addView(imageFrame, new LayoutParams(innerWidth, posterHeight));
         ImageView poster = new ImageView(activity);
-        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         poster.setImageResource(R.drawable.kinozal_poster_placeholder);
         imageFrame.addView(poster, new FrameLayout.LayoutParams(-1, -1));
         String posterUrl = item.poster == null ? "" : item.poster.trim();
         if (!posterUrl.isEmpty()) loadPoster(poster, posterUrl, item.sourceUrl);
 
-        TextView name = text(item.title == null ? "" : item.title, 13, Color.WHITE, true);
+        TextView name = text(item.title == null ? "" : item.title, 12, Color.WHITE, true);
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        name.setGravity(Gravity.CENTER_VERTICAL);
-        name.setIncludeFontPadding(false);
-        name.setPadding(dp(3), dp(2), dp(3), dp(2));
-        // Two complete title lines need their own vertical space before episode metadata.
-        card.addView(name, new LayoutParams(-1, dp(48)));
+        name.setPadding(dp(2), dp(5), dp(2), dp(2));
+        card.addView(name, new LayoutParams(innerWidth, dp(42)));
 
-        // Episode-only metadata belongs only to the episode calendar.
         if (filter == 2) {
             String episodeInfo = item.episodeInfo == null ? "" : item.episodeInfo.trim();
             String[] episodeParts = episodeInfo.split("\\s+[—–-]\\s+", 2);
             String seasonEpisode = episodeParts.length > 0 ? episodeParts[0].trim() : "";
             String episodeTitle = episodeParts.length > 1 ? episodeParts[1].trim() : "";
 
-            TextView episode = text(seasonEpisode, 13, accent, true);
+            TextView episode = text(seasonEpisode, 11, accent, true);
             episode.setMaxLines(1);
             episode.setEllipsize(android.text.TextUtils.TruncateAt.END);
             episode.setGravity(Gravity.CENTER_VERTICAL);
-            episode.setPadding(dp(3), 0, dp(3), 0);
-            card.addView(episode, new LayoutParams(-1, dp(22)));
+            episode.setPadding(dp(2), 0, dp(2), 0);
+            card.addView(episode, new LayoutParams(innerWidth, dp(20)));
 
-            TextView episodeName = text(episodeTitle, 13, TEAL, true);
+            TextView episodeName = text(episodeTitle, 10, TEAL, true);
             episodeName.setMaxLines(2);
             episodeName.setEllipsize(android.text.TextUtils.TruncateAt.END);
             episodeName.setGravity(Gravity.TOP);
-            episodeName.setPadding(dp(3), dp(1), dp(3), 0);
-            card.addView(episodeName, new LayoutParams(-1, dp(36)));
+            episodeName.setPadding(dp(2), dp(1), dp(2), 0);
+            card.addView(episodeName, new LayoutParams(innerWidth, dp(30)));
         }
 
-        // Premiere cards have no season/episode rows: show country, genre and
-        // other source metadata immediately below the title in a larger bold font.
         TextView details = text(item.description == null ? "" : item.description,
-                12, MUTED, true);
-        details.setMaxLines(filter == 2 ? 3 : 4);
+                10, MUTED, true);
+        details.setMaxLines(2);
         details.setEllipsize(android.text.TextUtils.TruncateAt.END);
         details.setGravity(Gravity.TOP);
         details.setIncludeFontPadding(false);
-        details.setPadding(dp(3), dp(3), dp(3), 0);
-        card.addView(details, new LayoutParams(-1, dp(filter == 2 ? 58 : 58)));
-
+        details.setPadding(dp(2), dp(3), dp(2), 0);
+        card.addView(details, new LayoutParams(innerWidth, dp(32)));
     }
 
     private void loadPoster(ImageView view, String path, String referer) {
