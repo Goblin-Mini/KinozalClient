@@ -6424,7 +6424,7 @@ public class MainActivity extends Activity {
                 + "var catalogLooksReady=catalogRows>0&&/раздач|скачать|сидов|пиров/i.test(catalogText);"
                 + "var payLink=!!document.querySelector('a[href*=\\\"pay.php\\\"]');"
                 + "var payBody=!!(document.body&&/pay\\.php/i.test(document.body.innerHTML));"
-                + "var patronsBlock=payLink||payBody;"
+                + "var patronsBlock=/меценаты/i.test(catalogText);"
                 + "var login=!!document.querySelector('form input[type=password]')||(!challengeUrl&&!phrase&&!markers&&/login\\.php|takelogin\\.php/.test(l));"
                 + "var title=(document.title||'').trim();"
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
@@ -6488,156 +6488,50 @@ public class MainActivity extends Activity {
                                     + ", successMarker=" + catalogReady
                                     + ", login=" + state.optBoolean("login", false));
                         }
-                        // Turnstile can set cf_clearance before Kinozal has rendered browse.php.
-                        // In that case persist the native (including HttpOnly) cookie and reload
-                        // the original protected URL exactly once; the next poll waits for real rows.
-                        // Presence alone is not proof that this challenge was solved:
-                        // an old cf_clearance cookie may already exist when the challenge starts.
-                        // Reload only after Cloudflare issues a different clearance value.
-                        if (clearanceReady && !challengeStillActive
-                                && !state.optBoolean("login", false) && !catalogReady
-                                && !cloudflareClearanceReloadIssued) {
-                            String protectedUrl = pendingCloudflareChallengeUrl;
-                            if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
-                                protectedUrl = activeBrowserRequestUrl;
-                            }
-                            if (nativeCookieSnapshot != null && !nativeCookieSnapshot.trim().isEmpty()) {
-                                CookieManager.getInstance().flush();
-                                client.saveBrowserCookies(nativeCookieSnapshot);
-                                client.importBrowserCookies(nativeCookieSnapshot);
-                            }
-                            if (protectedUrl != null && !protectedUrl.trim().isEmpty()) {
-                                cloudflareClearanceReloadIssued = true;
-                                AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CLEARANCE_RELOAD",
-                                        "target=" + protectedUrl + ", nativeCookie=" + nativeClearanceReady);
-                                view.loadUrl(protectedUrl);
-                                final String retryProtectedUrl = protectedUrl;
-                                browserHandler.postDelayed(() ->
-                                        waitForCloudflarePage(view, retryProtectedUrl, callback,
-                                                startedAt, attempt + 1), 1200L);
-                                return;
-                            }
-                        }
-                        boolean actualCatalogReady = catalogReady;
-                         // Match the authorization window: once the browser no longer shows
-                         // a Cloudflare challenge or login form and has a clearance cookie,
-                         // persist that browser session and validate the protected URL itself.
-                         // Catalogue parsing is a separate step, not a prerequisite for CF success.
-                         if (catalogReady || (protectedPageReady && clearanceReady)) {
-                            // Persist the clearance first, but do not treat the challenge
-                            // document (often login.php) as the requested catalogue page.
+                        // Completion is based on the real Kinozal page, not on a clearance
+                        // cookie or a Turnstile token. The visible "Меценаты" label is the marker.
+                        String currentUrl = view.getUrl() == null ? "" : view.getUrl();
+                        String currentHost = Uri.parse(currentUrl).getHost();
+                        String mirrorHost = Uri.parse(client.getMirror()).getHost();
+                        boolean kinozalHost = currentHost != null && mirrorHost != null
+                                && currentHost.equalsIgnoreCase(mirrorHost);
+                        boolean patronsVisible = state.optBoolean("patronsBlock", false);
+                        boolean sitePageReady = state.optBoolean("protectedPageReady", false)
+                                && !state.optBoolean("challenge", false)
+                                && !state.optBoolean("login", false)
+                                && !state.optBoolean("pageError", false);
+                        if (kinozalHost && patronsVisible && sitePageReady) {
                             CookieManager manager = CookieManager.getInstance();
-                            String currentCookies = manager.getCookie(client.getMirror());
                             try {
                                 manager.flush();
-                                currentCookies = manager.getCookie(client.getMirror());
-                                AuthDiagnostics.log(MainActivity.this, "CF_COOKIE_SYNC_STATE",
-                                        "browserCookiePresent=" + (currentCookies != null && !currentCookies.trim().isEmpty())
-                                        + ", cfClearancePresent=" + (currentCookies != null
-                                                && currentCookies.matches("(?is).*\\bcf_clearance=[^;\\s]+.*")));
+                                String currentCookies = manager.getCookie(client.getMirror());
                                 if (currentCookies != null && !currentCookies.trim().isEmpty()) {
-                                    // Preserve browser cookies when available. A visible
-                                    // catalogue is already proof that the protected page passed.
                                     client.saveBrowserCookies(currentCookies);
                                     client.importBrowserCookies(currentCookies);
-                                } else if (!catalogReady) {
-                                    throw new IllegalStateException("browser cookies are empty");
-                                } else {
-                                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_COOKIE_SYNC_SKIPPED",
-                                            "catalogue DOM is already available");
                                 }
+                                AuthDiagnostics.log(MainActivity.this, "CF_KINOZAL_SESSION_SYNC",
+                                        "cookiePresent=" + (currentCookies != null
+                                                && !currentCookies.trim().isEmpty()));
                             } catch (Exception cookieError) {
-                                FeedDiagnostics.log(MainActivity.this, "auth",
-                                        "CLOUDFLARE_COOKIE_SYNC_FAILED",
-                                        cookieError.getClass().getSimpleName());
-                                if (!catalogReady) {
-                                    cloudflareChallengeInProgress = false;
-                                    client.getCloudflareChallengeController().onChallengeDismissed();
-                                    callback.onPage(null, "Проверка пройдена, но cookies не удалось сохранить. Повторите проверку.");
-                                    return;
-                                }
+                                AuthDiagnostics.log(MainActivity.this, "CF_KINOZAL_SESSION_SYNC_FAILED",
+                                        "error=" + cookieError.getClass().getSimpleName());
                             }
 
-                            String protectedUrl = pendingCloudflareChallengeUrl;
-                            if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
-                                protectedUrl = activeBrowserRequestUrl;
-                            }
-                            if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
-                                cloudflareChallengeInProgress = false;
-                                client.getCloudflareChallengeController().onChallengeDismissed();
-                                callback.onPage(null, "Не удалось восстановить исходный адрес каталога после проверки Cloudflare.");
-                                return;
-                            }
-                            Uri protectedUri = Uri.parse(protectedUrl);
-                            Uri currentUri = Uri.parse(view.getUrl() == null ? "" : view.getUrl());
-                            boolean onProtectedPage = protectedPageReady
-                                    && protectedUri.getHost() != null
-                                    && protectedUri.getHost().equalsIgnoreCase(currentUri.getHost())
-                                    && protectedUri.getScheme() != null
-                                    && protectedUri.getScheme().equalsIgnoreCase(currentUri.getScheme())
-                                    && protectedUri.getPath() != null
-                                    && protectedUri.getPath().equalsIgnoreCase(currentUri.getPath())
-                                    && !"/login.php".equalsIgnoreCase(currentUri.getPath())
-                                    && !"/takelogin.php".equalsIgnoreCase(currentUri.getPath());
-                            if (!onProtectedPage) {
-                                // The protected URL may be retried only once after clearance.
-                                // A second forced navigation can restart Turnstile and produce
-                                // the repeated CAPTCHA loop seen in the automatic challenge window.
-                                if (!cloudflareClearanceReloadIssued) {
-                                    cloudflareClearanceReloadIssued = true;
-                                    final String retryProtectedUrl = protectedUrl;
-                                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_PROTECTED_URL",
-                                            "from=" + view.getUrl() + ", target=" + retryProtectedUrl
-                                            + ", attempt=" + (attempt + 1));
-                                    view.loadUrl(retryProtectedUrl);
-                                    browserHandler.postDelayed(() ->
-                                            waitForCloudflarePage(view, retryProtectedUrl, callback,
-                                                    startedAt, attempt + 1), 900L);
-                                } else {
-                                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_RELOAD_SUPPRESSED",
-                                            "reason=protected_url_retry_already_used"
-                                            + ", current=" + view.getUrl()
-                                            + ", target=" + protectedUrl);
-                                    waitForCloudflarePage(view, requestedUrl, callback,
-                                            startedAt, attempt + 1);
-                                }
-                                return;
-                            }
-
-                            // Release native workers only after the catalogue callback
-                            // is delivered, not while its cookies/DOM are still processing.
+                            // Complete the original request once. The dialog dismiss listener
+                            // restores and reloads the screen that was open before the challenge.
                             cloudflareChallengeResolvedForReload = true;
                             pendingCloudflareChallengeUrl = "";
-                            appendFeedDiagnostic("CLOUDFLARE_RESOLVED",
-                                    "url=" + view.getUrl() + ", catalogRows=" + catalogRows
-                                    + ", waitMs=" + (android.os.SystemClock.elapsedRealtime() - startedAt));
-                            AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_WINDOW_AUTO_CLOSE",
-                                    "reason=" + (catalogReady ? "catalogue_dom_detected" : "protected_content_ready")
-                                    + "; catalogRows=" + catalogRows
-                                    + "; patronsBlock=" + state.optBoolean("patronsBlock", false));
-                            // Close only after the requested protected page is back and,
-                            // for browse.php, real torrent rows are present in the DOM.
-                            // The native request worker is released above and retries its
-                            // original catalogue request with the synchronized WebView cookies.
-                            boolean dialogWasShowing = cloudflareDialog != null && cloudflareDialog.isShowing();
-                            AuthDiagnostics.log(MainActivity.this, "CF_AUTO_DISMISS_REQUEST",
-                                    "challengeWindow=" + cloudflareWindowForChallenge
-                                    + ", dialogExists=" + (cloudflareDialog != null)
-                                    + ", dialogShowing=" + dialogWasShowing
-                                    + ", resolved=" + cloudflareChallengeResolvedForReload
-                                    + ", currentUrl=" + view.getUrl());
+                            cloudflareChallengeInProgress = false;
+                            client.getCloudflareChallengeController().onChallengeFinished();
+                            AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_KINOZAL_PAGE_CONFIRMED",
+                                    "marker=меценаты, url=" + safeWebViewLogUrl(currentUrl)
+                                    + ", elapsedMs="
+                                    + (android.os.SystemClock.elapsedRealtime() - startedAt));
+                            callback.onPage(html, null);
                             if (cloudflareWindowForChallenge && cloudflareDialog != null
                                     && cloudflareDialog.isShowing()) {
                                 cloudflareDialog.dismiss();
-                                AuthDiagnostics.log(MainActivity.this, "CF_DIALOG_DISMISS_CALLED",
-                                        "dialogShowingBeforeDismiss=true");
                             }
-                            deliverBrowserPage(view, view.getUrl(), html, callback, 0L);
-                            cloudflareChallengeInProgress = false;
-                            client.getCloudflareChallengeController().onChallengeFinished();
-                            // Requests queued before the challenge may resume only
-                            // after the protected page has been delivered.
-                            runNextBrowserRequest();
                             return;
                         }
                         if (state.optBoolean("login", false)) {
