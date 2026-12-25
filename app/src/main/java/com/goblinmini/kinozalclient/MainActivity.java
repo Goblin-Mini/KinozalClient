@@ -6428,10 +6428,15 @@ public class MainActivity extends Activity {
                 + "var login=!!document.querySelector('form input[type=password]')||(!challengeUrl&&!phrase&&!markers&&/login\\.php|takelogin\\.php/.test(l));"
                 + "var title=(document.title||'').trim();"
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
-                + "var realTorrentLinks=[].filter.call(document.querySelectorAll('a[href]'),function(a){return (a.getAttribute('href')||'').indexOf('details.php')>=0;}).length;"
-                + "var kinozalBrowseReady=!c&&!login&&!pageError&&(patronsBlock||(realTorrentLinks>0&&catalogLooksReady));"
-                + "var protectedPageReady=!c&&!login&&!pageError&&ready==='complete';"
-                + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,pageError:pageError,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady,protectedPageReady:protectedPageReady});})()",
+                + "var realTorrentLinks=document.querySelectorAll('#main .content a[href*=\\\"details.php?id=\\\"],a[href*=\\\"details.php?id=\\\"]').length;"
+                + "var searchForm=!!document.querySelector('form#srchform input[name=s]');"
+                + "var logoutLink=!!document.querySelector('a[href*=\\\"logout.php?hash4u=\\\"]');"
+                + "var profileLink=!!document.querySelector('a[href*=\\\"userdetails.php?id=\\\"]');"
+                + "var siteShell=!!document.querySelector('#body_wrapper #header')&&!!document.querySelector('#main .content');"
+                + "var kinozalAuthenticatedCatalog=ready==='complete'&&!login&&!pageError&&searchForm&&logoutLink&&profileLink&&siteShell&&realTorrentLinks>0;"
+                + "var kinozalBrowseReady=kinozalAuthenticatedCatalog;"
+                + "var protectedPageReady=ready==='complete'&&!login&&!pageError;"
+                + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,pageError:pageError,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady,kinozalAuthenticatedCatalog:kinozalAuthenticatedCatalog,protectedPageReady:protectedPageReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
                         String currentUrl = view.getUrl();
@@ -6495,14 +6500,11 @@ public class MainActivity extends Activity {
                         String mirrorHost = Uri.parse(client.getMirror()).getHost();
                         boolean kinozalHost = currentHost != null && mirrorHost != null
                                 && currentHost.equalsIgnoreCase(mirrorHost);
-                        boolean patronsVisible = state.optBoolean("patronsBlock", false);
-                        // A rendered Kinozal page with the visible patrons marker is authoritative.
-                        // Cloudflare may leave hidden challenge nodes in the DOM after navigation;
-                        // those residual markers must not keep the dialog open.
+                        boolean authenticatedCatalog = state.optBoolean("kinozalAuthenticatedCatalog", false);
                         boolean sitePageReady = "complete".equals(state.optString("ready", ""))
                                 && !state.optBoolean("login", false)
                                 && !state.optBoolean("pageError", false);
-                        if (kinozalHost && patronsVisible && sitePageReady) {
+                        if (kinozalHost && authenticatedCatalog && sitePageReady) {
                             CookieManager manager = CookieManager.getInstance();
                             try {
                                 manager.flush();
@@ -6526,7 +6528,7 @@ public class MainActivity extends Activity {
                             cloudflareChallengeInProgress = false;
                             client.getCloudflareChallengeController().onChallengeFinished();
                             AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_KINOZAL_PAGE_CONFIRMED",
-                                    "marker=меценаты, url=" + safeWebViewLogUrl(currentUrl)
+                                    "markers=srchform+logout+profile+main+details, url=" + safeWebViewLogUrl(currentUrl)
                                     + ", elapsedMs="
                                     + (android.os.SystemClock.elapsedRealtime() - startedAt));
                             callback.onPage(html, null);
@@ -8538,8 +8540,13 @@ public class MainActivity extends Activity {
                     + "var text=(document.body&&document.body.innerText||'');"
                     + "var ready=document.readyState==='complete';"
                     + "var login=!!document.querySelector('form input[type=password]');"
+                    + "var valid=!!document.querySelector('form#srchform input[name=s]')"
+                    + "&&!!document.querySelector('a[href*=\\\"logout.php?hash4u=\\\"]')"
+                    + "&&!!document.querySelector('a[href*=\\\"userdetails.php?id=\\\"]')"
+                    + "&&!!document.querySelector('#body_wrapper #header')"
+                    + "&&!!document.querySelector('#main .content a[href*=\\\"details.php?id=\\\"]');"
                     + "return ready&&!login&&host===" + expectedHostJs
-                    + "&&/меценаты/i.test(text)?'KINOZAL_READY':'NOT_READY';})()", result -> {
+                    + "&&valid?'KINOZAL_READY':'NOT_READY';})()", result -> {
                 String state = result == null ? "" : result.replace("\"", "");
                 if (state.contains("KINOZAL_READY")) {
                     try {
@@ -8555,7 +8562,7 @@ public class MainActivity extends Activity {
                     pendingCloudflareChallengeUrl = "";
                     client.getCloudflareChallengeController().onChallengeFinished();
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_MANUAL_PAGE_CONFIRMED",
-                            "marker=меценаты, url=" + safeWebViewLogUrl(web.getUrl()));
+                            "markers=srchform+logout+profile+main+details, url=" + safeWebViewLogUrl(web.getUrl()));
                 }
                 if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
                     cloudflareDialog.dismiss();
