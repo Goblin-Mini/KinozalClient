@@ -6496,8 +6496,10 @@ public class MainActivity extends Activity {
                         boolean kinozalHost = currentHost != null && mirrorHost != null
                                 && currentHost.equalsIgnoreCase(mirrorHost);
                         boolean patronsVisible = state.optBoolean("patronsBlock", false);
-                        boolean sitePageReady = state.optBoolean("protectedPageReady", false)
-                                && !state.optBoolean("challenge", false)
+                        // A rendered Kinozal page with the visible patrons marker is authoritative.
+                        // Cloudflare may leave hidden challenge nodes in the DOM after navigation;
+                        // those residual markers must not keep the dialog open.
+                        boolean sitePageReady = "complete".equals(state.optString("ready", ""))
                                 && !state.optBoolean("login", false)
                                 && !state.optBoolean("pageError", false);
                         if (kinozalHost && patronsVisible && sitePageReady) {
@@ -8526,10 +8528,39 @@ public class MainActivity extends Activity {
             });
         });
         closeChallenge.setOnClickListener(v -> {
-            // Manual close is a fallback only; it does not signal successful clearance.
-            if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
-                cloudflareDialog.dismiss();
-            }
+            // If polling did not close the window in time, verify the visible page
+            // one last time before treating the button as a cancellation.
+            String expectedHost = Uri.parse(client.getMirror()).getHost();
+            String expectedHostJs = org.json.JSONObject.quote(
+                    expectedHost == null ? "" : expectedHost.toLowerCase(java.util.Locale.ROOT));
+            web.evaluateJavascript("(function(){"
+                    + "var host=(location.host||'').toLowerCase();"
+                    + "var text=(document.body&&document.body.innerText||'');"
+                    + "var ready=document.readyState==='complete';"
+                    + "var login=!!document.querySelector('form input[type=password]');"
+                    + "return ready&&!login&&host===" + expectedHostJs
+                    + "&&/меценаты/i.test(text)?'KINOZAL_READY':'NOT_READY';})()", result -> {
+                String state = result == null ? "" : result.replace("\"", "");
+                if (state.contains("KINOZAL_READY")) {
+                    try {
+                        browserCookies.flush();
+                        String cookies = browserCookies.getCookie(client.getMirror());
+                        if (cookies != null && !cookies.trim().isEmpty()) {
+                            client.saveBrowserCookies(cookies);
+                            client.importBrowserCookies(cookies);
+                        }
+                    } catch (Exception ignored) { }
+                    cloudflareChallengeResolvedForReload = true;
+                    cloudflareChallengeInProgress = false;
+                    pendingCloudflareChallengeUrl = "";
+                    client.getCloudflareChallengeController().onChallengeFinished();
+                    AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_MANUAL_PAGE_CONFIRMED",
+                            "marker=меценаты, url=" + safeWebViewLogUrl(web.getUrl()));
+                }
+                if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
+                    cloudflareDialog.dismiss();
+                }
+            });
         });
         exitAuthorization.setOnClickListener(v -> {
             if (challengeOnlyWindow) return;
