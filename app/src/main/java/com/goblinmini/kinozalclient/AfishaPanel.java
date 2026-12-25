@@ -59,6 +59,7 @@ final class AfishaPanel extends LinearLayout {
     private int selectedYear, selectedMonth, filter = 2;
     private int generation;
     private TextView[] filterButtons = new TextView[3];
+    private boolean initialDatePositionApplied = false;
 
     AfishaPanel(Activity activity) { this(activity, null); }
 
@@ -234,12 +235,56 @@ final class AfishaPanel extends LinearLayout {
         TextView monthTitle = text(monthName(selectedMonth) + " " + selectedYear, 18, Color.WHITE, true);
         monthTitle.setPadding(dp(2), dp(5), 0, dp(9));
         content.addView(monthTitle);
-        for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet())
+        java.util.Map.Entry<String, List<AfishaExternalSources.Item>> targetDate = null;
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Calendar.getInstance().getTime());
+        for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet()) {
             addDay(entry.getKey(), entry.getValue());
+            if (targetDate == null && entry.getKey().compareTo(today) >= 0) targetDate = entry;
+        }
+        // On first opening, land on today or the nearest upcoming event.
+        // If this month has no remaining events, use its last available date.
+        if (targetDate == null && !dates.isEmpty()) {
+            String lastDate = null;
+            for (String date : dates.keySet()) lastDate = date;
+            targetDate = new java.util.AbstractMap.SimpleImmutableEntry<>(
+                    lastDate, dates.get(lastDate));
+        }
+        if (!initialDatePositionApplied) {
+            initialDatePositionApplied = true;
+            if (targetDate != null) {
+                final String targetIso = targetDate.getKey();
+                content.post(() -> scrollToDate(targetIso));
+            }
+        }
         if (dates.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
             content.addView(empty);
+        }
+    }
+
+    private void scrollToDate(String iso) {
+        View target = null;
+        for (int i = 0; i < content.getChildCount(); i++) {
+            View child = content.getChildAt(i);
+            Object tag = child.getTag();
+            if (tag instanceof String && tag.equals("afisha-date:" + iso)) {
+                target = child;
+                break;
+            }
+        }
+        if (target == null) return;
+        View current = target;
+        int top = 0;
+        while (current != null && !(current instanceof android.widget.ScrollView)) {
+            top += current.getTop();
+            android.view.ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        if (current instanceof android.widget.ScrollView) {
+            android.widget.ScrollView scroll = (android.widget.ScrollView) current;
+            final int destination = Math.max(0, top - dp(8));
+            scroll.post(() -> scroll.smoothScrollTo(0, destination));
         }
     }
 
@@ -257,6 +302,7 @@ final class AfishaPanel extends LinearLayout {
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.TOP);
         row.setPadding(0, dp(8), 0, dp(12));
+        row.setTag("afisha-date:" + iso);
         content.addView(row, new LayoutParams(-1, -2));
 
         LinearLayout dateCol = new LinearLayout(activity);
