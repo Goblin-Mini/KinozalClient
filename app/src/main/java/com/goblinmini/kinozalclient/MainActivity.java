@@ -8737,14 +8737,18 @@ public class MainActivity extends Activity {
                             + ", cookieCount=" + cookieCountAfterClose);
                     if (status != null) status.setText("Проверка Cloudflare отменена.");
                 } else {
-                    // waitForCloudflarePage() already delivered the protected page
-                    // through deliverBrowserPage(). Loading the catalogue again here
-                    // creates a second protected request immediately after clearance
-                    // and can trigger another Cloudflare challenge.
+                    // The visible Kinozal "Меценаты" marker confirmed that the browser
+                    // reached the site. Now that the dialog is detached and cookies are
+                    // synchronized, reload the exact category that was open beforehand.
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                            "resolved=true, alreadyDelivered=true, path=" + reloadPath
+                            "resolved=true, reloadPreviousScreen=true, path=" + reloadPath
                             + ", title=" + reloadTitle);
                     pendingCloudflareChallengeUrl = "";
+                    browserHandler.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            load(reloadPath, reloadTitle);
+                        }
+                    });
                 }
             }
             // If the user closes the first-launch authorization window without
