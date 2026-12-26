@@ -8408,7 +8408,7 @@ public class MainActivity extends Activity {
                         + "})();", null);
                 view.evaluateJavascript("(function(){"
                         + "var u=(location.href||'').toLowerCase();"
-                        + "var p=!!document.querySelector('form input[type=password]');"
+                        + "var authenticatedProfile=!!document.querySelector('a[href*=\"logout.php?hash4u=\"]')||!!document.querySelector('a[href*=\"userdetails.php?id=\"]')||/личный кабинет|мой профиль|редактировать профиль/.test((document.body&&document.body.innerText||'').toLowerCase());var p=!authenticatedProfile&&!!document.querySelector('form input[type=password]');"
                         + "if(p||u.indexOf('login.php')>=0||u.indexOf('takelogin.php')>=0)return 'LOGIN_REQUIRED';"
                         + "var links=[].slice.call(document.querySelectorAll('a'));"
                         + "var logout=links.some(function(a){var t=(a.innerText||a.textContent||'').trim().toLowerCase();"
@@ -8673,7 +8673,7 @@ public class MainActivity extends Activity {
             done.setEnabled(false);
             web.evaluateJavascript("(function(){"
                     + "var u=(location.href||'').toLowerCase();"
-                    + "var p=!!document.querySelector('form input[type=password]');"
+                    + "var authenticatedProfile=!!document.querySelector('a[href*=\"logout.php?hash4u=\"]')||!!document.querySelector('a[href*=\"userdetails.php?id=\"]')||/личный кабинет|мой профиль|редактировать профиль/.test((document.body&&document.body.innerText||'').toLowerCase());var p=!authenticatedProfile&&!!document.querySelector('form input[type=password]');"
                     + "if(p||u.indexOf('login.php')>=0||u.indexOf('takelogin.php')>=0)return 'LOGIN_REQUIRED';"
                     + "var links=[].slice.call(document.querySelectorAll('a'));"
                     + "var logout=links.some(function(a){var t=(a.innerText||a.textContent||'').trim().toLowerCase();"
