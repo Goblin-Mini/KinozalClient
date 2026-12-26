@@ -4483,7 +4483,7 @@ public class MainActivity extends Activity {
                             String code = request.optString("code", "");
                             if (accessSecret.isEmpty() || code.isEmpty())
                                 throw new java.io.IOException("Seedpipe вернул неполные данные запроса доступа.");
-                            runOnUiThread(() -> showSeedpipeApprovalPrompt(code));
+                            runOnUiThread(() -> openSeedpipeApproval(code));
                             boolean granted = false;
                             String grantedToken = "";
                             for (int attempt = 0; attempt < 150; attempt++) {
@@ -4532,14 +4532,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showSeedpipeApprovalPrompt(String code) {
-        new AlertDialog.Builder(this)
-                .setTitle("Разрешение доступа Seedpipe")
-                .setMessage("Кинозал ТВ запрашивает доступ к Seedpipe.\n\nКод подтверждения: "
-                        + code + "\n\nПодтвердите запрос в интерфейсе Seedpipe на этом телевизоре. "
-                        + "Кинозал автоматически дождётся разрешения и сохранит токен.")
-                .setPositiveButton("Понятно", null)
-                .show();
+    private void openSeedpipeApproval(String code) {
+        try {
+            Intent connect = new Intent(Intent.ACTION_VIEW, Uri.parse("seedpipe://connect"));
+            connect.setPackage("io.seedpipe.tv");
+            startActivity(connect);
+        } catch (Exception unavailable) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Разрешение доступа Seedpipe")
+                    .setMessage("Код подтверждения: " + code
+                            + "\n\nОткройте Seedpipe и разрешите запрос «Кинозал ТВ».")
+                    .setPositiveButton("Понятно", null)
+                    .show();
+        }
     }
 
     private void playWithSeedpipe(String magnet, TorrentDetails data) {
@@ -4553,6 +4558,8 @@ public class MainActivity extends Activity {
                 org.json.JSONObject initial = SeedpipeClient.play(base, token, magnet, -1);
                 String hash = initial.optString("info_hash", "");
                 if (hash.isEmpty()) throw new java.io.IOException("Seedpipe не вернул info_hash.");
+                // Attach Kinozal card metadata to the torrent entry in Seedpipe's library.
+                SeedpipeClient.updateTorrent(base, token, hash, data.title, data.poster);
                 org.json.JSONArray files = SeedpipeClient.files(base, token, hash);
                 if (files.length() == 0) throw new java.io.IOException("В раздаче нет доступных файлов.");
 
