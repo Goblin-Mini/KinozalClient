@@ -4600,15 +4600,39 @@ public class MainActivity extends Activity {
                 .getString("seedpipe_url", "http://127.0.0.1:7373").trim().replaceAll("/+$", "");
         String token = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString("seedpipe_token", "").trim();
+        // Capture first-party browser credentials on the UI thread. They are used
+        // only to fetch the Kinozal image; they are never sent to Catbox or Seedpipe.
+        String posterCookie = "";
+        String posterUserAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+        try {
+            String posterPage = data == null ? "" : data.sourcePage;
+            if (!posterPage.isEmpty()) {
+                String cookies = CookieManager.getInstance().getCookie(posterPage);
+                if (cookies != null) posterCookie = cookies;
+            }
+            if (sessionWebView != null)
+                posterUserAgent = sessionWebView.getSettings().getUserAgentString();
+        } catch (Exception e) {
+            Log.w("SeedpipePoster", "Could not capture browser request headers: " + e.getClass().getSimpleName());
+        }
+        final String kinozalCookie = posterCookie;
+        final String kinozalUserAgent = posterUserAgent;
         showMessage("Seedpipe: получаем метаданные раздачи…");
         executeSafely(io, () -> {
             try {
                 org.json.JSONObject initial = SeedpipeClient.play(base, token, magnet, -1);
                 String hash = initial.optString("info_hash", "");
                 if (hash.isEmpty()) throw new java.io.IOException("Seedpipe не вернул info_hash.");
-                // Seedpipe fetches poster_url independently, without Kinozal cookies or Referer.
-                // Send only a candidate proven reachable with those same minimal headers.
-                String seedpipePoster = findSeedpipeReachablePoster(data);
+                // Fetch the protected original with Kinozal session headers, then
+                // upload only the image bytes to Catbox. No Kinozal cookies leave the app.
+                String seedpipePoster = "";
+                try {
+                    seedpipePoster = SeedpipePosterUploader.upload(data, kinozalCookie, kinozalUserAgent);
+                } catch (Exception posterError) {
+                    Log.w("SeedpipePoster", "Catbox upload failed: "
+                            + posterError.getClass().getSimpleName() + ": " + safe(posterError.getMessage()));
+                }
+                if (seedpipePoster.isEmpty()) seedpipePoster = findSeedpipeReachablePoster(data);
                 SeedpipeClient.updateTorrent(base, token, hash, data.title, seedpipePoster);
                 org.json.JSONArray files = SeedpipeClient.files(base, token, hash);
                 if (files.length() == 0) throw new java.io.IOException("В раздаче нет доступных файлов.");
