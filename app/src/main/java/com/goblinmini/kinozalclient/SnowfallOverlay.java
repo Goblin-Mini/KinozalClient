@@ -56,6 +56,49 @@ final class SnowfallOverlay extends View {
         super.onDetachedFromWindow();
     }
 
+    private void drawHolidayGarland(Canvas canvas, float width) {
+        float density = getResources().getDisplayMetrics().density;
+        float top = 5f * density;
+        float sag = 19f * density;
+        // A fine evergreen cable with a gentle festive dip between the corners.
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2f * density);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(0xFF315B43);
+        android.graphics.Path cable = new android.graphics.Path();
+        cable.moveTo(0f, top);
+        for (int step = 1; step <= 40; step++) {
+            float x = width * step / 40f;
+            float normalized = x / Math.max(1f, width);
+            float y = top + (float) Math.sin(normalized * Math.PI) * sag;
+            cable.lineTo(x, y);
+        }
+        canvas.drawPath(cable, paint);
+
+        int[] colors = {
+                0xFFE94B45, 0xFFFFD166, 0xFF55C878, 0xFF65B9F2,
+                0xFFE94B45, 0xFFFFD166, 0xFF55C878, 0xFF65B9F2
+        };
+        paint.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < 25; i++) {
+            float x = width * (i + 0.5f) / 25f;
+            float normalized = x / Math.max(1f, width);
+            float cableY = top + (float) Math.sin(normalized * Math.PI) * sag;
+            float bulbY = cableY + (i % 2 == 0 ? 8f : 10f) * density;
+            float radius = (i % 3 == 0 ? 3.2f : 2.6f) * density;
+            int color = colors[i % colors.length];
+
+            // Subtle halo and crisp colored bulb; no flashing to avoid distraction.
+            paint.setColor((color & 0x00FFFFFF) | 0x33000000);
+            canvas.drawCircle(x, bulbY, radius * 2.1f, paint);
+            paint.setColor(color);
+            canvas.drawCircle(x, bulbY, radius, paint);
+            paint.setColor(0xAAFFFFFF);
+            canvas.drawCircle(x - radius * 0.28f, bulbY - radius * 0.28f,
+                    radius * 0.28f, paint);
+        }
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (!running || getWidth() <= 0 || getHeight() <= 0) return;
@@ -64,6 +107,7 @@ final class SnowfallOverlay extends View {
                 : Math.min(0.05f, (now - lastFrameAt) / 1_000_000_000f);
         lastFrameAt = now;
         float w = getWidth(), h = getHeight();
+        drawHolidayGarland(canvas, w);
         for (int i = 0; i < FLAKE_COUNT; i++) {
             y[i] += speed[i] * dt / h;
             x[i] += (float) Math.sin(now / 1_000_000_000.0 * 0.75 + phase[i])
