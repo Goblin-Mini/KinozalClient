@@ -4460,6 +4460,10 @@ public class MainActivity extends Activity {
         test.setOnClickListener(v -> {
             String base = address.getText().toString().trim().replaceAll("/+$", "");
             String secret = token.getText().toString().trim();
+            if (!validJackettBase(base)) {
+                showMessage("Укажите корректный адрес Seedpipe с http:// или https://");
+                return;
+            }
             test.setEnabled(false);
             showMessage("Проверяем локальный Seedpipe API…");
             executeSafely(io, () -> {
@@ -4472,9 +4476,50 @@ public class MainActivity extends Activity {
                     });
                 } catch (Exception e) {
                     String error = safe(e.getMessage());
+                    if (error.contains("HTTP 401") || error.contains("authentication-required")) {
+                        try {
+                            org.json.JSONObject request = SeedpipeClient.askForAccess(base);
+                            String accessSecret = request.optString("secret", "");
+                            String code = request.optString("code", "");
+                            if (accessSecret.isEmpty() || code.isEmpty())
+                                throw new java.io.IOException("Seedpipe вернул неполные данные запроса доступа.");
+                            runOnUiThread(() -> showSeedpipeApprovalPrompt(code));
+                            boolean granted = false;
+                            String grantedToken = "";
+                            for (int attempt = 0; attempt < 150; attempt++) {
+                                org.json.JSONObject claim = SeedpipeClient.claimAccess(base, accessSecret);
+                                String state = claim.optString("status", "");
+                                if ("allowed".equals(state)) {
+                                    grantedToken = claim.optString("token", "");
+                                    granted = !grantedToken.isEmpty();
+                                    break;
+                                }
+                                if ("denied".equals(state))
+                                    throw new java.io.IOException("Запрос доступа отклонён в Seedpipe.");
+                                Thread.sleep(2000L);
+                            }
+                            if (!granted)
+                                throw new java.io.IOException("Истекло ожидание подтверждения доступа в Seedpipe.");
+                            final String savedToken = grantedToken;
+                            org.json.JSONObject status = SeedpipeClient.status(base, savedToken);
+                            String version = status.optString("version", "неизвестно");
+                            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                                    .putString("seedpipe_url", base)
+                                    .putString("seedpipe_token", savedToken).apply();
+                            runOnUiThread(() -> {
+                                token.setText(savedToken);
+                                test.setEnabled(true);
+                                showMessage("Доступ к Seedpipe получен · версия " + version);
+                            });
+                            return;
+                        } catch (Exception accessError) {
+                            error = safe(accessError.getMessage());
+                        }
+                    }
+                    final String message = error;
                     runOnUiThread(() -> {
                         test.setEnabled(true);
-                        showMessage("Seedpipe недоступен: " + error);
+                        showMessage("Seedpipe недоступен: " + message);
                     });
                 }
             });
@@ -4485,6 +4530,16 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(Math.min(dp(680),
                     getResources().getDisplayMetrics().widthPixels - dp(48)), -2);
         }
+    }
+
+    private void showSeedpipeApprovalPrompt(String code) {
+        new AlertDialog.Builder(this)
+                .setTitle("Разрешение доступа Seedpipe")
+                .setMessage("Кинозал ТВ запрашивает доступ к Seedpipe.\n\nКод подтверждения: "
+                        + code + "\n\nПодтвердите запрос в интерфейсе Seedpipe на этом телевизоре. "
+                        + "Кинозал автоматически дождётся разрешения и сохранит токен.")
+                .setPositiveButton("Понятно", null)
+                .show();
     }
 
     private void playWithSeedpipe(String magnet, TorrentDetails data) {
