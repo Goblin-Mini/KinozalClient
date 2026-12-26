@@ -3527,7 +3527,15 @@ public class MainActivity extends Activity {
         homeScrollView.setOnScrollChangeListener((View v, int x, int y, int oldX, int oldY) -> {
             if (y != oldY) scheduleVisibleHomePosterLoad();
         });
-        setContentView(root);
+        // Seasonal snowfall is a non-interactive foreground overlay; it never
+        // changes layout measurement or steals DPAD/touch input.
+        FrameLayout appLayer = new FrameLayout(this);
+        appLayer.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        SnowfallOverlay snowfall = new SnowfallOverlay(this);
+        appLayer.addView(snowfall, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(appLayer);
         if (menuItems.getChildCount() > 0) menuItems.getChildAt(0).requestFocus();
     }
 
