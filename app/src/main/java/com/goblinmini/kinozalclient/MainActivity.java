@@ -3527,7 +3527,14 @@ public class MainActivity extends Activity {
         homeScrollView.setOnScrollChangeListener((View v, int x, int y, int oldX, int oldY) -> {
             if (y != oldY) scheduleVisibleHomePosterLoad();
         });
-        setContentView(root);
+        FrameLayout seasonalPageHost = new FrameLayout(this);
+        seasonalPageHost.setClipChildren(false);
+        seasonalPageHost.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        seasonalPageHost.addView(new SeasonalEffectsOverlay(this),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(seasonalPageHost);
         if (menuItems.getChildCount() > 0) menuItems.getChildAt(0).requestFocus();
     }
 
@@ -10363,8 +10370,15 @@ public class MainActivity extends Activity {
         });
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout seasonalCardHost = new FrameLayout(this);
+        seasonalCardHost.setClipChildren(false);
+        seasonalCardHost.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        seasonalCardHost.addView(new SeasonalEffectsOverlay(this),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setView(root)
+                .setView(seasonalCardHost)
                 .create();
         dialog.show();
         activeTorrentDetailsDialog = dialog;
