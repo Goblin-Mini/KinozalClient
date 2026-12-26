@@ -237,19 +237,38 @@ final class AfishaPanel extends LinearLayout {
         content.addView(monthTitle);
         String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
                 .format(Calendar.getInstance().getTime());
-        LinearLayout todayRow = null;
+        LinearLayout targetDayRow = null;
+        String targetDate = null;
+        // Prefer the first event date on/after today. If the selected month has
+        // no upcoming events, reveal its latest available date instead.
         for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet()) {
             LinearLayout dayRow = addDay(entry.getKey(), entry.getValue());
-            if (todayIso.equals(entry.getKey())) todayRow = dayRow;
+            if (entry.getKey().compareTo(todayIso) >= 0 && targetDayRow == null) {
+                targetDayRow = dayRow;
+                targetDate = entry.getKey();
+            }
         }
-        if (todayRow != null) {
-            final LinearLayout rowToReveal = todayRow;
+        if (targetDayRow == null && !dates.isEmpty()) {
+            String lastDate = null;
+            for (String date : dates.keySet()) lastDate = date;
+            if (lastDate != null) {
+                // Rows are already rendered; locate the last available date row.
+                for (int i = 0; i < content.getChildCount(); i++) {
+                    Object tag = content.getChildAt(i).getTag();
+                    if (lastDate.equals(tag)) { targetDayRow = (LinearLayout) content.getChildAt(i); break; }
+                }
+            }
+        }
+        if (targetDayRow != null) {
+            final LinearLayout rowToReveal = targetDayRow;
             rowToReveal.post(() -> {
                 android.view.ViewParent parent = getParent();
                 while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
                 if (parent instanceof ScrollView) {
-                    ((ScrollView) parent).smoothScrollTo(0,
-                            Math.max(0, rowToReveal.getTop() - dp(8)));
+                    ScrollView scroller = (ScrollView) parent;
+                    android.graphics.Rect rect = new android.graphics.Rect(
+                            0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
+                    scroller.requestChildRectangleOnScreen(rowToReveal, rect, true);
                 }
             });
         }
@@ -276,6 +295,7 @@ final class AfishaPanel extends LinearLayout {
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.TOP);
         row.setPadding(0, dp(8), 0, dp(12));
+        row.setTag(iso);
         content.addView(row, new LayoutParams(-1, -2));
 
         LinearLayout dateCol = new LinearLayout(activity);
@@ -292,14 +312,20 @@ final class AfishaPanel extends LinearLayout {
         dateCol.addView(text(monthShort(date.get(Calendar.MONTH)), 10,
                 isToday ? accent : RED, true));
 
-        int availablePx = Math.max(dp(180), content.getWidth() - dp(76));
-        int columns = Math.max(2, Math.min(5, availablePx / dp(190)));
-        GridLayout grid = new GridLayout(activity);
-        grid.setColumnCount(columns);
-        grid.setUseDefaultMargins(false);
-        row.addView(grid, new LayoutParams(0, -2, 1f));
-        int cardWidthPx = availablePx / columns;
-        for (AfishaExternalSources.Item item : dayItems) addCard(grid, item, cardWidthPx);
+        android.widget.HorizontalScrollView cardsScroll = new android.widget.HorizontalScrollView(activity);
+        cardsScroll.setHorizontalScrollBarEnabled(false);
+        cardsScroll.setFillViewport(false);
+        cardsScroll.setClipChildren(false);
+        cardsScroll.setClipToPadding(false);
+        row.addView(cardsScroll, new LayoutParams(0, -2, 1f));
+        LinearLayout cardsStrip = new LinearLayout(activity);
+        cardsStrip.setOrientation(HORIZONTAL);
+        cardsStrip.setClipChildren(false);
+        cardsStrip.setClipToPadding(false);
+        cardsScroll.addView(cardsStrip);
+        // Match the compact poster footprint used by the Home feed.
+        int cardWidthPx = dp(136);
+        for (AfishaExternalSources.Item item : dayItems) addCard(cardsStrip, item, cardWidthPx);
 
         View line = new View(activity);
         line.setBackgroundColor(isToday ? accent : Color.rgb(48, 54, 61));
@@ -312,7 +338,7 @@ final class AfishaPanel extends LinearLayout {
         return m[Math.max(0, Math.min(11, month))];
     }
 
-    private void addCard(GridLayout grid, AfishaExternalSources.Item item, int widthPx) {
+    private void addCard(LinearLayout strip, AfishaExternalSources.Item item, int widthPx) {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(VERTICAL);
         card.setPadding(dp(3), dp(3), dp(3), dp(7));
@@ -326,12 +352,10 @@ final class AfishaPanel extends LinearLayout {
         });
         card.setOnFocusChangeListener((v, focused) ->
                 v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD, accent)));
-        int posterHeight = (int) ((widthPx - dp(16)) * 1.38f);
-        GridLayout.LayoutParams cp = new GridLayout.LayoutParams();
-        cp.width = Math.max(dp(100), widthPx - dp(7));
-        cp.height = posterHeight + dp(filter == 2 ? 174 : 116);
-        cp.setMargins(dp(3), dp(2), dp(3), dp(6));
-        grid.addView(card, cp);
+        int posterHeight = dp(178);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(widthPx, -2);
+        cp.setMargins(dp(3), dp(2), dp(7), dp(6));
+        strip.addView(card, cp);
 
         FrameLayout imageFrame = new FrameLayout(activity);
         imageFrame.setBackground(shape(PANEL, 0));
