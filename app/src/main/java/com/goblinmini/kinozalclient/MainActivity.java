@@ -3025,9 +3025,6 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(5), dp(5), dp(5), dp(5));
         card.setBackground(shape(PANEL, 0));
-        // Small matching garland on each poster card during the holiday period.
-        HolidayGarlandView cardGarland = new HolidayGarlandView(this);
-        card.addView(cardGarland, new LinearLayout.LayoutParams(-1, dp(13)));
         card.setFocusable(true);
         card.setClickable(true);
         card.setClipChildren(false);
