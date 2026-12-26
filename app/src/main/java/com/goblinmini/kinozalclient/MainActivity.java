@@ -8846,9 +8846,16 @@ public class MainActivity extends Activity {
                         interruptedCallback.onPage(null, "Проверка Cloudflare закрыта пользователем.");
                     }
                     AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_CATALOGUE_HANDOFF",
-                            "resolved=false, cancelled=true, path=" + reloadPath
+                            "resolved=false, cancelled=true, reloadPreviousScreen=true, path=" + reloadPath
                             + ", cookieCount=" + cookieCountAfterClose);
-                    if (status != null) status.setText("Проверка Cloudflare отменена.");
+                    if (status != null) status.setText("Обновляю каталог…");
+                    // Whether the user presses "Готово" or Back, return to the
+                    // previously opened category instead of leaving the catalogue stale.
+                    browserHandler.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            load(reloadPath, reloadTitle);
+                        }
+                    });
                 } else {
                     // The visible Kinozal "Меценаты" marker confirmed that the browser
                     // reached the site. Now that the dialog is detached and cookies are
