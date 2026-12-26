@@ -4548,50 +4548,26 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Seedpipe's PosterLoader has no Kinozal cookie jar or Referer. Probe candidate
-     * URLs with the same minimal request profile and HTTPS normalization before
-     * sending poster_url, so a protected og:image does not hide a public poster URL.
+     * Downloads the Kinozal poster with the browser session and uploads the image
+     * bytes to PixelHost. Seedpipe receives only the resulting public direct URL.
      */
-    private String findSeedpipeReachablePoster(TorrentDetails data) {
+    private String uploadPosterToPixelHost(TorrentDetails data) {
         if (data == null) return "";
-        java.util.LinkedHashSet<String> candidates = new java.util.LinkedHashSet<>();
-        if (data.poster != null && !data.poster.trim().isEmpty()) candidates.add(data.poster.trim());
-        candidates.addAll(data.posterCandidates);
-        for (String candidate : candidates) {
-            HttpURLConnection connection = null;
-            try {
-                java.net.URL parsed = new java.net.URL(candidate);
-                String protocol = parsed.getProtocol();
-                if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) continue;
-                java.net.URL probe = "http".equalsIgnoreCase(protocol)
-                        ? new java.net.URL("https", parsed.getHost(), parsed.getPort(),
-                                parsed.getFile()) : parsed;
-                connection = (HttpURLConnection) probe.openConnection();
-                connection.setConnectTimeout(7000);
-                connection.setReadTimeout(7000);
-                connection.setInstanceFollowRedirects(true);
-                connection.setRequestMethod("GET");
-                connection.setRequestProperty("Accept", "image/*");
-                int code = connection.getResponseCode();
-                String type = connection.getContentType();
-                boolean image = type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("image/");
-                if (code >= 200 && code < 300 && image) {
-                    String resolved = connection.getURL().toString();
-                    Log.i("SeedpipePoster", "public poster reachable: host="
-                            + connection.getURL().getHost() + ", http=" + code
-                            + ", type=" + type);
-                    return resolved;
-                }
-                Log.w("SeedpipePoster", "poster candidate rejected: host="
-                        + probe.getHost() + ", http=" + code + ", type=" + type);
-            } catch (Exception e) {
-                Log.w("SeedpipePoster", "poster candidate unavailable: "
-                        + safe(e.getMessage()));
-            } finally {
-                if (connection != null) connection.disconnect();
+        try {
+            String cookies = CookieManager.getInstance().getCookie(client.getMirror());
+            java.util.List<String> candidates = new java.util.ArrayList<>();
+            if (data.poster != null && !data.poster.trim().isEmpty()) candidates.add(data.poster.trim());
+            if (data.posterCandidates != null) candidates.addAll(data.posterCandidates);
+            String referer = data.sourcePage == null || data.sourcePage.trim().isEmpty()
+                    ? client.getMirror() : data.sourcePage.trim();
+            String uploaded = PixelHostUploader.upload(candidates, cookies, referer);
+            if (!uploaded.isEmpty()) {
+                Log.i("SeedpipePoster", "poster uploaded to PixelHost");
+                return uploaded;
             }
+        } catch (Exception e) {
+            Log.w("SeedpipePoster", "PixelHost upload failed: " + safe(e.getMessage()));
         }
-        Log.w("SeedpipePoster", "no poster candidate is reachable without cookies/Referer");
         return "";
     }
 
@@ -4606,9 +4582,9 @@ public class MainActivity extends Activity {
                 org.json.JSONObject initial = SeedpipeClient.play(base, token, magnet, -1);
                 String hash = initial.optString("info_hash", "");
                 if (hash.isEmpty()) throw new java.io.IOException("Seedpipe не вернул info_hash.");
-                // Seedpipe fetches poster_url independently, without Kinozal cookies or Referer.
-                // Send only a candidate proven reachable with those same minimal headers.
-                String seedpipePoster = findSeedpipeReachablePoster(data);
+                // Upload the protected Kinozal image with the active browser session,
+                // then give Seedpipe the public PixelHost direct URL.
+                String seedpipePoster = uploadPosterToPixelHost(data);
                 SeedpipeClient.updateTorrent(base, token, hash, data.title, seedpipePoster);
                 org.json.JSONArray files = SeedpipeClient.files(base, token, hash);
                 if (files.length() == 0) throw new java.io.IOException("В раздаче нет доступных файлов.");
