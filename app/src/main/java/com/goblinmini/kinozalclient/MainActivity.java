@@ -4547,6 +4547,55 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Seedpipe's PosterLoader has no Kinozal cookie jar or Referer. Probe candidate
+     * URLs with the same minimal request profile and HTTPS normalization before
+     * sending poster_url, so a protected og:image does not hide a public poster URL.
+     */
+    private String findSeedpipeReachablePoster(TorrentDetails data) {
+        if (data == null) return "";
+        java.util.LinkedHashSet<String> candidates = new java.util.LinkedHashSet<>();
+        if (data.poster != null && !data.poster.trim().isEmpty()) candidates.add(data.poster.trim());
+        candidates.addAll(data.posterCandidates);
+        for (String candidate : candidates) {
+            HttpURLConnection connection = null;
+            try {
+                java.net.URL parsed = new java.net.URL(candidate);
+                String protocol = parsed.getProtocol();
+                if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) continue;
+                java.net.URL probe = "http".equalsIgnoreCase(protocol)
+                        ? new java.net.URL("https", parsed.getHost(), parsed.getPort(),
+                                parsed.getFile()) : parsed;
+                connection = (HttpURLConnection) probe.openConnection();
+                connection.setConnectTimeout(7000);
+                connection.setReadTimeout(7000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestMethod("GET");
+                connection.setRequestProperty("Accept", "image/*");
+                connection.setRequestProperty("Range", "bytes=0-0");
+                int code = connection.getResponseCode();
+                String type = connection.getContentType();
+                boolean image = type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("image/");
+                if (code >= 200 && code < 300 && image) {
+                    String resolved = connection.getURL().toString();
+                    Log.i("SeedpipePoster", "public poster reachable: host="
+                            + connection.getURL().getHost() + ", http=" + code
+                            + ", type=" + type);
+                    return resolved;
+                }
+                Log.w("SeedpipePoster", "poster candidate rejected: host="
+                        + probe.getHost() + ", http=" + code + ", type=" + type);
+            } catch (Exception e) {
+                Log.w("SeedpipePoster", "poster candidate unavailable: "
+                        + safe(e.getMessage()));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        Log.w("SeedpipePoster", "no poster candidate is reachable without cookies/Referer");
+        return "";
+    }
+
     private void playWithSeedpipe(String magnet, TorrentDetails data) {
         String base = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString("seedpipe_url", "http://127.0.0.1:7373").trim().replaceAll("/+$", "");
@@ -4558,8 +4607,10 @@ public class MainActivity extends Activity {
                 org.json.JSONObject initial = SeedpipeClient.play(base, token, magnet, -1);
                 String hash = initial.optString("info_hash", "");
                 if (hash.isEmpty()) throw new java.io.IOException("Seedpipe не вернул info_hash.");
-                // Attach Kinozal card metadata to the torrent entry in Seedpipe's library.
-                SeedpipeClient.updateTorrent(base, token, hash, data.title, data.poster);
+                // Seedpipe fetches poster_url independently, without Kinozal cookies or Referer.
+                // Send only a candidate proven reachable with those same minimal headers.
+                String seedpipePoster = findSeedpipeReachablePoster(data);
+                SeedpipeClient.updateTorrent(base, token, hash, data.title, seedpipePoster);
                 org.json.JSONArray files = SeedpipeClient.files(base, token, hash);
                 if (files.length() == 0) throw new java.io.IOException("В раздаче нет доступных файлов.");
 
@@ -9586,6 +9637,7 @@ public class MainActivity extends Activity {
 
     private static class TorrentDetails {
         String title = "", poster = "", torrentLink = "", sourcePage = "";
+        final java.util.List<String> posterCandidates = new java.util.ArrayList<>();
         String imdbRating = "—", kinopoiskRating = "—", kinozalRating = "—", kinozalStars = "☆☆☆☆☆☆☆☆☆☆", kinozalVotes = "";
         final java.util.LinkedHashMap<String, String> fields = new java.util.LinkedHashMap<>();
         final java.util.List<String> screenshotThumbs = new java.util.ArrayList<>();
@@ -9907,17 +9959,32 @@ public class MainActivity extends Activity {
         }
         data.fields.putIfAbsent("Размер", torrent.size);
 
+        // Keep all native Kinozal poster candidates. Seedpipe downloads poster_url
+        // without Kinozal cookies or Referer, so choose a URL that is independently
+        // reachable using the same minimal request headers as Seedpipe's PosterLoader.
         Element ogImage = doc.selectFirst("meta[property=og:image]");
         if (ogImage != null) {
             String src = ogImage.attr("content").trim();
-            if (!src.isEmpty()) data.poster = src.startsWith("http") ? src
-                    : doc.baseUri().isEmpty() ? src
-                    : java.net.URI.create(doc.baseUri()).resolve(src).toString();
+            if (!src.isEmpty()) {
+                String absolute = src.startsWith("http") ? src
+                        : doc.baseUri().isEmpty() ? src
+                        : java.net.URI.create(doc.baseUri()).resolve(src).toString();
+                if (absolute.startsWith("http://") || absolute.startsWith("https://"))
+                    data.posterCandidates.add(absolute);
+            }
         }
-        if (data.poster.isEmpty()) {
-            Element poster = doc.selectFirst("img[src*=/poster/]");
-            if (poster != null) data.poster = poster.absUrl("src");
+        for (Element poster : doc.select("img[src*=poster]")) {
+            String absolute = poster.absUrl("src");
+            if (absolute.isEmpty()) {
+                String src = poster.attr("src").trim();
+                if (!src.isEmpty() && !doc.baseUri().isEmpty())
+                    absolute = java.net.URI.create(doc.baseUri()).resolve(src).toString();
+            }
+            if ((absolute.startsWith("http://") || absolute.startsWith("https://"))
+                    && !data.posterCandidates.contains(absolute))
+                data.posterCandidates.add(absolute);
         }
+        if (!data.posterCandidates.isEmpty()) data.poster = data.posterCandidates.get(0);
 
         Element download = doc.selectFirst("a[href*=/download.php], a[href$=.torrent], a[href*=magnet:]");
         if (download != null) {
