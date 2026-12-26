@@ -3,7 +3,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ main, feature/magnet-playback, feature/performance, feature/screen-cache-background-refresh, feature/sidebar-login-status-stable-restore, fix/home-feed-js-extractor-diagnostics, fix/cloud-sync-request-throttling, fix/remote-auth-presets-tv-channels, feature/plus-premium-feature-gates, security/plus-signed-entitlements, security/apk-native-signature-guard, security/apk-file-signature-verifier, feature/public-update-repository, release/1.0.6-7-main-promotion, feature/afisha-plus-dns, feature/afisha-vyshlo-kinonews-prototype, feature/afisha-cloudflare-challenge, fix/cloudflare-single-flight-auto-close ]
+    branches: [ main, feature/magnet-playback, feature/performance, feature/screen-cache-background-refresh, feature/sidebar-login-status-stable-restore, fix/home-feed-js-extractor-diagnostics, fix/cloud-sync-request-throttling, fix/remote-auth-presets-tv-channels, feature/plus-premium-feature-gates, security/plus-signed-entitlements, security/apk-native-signature-guard, security/apk-file-signature-verifier, feature/public-update-repository, release/1.0.6-7-main-promotion, feature/afisha-plus-dns, feature/afisha-vyshlo-kinonews-prototype, feature/afisha-cloudflare-challenge, fix/cloudflare-single-flight-auto-close, feature/seedpipe-catbox-posters ]
   workflow_dispatch:
 
 permissions:
@@ -65,7 +65,7 @@ jobs:
           retention-days: 14
 
       - name: Build signed update-test APK for installed ru.gm.ktv
-        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'fix/remote-auth-presets-tv-channels' || github.ref_name == 'feature/afisha-plus-dns' || github.ref_name == 'feature/afisha-vyshlo-kinonews-prototype' || github.ref_name == 'feature/afisha-cloudflare-challenge' || github.ref_name == 'fix/cloudflare-single-flight-auto-close') && github.event_name == 'push'
+        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'fix/remote-auth-presets-tv-channels' || github.ref_name == 'feature/afisha-plus-dns' || github.ref_name == 'feature/afisha-vyshlo-kinonews-prototype' || github.ref_name == 'feature/afisha-cloudflare-challenge' || github.ref_name == 'fix/cloudflare-single-flight-auto-close' || github.ref_name == 'feature/seedpipe-catbox-posters') && github.event_name == 'push'
         env:
           KEYSTORE_BASE64: ${{ secrets.KINOZAL_KEYSTORE_BASE64 }}
           KINOZAL_STORE_PASSWORD: ${{ secrets.KINOZAL_STORE_PASSWORD }}
@@ -103,7 +103,7 @@ jobs:
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
 
       - name: Upload signed update-test APK
-        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'fix/remote-auth-presets-tv-channels' || github.ref_name == 'feature/afisha-plus-dns' || github.ref_name == 'feature/afisha-vyshlo-kinonews-prototype' || github.ref_name == 'feature/afisha-cloudflare-challenge' || github.ref_name == 'fix/cloudflare-single-flight-auto-close') && github.event_name == 'push'
+        if: (github.ref_name == 'fix/home-feed-js-extractor-diagnostics' || github.ref_name == 'fix/cloud-sync-request-throttling' || github.ref_name == 'fix/remote-auth-presets-tv-channels' || github.ref_name == 'feature/afisha-plus-dns' || github.ref_name == 'feature/afisha-vyshlo-kinonews-prototype' || github.ref_name == 'feature/afisha-cloudflare-challenge' || github.ref_name == 'fix/cloudflare-single-flight-auto-close' || github.ref_name == 'feature/seedpipe-catbox-posters') && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: KinozalClient-update-test-v2
