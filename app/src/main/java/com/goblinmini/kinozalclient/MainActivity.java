@@ -4535,9 +4535,7 @@ public class MainActivity extends Activity {
                                     org.json.JSONObject playback = SeedpipeClient.play(base, token, magnet, index);
                                     String stream = playback.optString("url", "");
                                     if (stream.isEmpty()) throw new java.io.IOException("Seedpipe не вернул URL потока.");
-                                    Uri streamUri = Uri.parse(stream);
-                                    if (!streamUri.isAbsolute()) streamUri = Uri.parse(base).buildUpon()
-                                            .encodedPath(stream.startsWith("/") ? stream : "/" + stream).build();
+                                    Uri streamUri = Uri.parse(new java.net.URI(base + "/").resolve(stream).toString());
                                     Intent intent = new Intent(Intent.ACTION_VIEW);
                                     intent.setDataAndType(streamUri, "video/*");
                                     intent.putExtra("title", data.title == null ? "" : data.title);
