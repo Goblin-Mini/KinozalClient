@@ -3961,6 +3961,7 @@ public class MainActivity extends Activity {
 
         addSettingsAction(right, "Цвет акцента", () -> showAccentPicker());
         addSettingsAction(right, "TorrServe", () -> showTorrServeSettings());
+        addSettingsAction(right, "Seedpipe", () -> showSeedpipeSettings());
         Button backupAction = addSettingsAction(right, "Резервная копия", () -> {
             if (!requirePlusFeature("backup")) return;
             new AlertDialog.Builder(this)
@@ -4393,6 +4394,169 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(Math.min(dp(680),
                     getResources().getDisplayMetrics().widthPixels - dp(48)), -2);
         }
+    }
+
+    private void showSeedpipeSettings() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(12), dp(18), dp(10));
+        panel.setBackgroundColor(BG);
+
+        EditText address = new EditText(this);
+        address.setSingleLine(true);
+        address.setText(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString("seedpipe_url", "http://127.0.0.1:7373"));
+        address.setHint("http://127.0.0.1:7373");
+        styleSettingsEdit(address);
+        panel.addView(text("Локальный API Seedpipe", 13, TEAL, true));
+        panel.addView(address, new LinearLayout.LayoutParams(-1, dp(46)));
+
+        EditText token = new EditText(this);
+        token.setSingleLine(true);
+        token.setHint("Management token (если задан)");
+        token.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString("seedpipe_token", ""));
+        token.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        styleSettingsEdit(token);
+        LinearLayout.LayoutParams tokenParams = new LinearLayout.LayoutParams(-1, dp(46));
+        tokenParams.topMargin = dp(8);
+        panel.addView(token, tokenParams);
+
+        CheckBox enabled = new CheckBox(this);
+        enabled.setText("Использовать Seedpipe для воспроизведения");
+        enabled.setTextColor(Color.WHITE);
+        enabled.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        enabled.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean("seedpipe_enabled", false));
+        LinearLayout.LayoutParams enabledParams = new LinearLayout.LayoutParams(-1, -2);
+        enabledParams.topMargin = dp(8);
+        panel.addView(enabled, enabledParams);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button save = settingsPillButton("Сохранить");
+        Button test = settingsPillButton("Проверить API");
+        actions.addView(save, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        LinearLayout.LayoutParams testParams = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        testParams.leftMargin = dp(8);
+        actions.addView(test, testParams);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
+        actionsParams.topMargin = dp(10);
+        panel.addView(actions, actionsParams);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Seedpipe").setView(panel).create();
+        save.setOnClickListener(v -> {
+            String base = address.getText().toString().trim().replaceAll("/+$", "");
+            if (!validJackettBase(base)) {
+                showMessage("Укажите корректный адрес Seedpipe с http:// или https://");
+                return;
+            }
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString("seedpipe_url", base)
+                    .putString("seedpipe_token", token.getText().toString().trim())
+                    .putBoolean("seedpipe_enabled", enabled.isChecked()).apply();
+            showMessage("Настройки Seedpipe сохранены");
+        });
+        test.setOnClickListener(v -> {
+            String base = address.getText().toString().trim().replaceAll("/+$", "");
+            String secret = token.getText().toString().trim();
+            test.setEnabled(false);
+            showMessage("Проверяем локальный Seedpipe API…");
+            executeSafely(io, () -> {
+                try {
+                    org.json.JSONObject status = SeedpipeClient.status(base, secret);
+                    String version = status.optString("version", "неизвестно");
+                    runOnUiThread(() -> {
+                        test.setEnabled(true);
+                        showMessage("Seedpipe доступен · версия " + version);
+                    });
+                } catch (Exception e) {
+                    String error = safe(e.getMessage());
+                    runOnUiThread(() -> {
+                        test.setEnabled(true);
+                        showMessage("Seedpipe недоступен: " + error);
+                    });
+                }
+            });
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(Math.min(dp(680),
+                    getResources().getDisplayMetrics().widthPixels - dp(48)), -2);
+        }
+    }
+
+    private void playWithSeedpipe(String magnet, TorrentDetails data) {
+        String base = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString("seedpipe_url", "http://127.0.0.1:7373").trim().replaceAll("/+$", "");
+        String token = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString("seedpipe_token", "").trim();
+        showMessage("Seedpipe: получаем метаданные раздачи…");
+        executeSafely(io, () -> {
+            try {
+                org.json.JSONObject initial = SeedpipeClient.play(base, token, magnet, -1);
+                String hash = initial.optString("info_hash", "");
+                if (hash.isEmpty()) throw new java.io.IOException("Seedpipe не вернул info_hash.");
+                org.json.JSONArray files = SeedpipeClient.files(base, token, hash);
+                if (files.length() == 0) throw new java.io.IOException("В раздаче нет доступных файлов.");
+
+                java.util.ArrayList<org.json.JSONObject> media = new java.util.ArrayList<>();
+                java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+                for (int i = 0; i < files.length(); i++) {
+                    org.json.JSONObject file = files.optJSONObject(i);
+                    if (file == null) continue;
+                    org.json.JSONArray path = file.optJSONArray("path");
+                    StringBuilder name = new StringBuilder();
+                    if (path != null) for (int j = 0; j < path.length(); j++) {
+                        if (name.length() > 0) name.append("/");
+                        name.append(path.optString(j));
+                    }
+                    String fileName = name.length() == 0 ? "Файл " + file.optInt("index") : name.toString();
+                    long bytes = file.optLong("bytes", 0L);
+                    String size = bytes > 0 ? String.format(java.util.Locale.getDefault(), " · %.2f ГБ",
+                            bytes / 1073741824.0) : "";
+                    media.add(file);
+                    labels.add(fileName + size);
+                }
+                if (media.isEmpty()) throw new java.io.IOException("Seedpipe вернул пустой список файлов.");
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("Выберите файл · Seedpipe")
+                        .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                            if (which < 0 || which >= media.size()) return;
+                            int index = media.get(which).optInt("index", -1);
+                            if (index < 0) {
+                                showMessage("Seedpipe вернул некорректный индекс файла.");
+                                return;
+                            }
+                            showMessage("Seedpipe: подготавливаем поток…");
+                            executeSafely(io, () -> {
+                                try {
+                                    org.json.JSONObject playback = SeedpipeClient.play(base, token, magnet, index);
+                                    String stream = playback.optString("url", "");
+                                    if (stream.isEmpty()) throw new java.io.IOException("Seedpipe не вернул URL потока.");
+                                    Uri streamUri = Uri.parse(stream);
+                                    if (!streamUri.isAbsolute()) streamUri = Uri.parse(base).buildUpon()
+                                            .encodedPath(stream.startsWith("/") ? stream : "/" + stream).build();
+                                    Intent intent = new Intent(Intent.ACTION_VIEW);
+                                    intent.setDataAndType(streamUri, "video/*");
+                                    intent.putExtra("title", data.title == null ? "" : data.title);
+                                    intent.putExtra("poster", data.poster == null ? "" : data.poster);
+                                    runOnUiThread(() -> {
+                                        try { startActivity(intent); }
+                                        catch (Exception e) { showMessage("Не найден внешний видеоплеер для Seedpipe."); }
+                                    });
+                                } catch (Exception e) {
+                                    String error = safe(e.getMessage());
+                                    runOnUiThread(() -> showMessage("Ошибка запуска Seedpipe: " + error));
+                                }
+                            });
+                        }).setNegativeButton("Отмена", null).show());
+            } catch (Exception e) {
+                String error = safe(e.getMessage());
+                runOnUiThread(() -> showMessage("Не удалось подготовить раздачу в Seedpipe: " + error));
+            }
+        });
     }
 
     private void checkTorrServeConnection() {
@@ -10548,6 +10712,10 @@ public class MainActivity extends Activity {
 
             String magnet = "magnet:?xt=urn:btih:" + hash
                     + "&dn=" + Uri.encode(data.title == null ? "" : data.title);
+            if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("seedpipe_enabled", false)) {
+                playWithSeedpipe(magnet, data);
+                return;
+            }
             String remote = getSharedPreferences(PREFS, MODE_PRIVATE)
                     .getString("torrserve_url", "http://localhost:8090").trim().replaceAll("/+$", "");
             String remoteHost = remote.isEmpty() ? "" : Uri.parse(remote).getHost();
