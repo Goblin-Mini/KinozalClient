@@ -19,6 +19,20 @@ final class SeedpipeClient {
         return request(base, token, "GET", "/api/v1/status", null, 12000);
     }
 
+    /** Starts the TV's built-in approval flow; no management token is sent. */
+    static JSONObject askForAccess(String base) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("name", "Кинозал ТВ");
+        return request(base, "", "POST", "/api/v1/access/ask", body, 12000);
+    }
+
+    /** Polls the TV's approval decision and returns a token when allowed. */
+    static JSONObject claimAccess(String base, String secret) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("secret", secret);
+        return request(base, "", "POST", "/api/v1/access/claim", body, 12000);
+    }
+
     static JSONArray files(String base, String token, String infoHash) throws Exception {
         return new JSONArray(requestText(base, token, "GET",
                 "/api/v1/torrents/" + infoHash + "/files", null, 20000));
