@@ -268,7 +268,10 @@ final class AfishaPanel extends LinearLayout {
                     ScrollView scroller = (ScrollView) parent;
                     android.graphics.Rect rect = new android.graphics.Rect(
                             0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
-                    scroller.requestChildRectangleOnScreen(rowToReveal, rect, true);
+                    // Convert from the Afisha content's coordinates into the
+                    // outer browse ScrollView's coordinates before scrolling.
+                    scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
+                    scroller.smoothScrollTo(0, Math.max(0, rect.top - dp(8)));
                 }
             });
         }
