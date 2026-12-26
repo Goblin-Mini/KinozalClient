@@ -33,6 +33,15 @@ final class SeedpipeClient {
         return request(base, "", "POST", "/api/v1/access/claim", body, 12000);
     }
 
+    static JSONObject updateTorrent(String base, String token, String infoHash,
+                                      String title, String posterUrl) throws Exception {
+        JSONObject body = new JSONObject();
+        if (title != null && !title.trim().isEmpty()) body.put("title", title.trim());
+        if (posterUrl != null && posterUrl.startsWith("http://") || posterUrl != null && posterUrl.startsWith("https://"))
+            body.put("poster_url", posterUrl);
+        return request(base, token, "PATCH", "/api/v1/torrents/" + infoHash, body, 20000);
+    }
+
     static JSONArray files(String base, String token, String infoHash) throws Exception {
         return new JSONArray(requestText(base, token, "GET",
                 "/api/v1/torrents/" + infoHash + "/files", null, 20000));
