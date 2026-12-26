@@ -9968,6 +9968,10 @@ public class MainActivity extends Activity {
         // Keep the card immediately visible; defer the heavier details layout
         // until after the dialog gets its first frame on screen.
 
+        // Decorate the actual torrent-details dialog, not only the home-feed posters.
+        HolidayGarlandView detailGarland = new HolidayGarlandView(this);
+        root.addView(detailGarland, new LinearLayout.LayoutParams(-1, dp(18)));
+
         TextView title = text(data.title, 20, GOLD, true);
         title.setMaxLines(2);
         title.setPadding(dp(4), dp(2), dp(4), dp(8));
@@ -10382,6 +10386,14 @@ public class MainActivity extends Activity {
                 .setView(root)
                 .create();
         dialog.show();
+        // Dialog windows sit above the Activity overlay, so add snowfall to this window too.
+        if (dialog.getWindow() != null) {
+            ViewGroup dialogDecor = (ViewGroup) dialog.getWindow().getDecorView();
+            SnowfallOverlay dialogSnowfall = new SnowfallOverlay(this);
+            dialogDecor.addView(dialogSnowfall, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            dialogSnowfall.setElevation(dp(20));
+        }
         activeTorrentDetailsDialog = dialog;
         RuntimeDiagnostics.event("CARD_DIALOG_SHOW", "title=" + data.title);
         RuntimeDiagnostics.end("CARD_RENDER", cardRenderStartedAt, "dialogShown=true");
