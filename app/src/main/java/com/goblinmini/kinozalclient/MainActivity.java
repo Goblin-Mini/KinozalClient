@@ -4627,7 +4627,7 @@ public class MainActivity extends Activity {
                 // upload only the image bytes to Catbox. No Kinozal cookies leave the app.
                 String seedpipePoster = "";
                 try {
-                    seedpipePoster = SeedpipePosterUploader.upload(data, kinozalCookie, kinozalUserAgent);
+                    seedpipePoster = SeedpipePosterUploader.upload(data.posterCandidates, data.poster, data.sourcePage, kinozalCookie, kinozalUserAgent);
                 } catch (Exception posterError) {
                     Log.w("SeedpipePoster", "Catbox upload failed: "
                             + posterError.getClass().getSimpleName() + ": " + safe(posterError.getMessage()));
