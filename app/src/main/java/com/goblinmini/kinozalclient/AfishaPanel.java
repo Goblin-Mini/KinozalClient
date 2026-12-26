@@ -234,8 +234,24 @@ final class AfishaPanel extends LinearLayout {
         TextView monthTitle = text(monthName(selectedMonth) + " " + selectedYear, 18, Color.WHITE, true);
         monthTitle.setPadding(dp(2), dp(5), 0, dp(9));
         content.addView(monthTitle);
-        for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet())
-            addDay(entry.getKey(), entry.getValue());
+        String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+                .format(Calendar.getInstance().getTime());
+        LinearLayout todayRow = null;
+        for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet()) {
+            LinearLayout dayRow = addDay(entry.getKey(), entry.getValue());
+            if (todayIso.equals(entry.getKey())) todayRow = dayRow;
+        }
+        if (todayRow != null) {
+            final LinearLayout rowToReveal = todayRow;
+            rowToReveal.post(() -> {
+                android.view.ViewParent parent = getParent();
+                while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+                if (parent instanceof ScrollView) {
+                    ((ScrollView) parent).smoothScrollTo(0,
+                            Math.max(0, rowToReveal.getTop() - dp(8)));
+                }
+            });
+        }
         if (dates.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
@@ -248,11 +264,13 @@ final class AfishaPanel extends LinearLayout {
         return m[Math.max(0, Math.min(11, month - 1))];
     }
 
-    private void addDay(String iso, List<AfishaExternalSources.Item> dayItems) {
+    private LinearLayout addDay(String iso, List<AfishaExternalSources.Item> dayItems) {
         Calendar date = Calendar.getInstance();
         try { date.setTime(new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(iso)); }
-        catch (Exception e) { return; }
+        catch (Exception e) { return null; }
 
+        boolean isToday = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+                .format(Calendar.getInstance().getTime()).equals(iso);
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.TOP);
@@ -263,11 +281,15 @@ final class AfishaPanel extends LinearLayout {
         dateCol.setOrientation(VERTICAL);
         dateCol.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         row.addView(dateCol, new LayoutParams(dp(68), -2));
-        dateCol.addView(text(new SimpleDateFormat("EEE", new Locale("ru")).format(date.getTime()), 10, RED, true));
-        TextView day = text(String.valueOf(date.get(Calendar.DAY_OF_MONTH)), 30, RED, true);
+        dateCol.addView(text(isToday ? "СЕГОДНЯ"
+                : new SimpleDateFormat("EEE", new Locale("ru")).format(date.getTime()),
+                10, isToday ? accent : RED, true));
+        TextView day = text(String.valueOf(date.get(Calendar.DAY_OF_MONTH)), 30,
+                isToday ? accent : RED, true);
         day.setPadding(0, dp(2), 0, 0);
         dateCol.addView(day);
-        dateCol.addView(text(monthShort(date.get(Calendar.MONTH)), 10, RED, true));
+        dateCol.addView(text(monthShort(date.get(Calendar.MONTH)), 10,
+                isToday ? accent : RED, true));
 
         int availablePx = Math.max(dp(180), content.getWidth() - dp(76));
         int columns = Math.max(2, Math.min(5, availablePx / dp(190)));
@@ -279,8 +301,9 @@ final class AfishaPanel extends LinearLayout {
         for (AfishaExternalSources.Item item : dayItems) addCard(grid, item, cardWidthPx);
 
         View line = new View(activity);
-        line.setBackgroundColor(Color.rgb(48, 54, 61));
-        content.addView(line, new LayoutParams(-1, dp(1)));
+        line.setBackgroundColor(isToday ? accent : Color.rgb(48, 54, 61));
+        content.addView(line, new LayoutParams(-1, dp(isToday ? 2 : 1)));
+        return row;
     }
 
     private String monthShort(int month) {
