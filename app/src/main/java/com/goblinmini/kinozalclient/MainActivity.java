@@ -4572,7 +4572,6 @@ public class MainActivity extends Activity {
                 connection.setInstanceFollowRedirects(true);
                 connection.setRequestMethod("GET");
                 connection.setRequestProperty("Accept", "image/*");
-                connection.setRequestProperty("Range", "bytes=0-0");
                 int code = connection.getResponseCode();
                 String type = connection.getContentType();
                 boolean image = type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("image/");
