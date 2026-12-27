@@ -5981,7 +5981,17 @@ public class MainActivity extends Activity {
     }
 
     private void load(String path, String title, String postBody) {
-        if (deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) return;
+        boolean searchRequest = path != null && path.contains("browse.php?s=");
+        if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_ENTER",
+                "browserBusy=" + browserRequestInFlight + ", queue=" + browserRequestQueue.size()
+                + ", feedLoading=" + browserFeedLoading + ", tvRefresh=" + tvChannelsRefreshInProgress);
+        if (deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) {
+            if (searchRequest) AuthDiagnostics.log(this, "SEARCH_DEFERRED",
+                    "pendingNavigation=" + (pendingBrowserNavigation != null));
+            return;
+        }
+        if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_STARTED",
+                "transport=" + (sessionWebView != null ? "WebView" : "native-http"));
         activateBrowseScreen();
         currentPath = path; currentTitle = title; heading.setText(title);
         browsePerfPath = path;
@@ -5995,6 +6005,12 @@ public class MainActivity extends Activity {
         showPageLoading("Загрузка каталога…");
         if (sessionWebView != null) {
             fetchCatalogPageWithRecovery(path, postBody, 0, html -> {
+                if (searchRequest) AuthDiagnostics.log(this, "SEARCH_CALLBACK",
+                        "success=" + (html != null && !html.isEmpty())
+                        + ", htmlChars=" + (html == null ? 0 : html.length())
+                        + ", error=" + (lastBrowserError == null ? "none" : lastBrowserError)
+                        + ", queue=" + browserRequestQueue.size()
+                        + ", inFlight=" + browserRequestInFlight);
                 if (html != null && !html.isEmpty()) {
                     lastKinozalConnectionStatus = "установлено";
                     updateSidebarConnectionInfo();
@@ -6835,6 +6851,10 @@ public class MainActivity extends Activity {
             Runnable queuedRequest = () -> fetchBrowserPage(path, postBody, callback, userPriority);
             if (userPriority) browserRequestQueue.add(0, queuedRequest);
             else browserRequestQueue.add(queuedRequest);
+            if (path != null && path.contains("browse.php?s=")) AuthDiagnostics.log(this,
+                    "SEARCH_QUEUED", "priority=" + userPriority + ", queue=" + browserRequestQueue.size()
+                    + ", activePath=" + activeBrowserRequestUrl
+                    + ", responseProcessing=" + browserResponseProcessing);
             AuthDiagnostics.log(this, userPriority ? "WEB_REQUEST_QUEUED_PRIORITY" : "WEB_REQUEST_QUEUED",
                     "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
             return;
@@ -6990,7 +7010,12 @@ public class MainActivity extends Activity {
     private void runNextBrowserRequest() {
         if (cloudflareChallengeInProgress || client.getCloudflareChallengeController().isInProgress()
                 || browserRequestInFlight || autoSessionRestoreInProgress
-                || browserRequestQueue.isEmpty()) return;
+                || browserRequestQueue.isEmpty()) {
+            if (!browserRequestQueue.isEmpty()) AuthDiagnostics.log(this, "WEB_QUEUE_BLOCKED",
+                    "queue=" + browserRequestQueue.size() + ", challenge=" + cloudflareChallengeInProgress
+                    + ", inFlight=" + browserRequestInFlight + ", sessionRestore=" + autoSessionRestoreInProgress);
+            return;
+        }
         Runnable next = browserRequestQueue.remove(0);
         browserHandler.post(next);
     }
@@ -8109,9 +8134,22 @@ public class MainActivity extends Activity {
 
     private void submitSearch() {
         String q = search.getText().toString().trim(); if (q.isEmpty()) return;
+        AuthDiagnostics.log(this, "SEARCH_SUBMIT", "queryLength=" + q.length()
+                + ", browserBusy=" + (browserRequestInFlight || pendingBrowserCallback != null)
+                + ", queue=" + browserRequestQueue.size()
+                + ", feedLoading=" + browserFeedLoading
+                + ", tvRefresh=" + tvChannelsRefreshInProgress
+                + ", pendingNavigation=" + (pendingBrowserNavigation != null)
+                + ", sessionRestore=" + autoSessionRestoreInProgress);
+        RuntimeDiagnostics.event("SEARCH_SUBMIT", "queryLength=" + q.length()
+                + ", queue=" + browserRequestQueue.size()
+                + ", inFlight=" + browserRequestInFlight);
         saveSearchHistory(q);
         try { load("browse.php?s=" + URLEncoder.encode(q, "UTF-8"), "Поиск: " + q); }
-        catch (Exception e) { showMessage("Ошибка поиска"); }
+        catch (Exception e) {
+            AuthDiagnostics.log(this, "SEARCH_ENCODE_FAILED", "type=" + e.getClass().getSimpleName());
+            showMessage("Ошибка поиска");
+        }
     }
 
     private void categories() { categories(null); }
