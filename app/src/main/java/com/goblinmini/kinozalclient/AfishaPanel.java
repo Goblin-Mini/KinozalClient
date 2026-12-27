@@ -387,12 +387,17 @@ final class AfishaPanel extends LinearLayout {
             String seasonEpisode = episodeParts.length > 0 ? episodeParts[0].trim() : "";
             String episodeTitle = episodeParts.length > 1 ? episodeParts[1].trim() : "";
 
+            // Keep season and episode information readable on separate lines
+            // instead of cutting the episode range off at the card edge.
+            seasonEpisode = seasonEpisode.replaceAll("(?i)\\s*[·•]\\s*(?=сер)", "\\n");
+
             TextView episode = text(seasonEpisode, 13, accent, true);
-            episode.setMaxLines(1);
+            episode.setMaxLines(2);
             episode.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            episode.setGravity(Gravity.CENTER_VERTICAL);
-            episode.setPadding(dp(3), 0, dp(3), 0);
-            card.addView(episode, new LayoutParams(-1, dp(22)));
+            episode.setGravity(Gravity.TOP);
+            episode.setIncludeFontPadding(false);
+            episode.setPadding(dp(3), dp(2), dp(3), 0);
+            card.addView(episode, new LayoutParams(-1, dp(38)));
 
             TextView episodeName = text(episodeTitle, 13, TEAL, true);
             episodeName.setMaxLines(2);
