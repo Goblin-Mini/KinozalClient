@@ -6010,7 +6010,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         lastKinozalConnectionStatus = "установлено";
                         updateSidebarConnectionInfo();
-                        showLoadedPage(html);
+                        showLoadedPage(html, path);
                     });
                 } catch (Exception e) {
                     runOnUiThread(() -> {
