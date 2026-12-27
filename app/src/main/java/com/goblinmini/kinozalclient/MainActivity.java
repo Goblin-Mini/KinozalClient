@@ -5976,7 +5976,8 @@ public class MainActivity extends Activity {
                     }
                     callback.accept(retryHtml);
                 }), 900L);
-            }, true);
+            });
+        }, true);
     }
 
     private void load(String path, String title, String postBody) {
