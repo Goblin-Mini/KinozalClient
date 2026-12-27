@@ -5976,8 +5976,7 @@ public class MainActivity extends Activity {
                     }
                     callback.accept(retryHtml);
                 }), 900L);
-            });
-        });
+            }, true);
     }
 
     private void load(String path, String title, String postBody) {
@@ -6785,6 +6784,13 @@ public class MainActivity extends Activity {
 
     private void fetchBrowserPage(String path, String postBody,
             java.util.function.Consumer<String> callback) {
+        fetchBrowserPage(path, postBody, callback, false);
+    }
+
+    // Interactive catalogue navigation is inserted ahead of queued background feeds.
+    // The active WebView request is never interrupted.
+    private void fetchBrowserPage(String path, String postBody,
+            java.util.function.Consumer<String> callback, boolean userPriority) {
         final long webRequestStartedAt = RuntimeDiagnostics.now();
         RuntimeDiagnostics.event("WEB_REQUEST_START", "path=" + path + ", queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
         // Cloudflare owns the single WebView/network lane until the protected
@@ -6825,8 +6831,10 @@ public class MainActivity extends Activity {
                 callback.accept(null);
                 return;
             }
-            browserRequestQueue.add(() -> fetchBrowserPage(path, postBody, callback));
-            AuthDiagnostics.log(this, "WEB_REQUEST_QUEUED",
+            Runnable queuedRequest = () -> fetchBrowserPage(path, postBody, callback, userPriority);
+            if (userPriority) browserRequestQueue.add(0, queuedRequest);
+            else browserRequestQueue.add(queuedRequest);
+            AuthDiagnostics.log(this, userPriority ? "WEB_REQUEST_QUEUED_PRIORITY" : "WEB_REQUEST_QUEUED",
                     "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
             return;
         }
