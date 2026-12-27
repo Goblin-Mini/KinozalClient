@@ -5977,14 +5977,14 @@ public class MainActivity extends Activity {
                 if (html != null && !html.isEmpty()) {
                     lastKinozalConnectionStatus = "установлено";
                     updateSidebarConnectionInfo();
-                    showLoadedPage(html);
+                    showLoadedPage(html, path);
                 } else if (lastBrowserError != null
                         && lastBrowserError.contains("перенаправил на авторизацию")) {
                     restoreExpiredSessionAndRetry(path, postBody, restoredHtml -> {
                         if (restoredHtml != null && !restoredHtml.isEmpty()) {
                             lastKinozalConnectionStatus = "установлено";
                             updateSidebarConnectionInfo();
-                            showLoadedPage(restoredHtml);
+                            showLoadedPage(restoredHtml, path);
                         } else {
                             lastKinozalConnectionStatus = "нет соединения";
                             if (sidebarConnectionInfo != null)
@@ -7044,18 +7044,23 @@ public class MainActivity extends Activity {
                 || key.equals("__cf_chl_f_tk");
     }
 
-    private void showLoadedPage(String html) {
+    private void showLoadedPage(String html, String requestedPath) {
         if (html == null || html.isEmpty()) return;
-        final String requestedPath = currentPath;
-        final long parseStartedAt = android.os.SystemClock.elapsedRealtime();
-
-        // The authenticated WebView already owns the live category DOM. Extract
-        // the 50 visible rows there instead of rebuilding the same DOM with Jsoup.
-        WebView web = sessionWebView;
-        if (web != null && "browse".equals(activeFeedScreen)) {
-            parseCatalogInWebView(web, html, requestedPath, parseStartedAt);
+        // The path belongs to the request that produced this HTML. Never read
+        // currentPath here: the user may have navigated elsewhere while the
+        // WebView callback was being delivered.
+        if (!java.util.Objects.equals(currentPath, requestedPath)
+                || !"browse".equals(activeFeedScreen)) {
+            Log.i("KinozalSearch", "Ignoring stale catalogue response path=" + requestedPath
+                    + ", currentPath=" + currentPath + ", htmlChars=" + html.length());
             return;
         }
+        final long parseStartedAt = android.os.SystemClock.elapsedRealtime();
+        // Parse the immutable response snapshot. The shared WebView may start the
+        // next queued navigation immediately after this callback; querying its live
+        // DOM asynchronously could otherwise parse the next page as this result.
+        Log.i("KinozalSearch", "Parsing response path=" + requestedPath
+                + ", htmlChars=" + html.length());
         parseCatalogWithJsoup(html, requestedPath, parseStartedAt);
     }
 
