@@ -1214,6 +1214,10 @@ public class MainActivity extends Activity {
         long parseStarted = fetchStarted;
         fetchAndParseHomeFeedsSequentially(paths, titles, 0, new ArrayList<>(),
                 fetchStarted, parseStarted, loaded -> {
+                    if (pendingBrowserNavigation != null) {
+                        finishHomeBrowserLoad(paths, loaded);
+                        return;
+                    }
                     if (loaded.isEmpty() && retry == 0) {
                         appendFeedDiagnostic("NAVIGATION", "не получены карточки; error=" + safe(lastBrowserError));
                         status.setText("Повторное подключение к Kinozal…");
@@ -1315,6 +1319,12 @@ public class MainActivity extends Activity {
     }
 
     private void loadNextTvChannelFeed(int index, List<HomeSection> sections) {
+        if (pendingBrowserNavigation != null) {
+            tvChannelsRefreshInProgress = false;
+            appendFeedDiagnostic("TV_BACKGROUND_YIELD", "manual navigation requested; remaining TV feeds skipped");
+            runPendingBrowserNavigation();
+            return;
+        }
         if (index >= TV_CHANNEL_PATHS.length) {
             // Keep each TV channel independent: the same release may legitimately
             // appear in more than one feed. parseHomePosters already removes duplicates
@@ -1400,6 +1410,12 @@ public class MainActivity extends Activity {
     private void fetchAndParseHomeFeedsSequentially(String[] paths, String[] titles, int index,
             List<HomeSection> loaded, long fetchStarted, long parseStarted,
             java.util.function.Consumer<List<HomeSection>> callback) {
+        // Let the current WebView request finish, then yield before starting another background feed.
+        if (pendingBrowserNavigation != null) {
+            appendFeedDiagnostic("BACKGROUND_YIELD", "manual navigation requested; remaining home feeds skipped");
+            callback.accept(loaded);
+            return;
+        }
         if (index >= paths.length) {
             appendFeedDiagnostic("FETCH_DONE", "parallelBatchSize=2, totalMs="
                     + (android.os.SystemClock.elapsedRealtime() - fetchStarted));
@@ -1641,6 +1657,11 @@ public class MainActivity extends Activity {
     private void fetchAndParseHomeFeedsSequentiallyLegacy(String[] paths, String[] titles, int index,
             List<HomeSection> loaded, long fetchStarted, long parseStarted,
             java.util.function.Consumer<List<HomeSection>> callback) {
+        if (pendingBrowserNavigation != null) {
+            appendFeedDiagnostic("BACKGROUND_YIELD", "manual navigation requested; legacy fallback stopped");
+            callback.accept(loaded);
+            return;
+        }
         if (index >= paths.length) {
             appendFeedDiagnostic("FETCH_DONE", "sequentialFallback=true, totalMs="
                     + (android.os.SystemClock.elapsedRealtime() - fetchStarted));
