@@ -7178,35 +7178,40 @@ public class MainActivity extends Activity {
     private List<Torrent> parseTorrents(Document doc) {
         List<Torrent> out = new ArrayList<>();
         java.util.HashSet<String> seenHrefs = new java.util.HashSet<>();
-        for (Element table : doc.select("table.t_peer")) {
-            for (Element row : table.getElementsByTag("tr")) {
-                Elements cells = row.children();
-                Element nameCell = null;
-                for (Element cell : cells) {
-                    if ("td".equals(cell.tagName()) && cell.hasClass("nam")) {
-                        nameCell = cell;
-                        break;
-                    }
-                }
-                if (nameCell == null) continue;
-                for (Element anchor : nameCell.children()) {
-                    if (!"a".equals(anchor.tagName())
-                            || !anchor.attr("href").contains("details.php?id=")) continue;
-                    String name = anchor.text().trim();
-                    if (name.length() < 3) continue;
-                    String href = anchor.absUrl("href");
-                    if (href.isEmpty()) href = anchor.attr("href");
-                    if (!seenHrefs.add(href)) continue;
-                    Torrent torrent = new Torrent();
-                    torrent.title = name;
-                    torrent.href = href;
-                    torrent.releaseType = normalizeReleaseType(anchor.className());
-                    torrent.size = cells.size() > 3 ? cells.get(3).text().trim() : "—";
-                    torrent.seeds = cells.size() > 4 ? cells.get(4).text().trim() : "—";
-                    torrent.leeches = cells.size() > 5 ? cells.get(5).text().trim() : "—";
-                    torrent.uploaded = cells.size() > 6 ? cells.get(6).text().trim() : "—";
-                    out.add(torrent);
-                }
+
+        // Kinozal mirrors do not all keep the same table class on search results.
+        // First use the normal catalogue rows, then fall back to any result row
+        // containing a details.php link. This keeps search working when the
+        // server renders its results with the alternate tables3 markup.
+        Elements rows = doc.select("table.t_peer tr");
+        if (rows.isEmpty()) rows = doc.select("tr:has(a[href*=details.php?id=])");
+        for (Element row : rows) {
+            Elements cells = row.children();
+            Element nameCell = row.selectFirst("td.nam");
+            if (nameCell == null) {
+                Element firstDetailsLink = row.selectFirst("a[href*=details.php?id=]");
+                if (firstDetailsLink != null) nameCell = firstDetailsLink.closest("td");
+            }
+            if (nameCell == null) continue;
+
+            for (Element anchor : nameCell.select("> a[href*=details.php?id=]")) {
+                String name = anchor.text().replaceAll("\\s+", " ").trim();
+                if (name.length() < 3) continue;
+                String href = anchor.absUrl("href");
+                if (href.isEmpty()) href = anchor.attr("href").trim();
+                if (href.isEmpty() || !seenHrefs.add(href)) continue;
+
+                int nameIndex = cells.indexOf(nameCell);
+                int offset = nameIndex >= 0 ? nameIndex : 1;
+                Torrent torrent = new Torrent();
+                torrent.title = name;
+                torrent.href = href;
+                torrent.releaseType = normalizeReleaseType(anchor.className());
+                torrent.size = cells.size() > offset + 2 ? cells.get(offset + 2).text().trim() : "—";
+                torrent.seeds = cells.size() > offset + 3 ? cells.get(offset + 3).text().trim() : "—";
+                torrent.leeches = cells.size() > offset + 4 ? cells.get(offset + 4).text().trim() : "—";
+                torrent.uploaded = cells.size() > offset + 5 ? cells.get(offset + 5).text().trim() : "—";
+                out.add(torrent);
             }
         }
         return out;
