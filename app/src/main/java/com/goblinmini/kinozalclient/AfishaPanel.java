@@ -389,7 +389,7 @@ final class AfishaPanel extends LinearLayout {
 
             // Keep season and episode information readable on separate lines
             // instead of cutting the episode range off at the card edge.
-            seasonEpisode = seasonEpisode.replaceAll("(?i)\\s*[·•]\\s*(?=сер)", "\\n");
+            seasonEpisode = seasonEpisode.replaceAll("(?i)\\s*[·•]\\s*(?=сер)", "\n");
 
             TextView episode = text(seasonEpisode, 13, accent, true);
             episode.setMaxLines(2);
