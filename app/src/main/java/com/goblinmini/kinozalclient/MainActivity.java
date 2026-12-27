@@ -6350,16 +6350,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (!cloudflareChallengeInProgress) {
-            // The challenge window may be dismissed or its flow may be cancelled
-            // while the original catalogue request is still waiting. Returning
-            // here leaves pendingBrowserCallback alive forever and the search
-            // progress indicator spinning. Complete the owning request explicitly.
             AuthDiagnostics.log(this, "CF_POLL_ABORTED",
-                    "attempt=" + attempt + ", reason=challenge_cancelled"
-                    + ", requested=" + safeWebViewLogUrl(requestedUrl));
-            lastBrowserError = "Проверка Cloudflare была прервана. Повторите поиск.";
-            client.getCloudflareChallengeController().onChallengeDismissed();
-            callback.onPage(null, lastBrowserError);
+                    "attempt=" + attempt + ", reason=challenge_cancelled");
             return;
         }
         // A single WebView can be navigated by login/restore flows outside this
