@@ -1023,6 +1023,10 @@ public class MainActivity extends Activity {
 
     private void loadInitialCatalog(int startupRetry) {
         activateFeedScreen("home");
+        // Keep the bulk refresh control pinned above the home feed even when
+        // the page is restored entirely from cache or the first network load
+        // has not completed yet.
+        ensureFeedActions();
         currentPath = "";
         currentTitle = "Главная";
         heading.setText("Главная");
@@ -2437,7 +2441,8 @@ public class MainActivity extends Activity {
         bulkActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         Button refreshAll = button("Обновить всё");
         refreshAll.setTextSize(fontSize(12));
-        refreshAll.setContentDescription("Обновить все подборки");
+        refreshAll.setContentDescription("collections".equals(screenKey)
+                ? "Обновить все подборки" : "Обновить все ленты главной");
         refreshAll.setOnClickListener(v -> refreshAllFeedsInBrowser(screenKey));
         bulkActions.addView(refreshAll, new LinearLayout.LayoutParams(-2, dp(36)));
         actions.addView(bulkActions, new LinearLayout.LayoutParams(-1, dp(42)));
