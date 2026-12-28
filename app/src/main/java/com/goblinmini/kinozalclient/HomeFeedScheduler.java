@@ -75,17 +75,11 @@ public final class HomeFeedScheduler {
     }
 
     public static void scheduleInitial(Context context, String group) {
-        if ("collections".equals(group)) {
-            cancelAutomaticCollectionsRefresh(context);
-            FeedDiagnostics.log(context, group, "SCHEDULE_DISABLED",
-                    "collections are cache-first and refresh only on explicit user action");
-            return;
-        }
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
         String mirror = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
                 .getString("mirror", KinozalHttpClient.DEFAULT_MIRROR);
-        String marker = "v2|" + mirror;
+        String marker = ("collections".equals(group) ? "v3|" : "v2|") + mirror;
         String key = "scheduled_" + group;
         android.content.SharedPreferences prefs = context.getSharedPreferences("kinozal_feed_schedule", Context.MODE_PRIVATE);
         if (marker.equals(prefs.getString(key, ""))) {
@@ -93,7 +87,9 @@ public final class HomeFeedScheduler {
                     + " already recorded; scheduleInitial did not enqueue a fresh chain");
             return;
         }
-        long baseMinutes = "home".equals(group) ? 120L : 300L;
+        // Collections are stable: schedule their first silent refresh only three days
+        // after the initial cache is created (or this one-time scheduler migration).
+        long baseMinutes = "home".equals(group) ? 120L : TimeUnit.DAYS.toMinutes(3L);
         FeedDiagnostics.log(context, group, "SCHEDULE_INITIAL", "feeds=" + paths.length
                 + ", firstDelayMinutes=" + baseMinutes + ", marker=" + marker);
         for (int i = 0; i < paths.length; i++) {
@@ -111,9 +107,10 @@ public final class HomeFeedScheduler {
      */
     public static void refreshCachedIfStale(Context context, String group) {
         if ("collections".equals(group)) {
-            cancelAutomaticCollectionsRefresh(context);
-            FeedDiagnostics.log(context, group, "CACHE_REFRESH_DISABLED",
-                    "collections remain cached until the user presses Refresh All");
+            // Merely opening the screen must never trigger a collection download.
+            scheduleInitial(context, group);
+            FeedDiagnostics.log(context, group, "CACHE_REFRESH_SKIP",
+                    "collections use a three-day background schedule; cache remains visible");
             return;
         }
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
@@ -141,13 +138,6 @@ public final class HomeFeedScheduler {
     }
 
     /** Cancel legacy automatic collection refresh chains created by older app versions. */
-    public static void cancelAutomaticCollectionsRefresh(Context context) {
-        WorkManager.getInstance(context).cancelAllWorkByTag("kinozal-feed-collections");
-        for (int i = 0; i < COLLECTION_PATHS.length; i++) {
-            WorkManager.getInstance(context).cancelUniqueWork("kinozal-feed-collections-" + i);
-        }
-    }
-
     /** Queue every feed in order, with a five-minute gap between requests. */
     public static void refreshAll(Context context, String group) {
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
@@ -165,8 +155,21 @@ public final class HomeFeedScheduler {
     }
 
     static void scheduleNext(Context context, String group, int index, String path, String title) {
-        long minutes = ("home".equals(group) ? 120L : 300L) + index * 5L;
-        enqueue(context, group, index, path, title, minutes, ExistingWorkPolicy.APPEND_OR_REPLACE, false, 1);
+        long minutes = "home".equals(group)
+                ? 120L + index * 5L
+                : TimeUnit.DAYS.toMinutes(3L) + index * 10L;
+        enqueue(context, group, index, path, title, minutes,
+                ExistingWorkPolicy.APPEND_OR_REPLACE, false, 1);
+    }
+
+    /** Reset this feed's three-day timer after a successful manual refresh. */
+    public static void markManuallyRefreshed(Context context, String group, int index) {
+        if (!"collections".equals(group) || index < 0 || index >= COLLECTION_PATHS.length) return;
+        enqueue(context, group, index, COLLECTION_PATHS[index], COLLECTION_TITLES[index],
+                TimeUnit.DAYS.toMinutes(3L) + index * 10L,
+                ExistingWorkPolicy.REPLACE, false, 1);
+        FeedDiagnostics.log(context, group, "MANUAL_REFRESH_TIMER_RESET",
+                "feed=" + (index + 1) + ", nextRefreshDays=3");
     }
 
     private static void enqueue(Context context, String group, int index, String path,
