@@ -14,6 +14,8 @@ const FEATURES = [
   "android_tv_channels",
   "similar",
   "torrent_download",
+  "afisha",
+  "seedpipe_streaming",
 
 ];
 
