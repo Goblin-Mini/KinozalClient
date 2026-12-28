@@ -1358,6 +1358,24 @@ public class MainActivity extends Activity {
         }
         progress.setVisibility(View.GONE);
         browserFeedLoading = false;
+        if (bulkFeedRefreshInProgress) {
+            bulkFeedRefreshInProgress = false;
+            appendFeedDiagnostic("BULK_REFRESH_FINISH",
+                    "group=" + (paths == COLLECTION_PATHS ? "collections" : "home")
+                    + ", feeds=" + sections.size() + "/" + paths.length
+                    + ", cards=" + total);
+            TextView bulkLabel = feedRefreshStatusViews.get(
+                    paths == COLLECTION_PATHS ? "collections" : "home");
+            ProgressBar bulkBar = feedRefreshProgressViews.get(
+                    paths == COLLECTION_PATHS ? "collections" : "home");
+            if (bulkLabel != null) bulkLabel.setText(
+                    "Обновлено лент: " + sections.size() + " из " + paths.length);
+            if (bulkBar != null) {
+                bulkBar.setIndeterminate(false);
+                bulkBar.setMax(paths.length);
+                bulkBar.setProgress(Math.min(paths.length, sections.size()));
+            }
+        }
         if (paths == HOME_PATHS && pendingBrowserNavigation == null) {
             browserHandler.postDelayed(() -> {
                 if (currentPath == null || currentPath.isEmpty()) loadTvChannelFeedsInBrowser();
@@ -1517,7 +1535,8 @@ public class MainActivity extends Activity {
             return;
         }
         final String candidatePath = paths[index];
-        if (paths == COLLECTION_PATHS && isCollectionFeedCached(candidatePath)) {
+        if (paths == COLLECTION_PATHS && !bulkFeedRefreshInProgress
+                && isCollectionFeedCached(candidatePath)) {
             appendFeedDiagnostic("RESUME_SKIP_CACHED", candidatePath);
             fetchAndParseHomeFeedsSequentially(paths, titles, index + 1, loaded,
                     fetchStarted, parseStarted, callback);
@@ -2603,96 +2622,22 @@ public class MainActivity extends Activity {
             return;
         }
         bulkFeedRefreshInProgress = true;
+        browserFeedLoading = true;
         showFeedRefreshQueued(group, "Все ленты", paths.length, true);
         TextView label = feedRefreshStatusViews.get(group);
         ProgressBar bar = feedRefreshProgressViews.get(group);
-        if (label != null) label.setText("Одновременное обновление " + paths.length + " лент…");
-        if (bar != null) bar.setIndeterminate(true);
-
-        for (int i = 0; i < paths.length; i++) {
-            Intent running = new Intent();
-            running.putExtra("feed_group", group);
-            running.putExtra("feed_path", paths[i]);
-            running.putExtra("feed_title", titles[i]);
-            running.putExtra("feed_index", i);
-            running.putExtra("feed_total", paths.length);
-            running.putExtra("feed_bulk", true);
-            running.putExtra("refresh_state", "running");
-            handleFeedRefreshState(running);
+        if (label != null) label.setText("Обновляем ленты: 0 из " + paths.length);
+        if (bar != null) {
+            bar.setIndeterminate(false);
+            bar.setMax(paths.length);
+            bar.setProgress(0);
         }
-        if (label != null) label.setText("Одновременно загружаются все " + paths.length + " лент…");
-        if (bar != null) bar.setIndeterminate(true);
-
-        fetchBrowserPage(paths[0], null, html -> {
-            if (isFinishing()) {
-                bulkFeedRefreshInProgress = false;
-                return;
-            }
-            if (html == null || html.trim().isEmpty() || sessionWebView == null) {
-                finishBulkFeedRefresh(group, paths, titles, null,
-                        lastBrowserError == null ? "Не удалось открыть первую ленту" : lastBrowserError);
-                return;
-            }
-
-            org.json.JSONArray requests = new org.json.JSONArray();
-            try {
-                for (int i = 1; i < paths.length; i++) {
-                    org.json.JSONObject request = new org.json.JSONObject();
-                    request.put("path", paths[i]);
-                    request.put("title", titles[i]);
-                    request.put("index", i);
-                    requests.put(request);
-                }
-            } catch (Exception e) {
-                finishBulkFeedRefresh(group, paths, titles, null, safe(e.getMessage()));
-                return;
-            }
-
-            String script = buildHomeParallelExtractScript(requests.toString(), 0,
-                    org.json.JSONObject.quote(html));
-            evaluateHomeParallelBatch(sessionWebView, script, value -> {
-                List<HomeSection> refreshed = new ArrayList<>();
-                String failure = null;
-                try {
-                    if (value == null || "null".equals(value)) {
-                        throw new java.io.IOException("Истекло время ожидания ответов лент");
-                    }
-                    String json = new org.json.JSONArray("[" + value + "]").getString(0);
-                    org.json.JSONArray results = new org.json.JSONArray(json);
-                    boolean[] received = new boolean[paths.length];
-                    for (int i = 0; i < results.length(); i++) {
-                        org.json.JSONObject result = results.optJSONObject(i);
-                        if (result == null || !result.optBoolean("ok", false)) continue;
-                        int index = result.optInt("index", -1);
-                        if (index < 0 || index >= paths.length || received[index]) continue;
-                        received[index] = true;
-                        HomeSection section = new HomeSection(titles[index], paths[index]);
-                        section.items.addAll(parseHomePostersFromJsonArray(result.optJSONArray("items")));
-                        if (!section.items.isEmpty()) {
-                            List<HomeSection> oneFeed = new ArrayList<>();
-                            oneFeed.add(section);
-                            removeHomeDuplicates(oneFeed);
-                            if (!section.items.isEmpty()) {
-                                refreshed.add(section);
-                                String pageHtml = result.optString("html", "");
-                                if (!pageHtml.isEmpty()) {
-                                    diskCache.put("home|" + client.getMirror() + "|" + paths[index],
-                                            pageHtml.getBytes(StandardCharsets.UTF_8));
-                                }
-                            }
-                        }
-                    }
-                    if (refreshed.isEmpty()) {
-                        throw new java.io.IOException("Не получено ни одной ленты");
-                    }
-                    appendFeedDiagnostic("BULK_REFRESH_PARALLEL",
-                            "group=" + group + ", received=" + refreshed.size() + "/" + paths.length);
-                } catch (Exception e) {
-                    failure = safe(e.getMessage());
-                }
-                finishBulkFeedRefresh(group, paths, titles, refreshed, failure);
-            });
-        });
+        appendFeedDiagnostic("BULK_REFRESH_START",
+                "group=" + group + ", feeds=" + paths.length + ", mode=standard-sequential-loader");
+        // Use the same proven loader as the initial screen load. It navigates
+        // through the authenticated WebView, persists each completed collection,
+        // and falls back safely instead of depending on cross-request JS fetch().
+        loadHomeSectionsInBrowser(paths, titles, 0, new ArrayList<>(), 0);
     }
 
     private void finishBulkFeedRefresh(String group, String[] paths, String[] titles,
