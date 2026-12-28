@@ -813,7 +813,8 @@ public class MainActivity extends Activity {
     }
 
     private void loadInitialCatalog() {
-        if (deferBrowserNavigationIfBusy(this::loadInitialCatalog)) return;
+        // User navigation is allowed to enter the priority WebView queue while
+        // background feeds are loading. Do not park it behind browserFeedLoading.
         loadInitialCatalog(0);
     }
 
@@ -6155,14 +6156,12 @@ public class MainActivity extends Activity {
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_ENTER",
                 "browserBusy=" + browserRequestInFlight + ", queue=" + browserRequestQueue.size()
                 + ", feedLoading=" + browserFeedLoading + ", tvRefresh=" + tvChannelsRefreshInProgress);
-        // All explicit catalogue navigation (search, categories, browse pages)
-        // requests a cooperative yield from the background feed loader. The current
-        // WebView page is allowed to finish; the loader then saves its partial cache,
-        // stops before starting another feed, and runs this navigation immediately.
-        if (deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) {
-            if (searchRequest) AuthDiagnostics.log(this, "SEARCH_YIELD_REQUESTED",
-                    "queuedAfterCurrentFeed=true, pendingNavigation=true");
-            return;
+        // Do not block user navigation on browserFeedLoading. The request below
+        // enters fetchCatalogPageWithRecovery() with userPriority=true and is placed
+        // ahead of queued background feeds as soon as the current WebView page ends.
+        if (searchRequest && browserFeedLoading) {
+            AuthDiagnostics.log(this, "SEARCH_PRIORITY_QUEUE",
+                    "queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
         }
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_STARTED",
                 "transport=" + (sessionWebView != null ? "WebView" : "native-http"));
