@@ -100,10 +100,9 @@ public final class HomeFeedScheduler {
     }
 
     /**
-     * Cached screens are shown immediately, then refreshed in the background when
-     * their last cache-triggered refresh is older than the cooldown. This does
-     * not rely on the old one-time mirror marker, which could permanently suppress
-     * refreshes after its original WorkManager chain had completed.
+     * Cached screens are shown immediately. Collections only ensure their
+     * persistent three-day refresh chain exists; opening the screen never fetches
+     * collection pages. Home retains its independent cache refresh policy.
      */
     public static void refreshCachedIfStale(Context context, String group) {
         if ("collections".equals(group)) {
@@ -137,7 +136,6 @@ public final class HomeFeedScheduler {
         prefs.edit().putLong(key, now).apply();
     }
 
-    /** Cancel legacy automatic collection refresh chains created by older app versions. */
     /** Queue every feed in order, with a five-minute gap between requests. */
     public static void refreshAll(Context context, String group) {
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
