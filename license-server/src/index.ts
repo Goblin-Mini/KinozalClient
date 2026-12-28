@@ -20,6 +20,7 @@ const FEATURES = [
   "similar",
   "torrent_download",
   "afisha",
+  "seedpipe_streaming",
 ];
 
 
