@@ -116,8 +116,10 @@ public final class HomeFeedRefreshWorker extends Worker {
                     mergeModel(new File(context.getFilesDir(), "kinozal_tv_channels_v1.json"),
                             1, client.getMirror(), title, path, items);
                 } else if ("collections".equals(group)) {
+                    // Keep the worker's JSON schema compatible with MainActivity's
+                    // version-3 collection cache reader.
                     mergeModel(new File(context.getFilesDir(), "kinozal_collections_model_v1.json"),
-                            1, client.getMirror(), title, path, items);
+                            3, client.getMirror(), title, path, items);
                 } else {
                     return Result.failure();
                 }
