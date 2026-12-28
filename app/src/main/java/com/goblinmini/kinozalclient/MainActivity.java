@@ -2337,6 +2337,18 @@ public class MainActivity extends Activity {
         feedRefreshStatusViews.put(screenKey, feedRefreshStatus);
         feedRefreshProgressViews.put(screenKey, feedRefreshProgress);
         actions.addView(feedRefreshPanel, new LinearLayout.LayoutParams(-1, -2));
+
+        // Keep the bulk action independent of the first feed row: cache may
+        // currently contain only a later feed (for example Pixar), or be empty.
+        LinearLayout bulkActions = new LinearLayout(this);
+        bulkActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        Button refreshAll = button("Обновить всё");
+        refreshAll.setTextSize(fontSize(12));
+        refreshAll.setContentDescription("Обновить все подборки");
+        refreshAll.setOnClickListener(v -> refreshAllFeedsInBrowser(screenKey));
+        bulkActions.addView(refreshAll, new LinearLayout.LayoutParams(-2, dp(36)));
+        actions.addView(bulkActions, new LinearLayout.LayoutParams(-1, dp(42)));
+
         list.addView(actions, 0, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -2958,16 +2970,6 @@ public class MainActivity extends Activity {
         feedRefreshButtons.put(refreshButtonKey, refreshFeed);
         TextView sectionTitle = text(section.title, 20, GOLD, true);
         sectionHeader.addView(sectionTitle, new LinearLayout.LayoutParams(0, dp(38), 1f));
-        String[] firstFeedPaths = feedPaths(feedGroup);
-        if (firstFeedPaths.length > 0 && firstFeedPaths[0].equals(section.path)) {
-            Button refreshAll = button("Обновить всё");
-            refreshAll.setTextSize(fontSize(12));
-            refreshAll.setTranslationY(dp(3));
-            LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(-2, dp(36));
-            allParams.leftMargin = dp(8);
-            sectionHeader.addView(refreshAll, allParams);
-            refreshAll.setOnClickListener(v -> refreshAllFeedsInBrowser(feedGroup));
-        }
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, dp(38));
         titleParams.topMargin = dp(10);
 
