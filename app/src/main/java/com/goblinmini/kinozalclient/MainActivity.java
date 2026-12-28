@@ -3744,6 +3744,20 @@ public class MainActivity extends Activity {
                     || System.currentTimeMillis() - rootJson.optLong("savedAt") > 7L * 24 * 60 * 60 * 1000) return null;
             org.json.JSONArray feeds = rootJson.optJSONArray("feeds");
             if (feeds == null) return null;
+            // A fresh cache can still contain feeds from the old top.php endpoints.
+            // Do not render that stale snapshot: force a complete fetch using the
+            // current COLLECTION_PATHS before showing the updated collections.
+            for (int i = 0; i < feeds.length(); i++) {
+                org.json.JSONObject feed = feeds.optJSONObject(i);
+                if (feed == null) continue;
+                String cachedPath = feed.optString("path");
+                if ("top_collections.php?j=Walt%20Disney".equals(cachedPath)
+                        || "top.php?j=%D0%9F%D1%81%D0%B8%D1%85%D0%BE%D0%BB%D0%BE%D0%B3%D0%B8%D1%87%D0%B5%D1%81%D0%BA%D0%B8%D0%B9%20%D1%82%D1%80%D0%B8%D0%BB%D0%BB%D0%B5%D1%80".equals(cachedPath)
+                        || "top.php?j=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B3%D0%BE%D0%B4%D0%BD%D0%B8%D0%B9".equals(cachedPath)) {
+                    appendFeedDiagnostic("CACHE_INVALIDATED", "обнаружен устаревший путь подборки: " + cachedPath);
+                    return null;
+                }
+            }
             List<HomeSection> result = new ArrayList<>();
             for (int i = 0; i < feeds.length(); i++) {
                 org.json.JSONObject feed = feeds.optJSONObject(i);
