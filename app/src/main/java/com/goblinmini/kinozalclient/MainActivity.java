@@ -11265,7 +11265,10 @@ public class MainActivity extends Activity {
         String magnet = TorrentMagnetBuilder.build(bytes, data.title);
         if (getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getBoolean("seedpipe_preferred", false)) {
-            if (!requirePlusFeature("seedpipe_streaming")) return;
+            if (!PlusAccess.hasFeature(this, "seedpipe_streaming")) {
+                runOnUiThread(() -> requirePlusFeature("seedpipe_streaming"));
+                return;
+            }
             playWithSeedpipe(magnet, data);
             return;
         }
