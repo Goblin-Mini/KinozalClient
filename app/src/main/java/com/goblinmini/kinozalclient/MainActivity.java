@@ -877,9 +877,6 @@ public class MainActivity extends Activity {
     }
 
     private void loadCollections() {
-        // Remove recurring collection jobs left by older versions before showing
-        // this screen. The cache is authoritative until an explicit user refresh.
-        HomeFeedScheduler.cancelAutomaticCollectionsRefresh(getApplicationContext());
         if (deferBrowserNavigationIfBusy(this::loadCollections)) return;
         activateFeedScreen("collections");
         currentPath = "collections";
@@ -2454,6 +2451,8 @@ public class MainActivity extends Activity {
                     if ("collections".equals(group)) {
                         collectionsSectionsMemory = model;
                         saveCollectionsModel(model);
+                        HomeFeedScheduler.markManuallyRefreshed(
+                                getApplicationContext(), group, index);
                     } else {
                         homeSectionsMemory = model;
                         saveHomeModel(model);
@@ -2632,6 +2631,13 @@ public class MainActivity extends Activity {
         if ("collections".equals(group)) {
             collectionsSectionsMemory = model;
             saveCollectionsModel(model);
+            for (HomeSection section : refreshed) {
+                int refreshedIndex = getFeedIndex(group, section.path);
+                if (refreshedIndex >= 0) {
+                    HomeFeedScheduler.markManuallyRefreshed(
+                            getApplicationContext(), group, refreshedIndex);
+                }
+            }
         } else {
             homeSectionsMemory = model;
             saveHomeModel(model);
