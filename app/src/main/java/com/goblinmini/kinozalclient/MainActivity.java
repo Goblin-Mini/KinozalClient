@@ -1215,6 +1215,10 @@ public class MainActivity extends Activity {
         fetchAndParseHomeFeedsSequentially(paths, titles, 0, new ArrayList<>(),
                 fetchStarted, parseStarted, loaded -> {
                     if (pendingBrowserNavigation != null) {
+                        if (paths == COLLECTION_PATHS && !loaded.isEmpty()) {
+                            List<HomeSection> partial = new ArrayList<>(loaded);
+                            executeSafely(io, () -> saveCollectionsModelIncremental(partial));
+                        }
                         finishHomeBrowserLoad(paths, loaded);
                         return;
                     }
@@ -1452,7 +1456,10 @@ public class MainActivity extends Activity {
             }
 
             final String currentHtml = html;
-            final int batchEnd = Math.min(paths.length, feedIndex + 3);
+            // Collections refresh yields after each feed. This bounds how long an
+            // explicit search waits behind background work on the shared WebView.
+            final int batchEnd = Math.min(paths.length,
+                    feedIndex + (paths == COLLECTION_PATHS ? 1 : 3));
             org.json.JSONArray batchPaths = new org.json.JSONArray();
             for (int i = feedIndex + 1; i < batchEnd; i++) {
                 org.json.JSONObject entry = new org.json.JSONObject();
@@ -1516,6 +1523,9 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         batchOk = false;
                         failure = "JS batch error: " + safe(e.getMessage());
+                    }
+                    if (paths == COLLECTION_PATHS && !loaded.isEmpty()) {
+                        saveCollectionsModelIncremental(new ArrayList<>(loaded));
                     }
                     final boolean completed = batchOk;
                     final String fallbackReason = failure;
@@ -3631,6 +3641,41 @@ public class MainActivity extends Activity {
 
     private java.io.File collectionsModelFile() {
         return new java.io.File(getFilesDir(), "kinozal_collections_model_v1.json");
+    }
+
+    /**
+     * Persist successful collection feeds as they arrive. A refresh may be yielded
+     * to an interactive search at any point, so merge only the paths fetched in this
+     * run into the previous snapshot instead of replacing the whole cache with a
+     * partial result.
+     */
+    private void saveCollectionsModelIncremental(List<HomeSection> updatedSections) {
+        if (updatedSections == null || updatedSections.isEmpty()) return;
+        try {
+            java.util.LinkedHashMap<String, HomeSection> merged = new java.util.LinkedHashMap<>();
+            List<HomeSection> existing = readCollectionsModel();
+            if (existing != null) {
+                for (HomeSection section : existing) {
+                    if (section != null && section.path != null && !section.path.isEmpty()) {
+                        merged.put(section.path, section);
+                    }
+                }
+            }
+            for (HomeSection section : updatedSections) {
+                if (section != null && section.path != null && !section.path.isEmpty()
+                        && section.items != null && !section.items.isEmpty()) {
+                    merged.put(section.path, section);
+                }
+            }
+            List<HomeSection> snapshot = new ArrayList<>(merged.values());
+            removeHomeDuplicates(snapshot);
+            saveCollectionsModel(snapshot);
+            appendFeedDiagnostic("COLLECTION_CACHE_PARTIAL_SAVE", "updatedSections="
+                    + updatedSections.size() + ", cachedSections=" + snapshot.size()
+                    + ", cards=" + countHomeCards(snapshot));
+        } catch (Exception e) {
+            appendFeedDiagnostic("COLLECTION_CACHE_PARTIAL_SAVE_FAILED", safe(e.getMessage()));
+        }
     }
 
     private void saveCollectionsModel(List<HomeSection> sections) {
