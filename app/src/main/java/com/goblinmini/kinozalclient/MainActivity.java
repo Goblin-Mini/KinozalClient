@@ -941,10 +941,21 @@ public class MainActivity extends Activity {
     }
 
     /** Resume only missing feeds from the durable cache; never redownload completed rows. */
+    private boolean isCollectionFeedCached(String path) {
+        List<HomeSection> cached = collectionsSectionsMemory;
+        if (cached == null || cached.isEmpty()) return false;
+        for (HomeSection section : cached) {
+            if (section != null && path.equals(section.path)
+                    && section.items != null && !section.items.isEmpty()) return true;
+        }
+        return false;
+    }
+
     private void resumeMissingCollectionFeeds() {
         if (browserFeedLoading || isFinishing()) return;
         List<HomeSection> cached = readCollectionsModel();
         if (cached == null) cached = new ArrayList<>();
+        collectionsSectionsMemory = new ArrayList<>(cached);
         if (hasAllCollectionFeeds(cached)) {
             collectionsSectionsMemory = new ArrayList<>(cached);
             collectionsLoadedOnce = true;
@@ -1250,8 +1261,12 @@ public class MainActivity extends Activity {
                         if (paths == COLLECTION_PATHS && !loaded.isEmpty()) {
                             List<HomeSection> partial = new ArrayList<>(loaded);
                             executeSafely(io, () -> saveCollectionsModelIncremental(partial));
+                            List<HomeSection> combined = mergeCollectionSections(
+                                    collectionsSectionsMemory, partial);
+                            finishHomeBrowserLoad(paths, combined);
+                        } else {
+                            finishHomeBrowserLoad(paths, loaded);
                         }
-                        finishHomeBrowserLoad(paths, loaded);
                         return;
                     }
                     if (loaded.isEmpty() && retry == 0) {
@@ -1282,6 +1297,22 @@ public class MainActivity extends Activity {
                 });
     }
 
+    private List<HomeSection> mergeCollectionSections(
+            List<HomeSection> existing, List<HomeSection> updates) {
+        java.util.LinkedHashMap<String, HomeSection> merged = new java.util.LinkedHashMap<>();
+        if (existing != null) for (HomeSection section : existing) {
+            if (section != null && section.items != null && !section.items.isEmpty()) {
+                merged.put(section.path, section);
+            }
+        }
+        if (updates != null) for (HomeSection section : updates) {
+            if (section != null && section.items != null && !section.items.isEmpty()) {
+                merged.put(section.path, section);
+            }
+        }
+        return new ArrayList<>(merged.values());
+    }
+
     private void finishHomeBrowserLoad(String[] paths, List<HomeSection> sections) {
         appendFeedDiagnostic("RENDER_START", "секций=" + sections.size() + ", карточек=" + countHomeCards(sections));
         // Preserve the existing screen completion behavior and keep Android TV
@@ -1295,8 +1326,13 @@ public class MainActivity extends Activity {
             HomeFeedScheduler.scheduleInitial(getApplicationContext(), "home");
         } else if (!sections.isEmpty() && paths == COLLECTION_PATHS) {
             collectionsSectionsMemory = new ArrayList<>(sections);
-            collectionsLoadedOnce = true;
-            HomeFeedScheduler.scheduleInitial(getApplicationContext(), "collections");
+            collectionsLoadedOnce = hasAllCollectionFeeds(sections);
+            if (collectionsLoadedOnce) {
+                HomeFeedScheduler.scheduleInitial(getApplicationContext(), "collections");
+            } else {
+                appendFeedDiagnostic("RESUME_PENDING", "cachedFeeds=" + sections.size()
+                        + "/" + COLLECTION_PATHS.length + "; remaining feeds will resume on next idle collections visit");
+            }
         }
         progress.setVisibility(View.GONE);
         browserFeedLoading = false;
@@ -1456,6 +1492,13 @@ public class MainActivity extends Activity {
             appendFeedDiagnostic("FETCH_DONE", "parallelBatchSize=2, totalMs="
                     + (android.os.SystemClock.elapsedRealtime() - fetchStarted));
             callback.accept(loaded);
+            return;
+        }
+        final String candidatePath = paths[index];
+        if (paths == COLLECTION_PATHS && isCollectionFeedCached(candidatePath)) {
+            appendFeedDiagnostic("RESUME_SKIP_CACHED", candidatePath);
+            fetchAndParseHomeFeedsSequentially(paths, titles, index + 1, loaded,
+                    fetchStarted, parseStarted, callback);
             return;
         }
 
