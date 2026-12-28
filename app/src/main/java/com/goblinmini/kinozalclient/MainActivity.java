@@ -877,6 +877,9 @@ public class MainActivity extends Activity {
     }
 
     private void loadCollections() {
+        // Remove recurring collection jobs left by older versions before showing
+        // this screen. The cache is authoritative until an explicit user refresh.
+        HomeFeedScheduler.cancelAutomaticCollectionsRefresh(getApplicationContext());
         if (deferBrowserNavigationIfBusy(this::loadCollections)) return;
         activateFeedScreen("collections");
         currentPath = "collections";
