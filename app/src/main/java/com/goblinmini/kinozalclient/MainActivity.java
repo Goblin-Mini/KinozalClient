@@ -959,7 +959,11 @@ public class MainActivity extends Activity {
     }
 
     private void resumeMissingCollectionFeeds() {
-        if (browserFeedLoading || isFinishing()) return;
+        if (isFinishing()) return;
+        if (browserFeedLoading) {
+            appendFeedDiagnostic("RESUME_WAIT", "another feed request is active; retry when it completes");
+            return;
+        }
         List<HomeSection> cached = readCollectionsModel();
         if (cached == null) cached = new ArrayList<>();
         collectionsSectionsMemory = new ArrayList<>(cached);
@@ -1262,7 +1266,14 @@ public class MainActivity extends Activity {
 
         long fetchStarted = android.os.SystemClock.elapsedRealtime();
         long parseStarted = fetchStarted;
-        fetchAndParseHomeFeedsSequentially(paths, titles, 0, new ArrayList<>(),
+        // Resume from the complete cached snapshot, not an empty result list.
+        // The sequential loader may skip cached paths, so they must already be
+        // present in 'loaded' or a partial refresh would replace the cache with
+        // only the newly fetched feeds.
+        List<HomeSection> initialSections = paths == COLLECTION_PATHS
+                ? mergeCollectionSections(collectionsSectionsMemory, readCollectionsModel())
+                : new ArrayList<>();
+        fetchAndParseHomeFeedsSequentially(paths, titles, 0, initialSections,
                 fetchStarted, parseStarted, loaded -> {
                     if (pendingBrowserNavigation != null) {
                         if (paths == COLLECTION_PATHS && !loaded.isEmpty()) {
