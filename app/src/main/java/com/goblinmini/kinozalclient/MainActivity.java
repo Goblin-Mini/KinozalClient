@@ -842,7 +842,7 @@ public class MainActivity extends Activity {
             "top.php?j=Netflix",
             "top.php?j=HBO",
             "top.php?j=Marvel",
-            "top_collections.php?j=Walt%20Disney",
+            "top_collections.php?j=Disney",
             "top.php?j=Pixar",
             "top.php?j=%D0%9F%D1%81%D0%B8%D1%85%D0%BE%D0%BB%D0%BE%D0%B3%D0%B8%D1%87%D0%B5%D1%81%D0%BA%D0%B8%D0%B9%20%D1%82%D1%80%D0%B8%D0%BB%D0%BB%D0%B5%D1%80",
             "top.php?j=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B3%D0%BE%D0%B4%D0%BD%D0%B8%D0%B9",
@@ -3661,6 +3661,17 @@ public class MainActivity extends Activity {
                     }
                 }
             }
+            // Drop the former Walt Disney endpoint when the new Disney feed
+            // arrives, so interrupted refreshes cannot leave both cache entries.
+            boolean hasDisneyUpdate = false;
+            for (HomeSection section : updatedSections) {
+                if (section != null && "top_collections.php?j=Disney".equals(section.path)
+                        && section.items != null && !section.items.isEmpty()) {
+                    hasDisneyUpdate = true;
+                    break;
+                }
+            }
+            if (hasDisneyUpdate) merged.remove("top_collections.php?j=Walt%20Disney");
             for (HomeSection section : updatedSections) {
                 if (section != null && section.path != null && !section.path.isEmpty()
                         && section.items != null && !section.items.isEmpty()) {
