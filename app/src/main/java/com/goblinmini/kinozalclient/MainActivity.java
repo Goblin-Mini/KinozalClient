@@ -890,18 +890,22 @@ public class MainActivity extends Activity {
         FeedDiagnostics.start(this, "Подборки", client == null ? "?" : client.getMirror(),
                 COLLECTION_PATHS, "вход на экран подборок");
         if (!collectionsSectionsMemory.isEmpty()) {
-            collectionsLoadedOnce = true;
+            boolean allFeedsCached = hasAllCollectionFeeds(collectionsSectionsMemory);
+            collectionsLoadedOnce = allFeedsCached;
             appendFeedDiagnostic("CACHE_MEMORY", "экран показан из памяти Activity; секций="
-                    + collectionsSectionsMemory.size() + ", карточек=" + countHomeCards(collectionsSectionsMemory));
-            appendFeedDiagnostic("REFRESH_DECISION", "кэш памяти показан сразу; проверяем фоновое обновление по сроку давности");
+                    + collectionsSectionsMemory.size() + ", карточек=" + countHomeCards(collectionsSectionsMemory)
+                    + ", complete=" + allFeedsCached);
             HomeFeedScheduler.refreshCachedIfStale(getApplicationContext(), "collections");
-            status.setText("Показано лент: " + collectionsSectionsMemory.size());
+            status.setText(allFeedsCached ? "Показано лент: " + collectionsSectionsMemory.size()
+                    : "Продолжаем загрузку подборок…");
+            if (!allFeedsCached) resumeMissingCollectionFeeds();
             return;
         }
         List<HomeSection> cached = readCollectionsModel();
         if (cached != null && !cached.isEmpty()) {
             collectionsSectionsMemory = new ArrayList<>(cached);
-            collectionsLoadedOnce = true;
+            boolean allFeedsCached = hasAllCollectionFeeds(cached);
+            collectionsLoadedOnce = allFeedsCached;
             java.io.File cacheFile = collectionsModelFile();
             long cacheAgeMs = cacheFile.isFile() ? Math.max(0L, System.currentTimeMillis() - cacheFile.lastModified()) : -1L;
             appendFeedDiagnostic("CACHE_DISK", "экран показан из файла kinozal_collections_model_v1.json; секций="
@@ -909,19 +913,46 @@ public class MainActivity extends Activity {
                     + ", fileBytes=" + (cacheFile.isFile() ? cacheFile.length() : 0L)
                     + ", fileAgeMs=" + cacheAgeMs);
             renderHome(cached);
-            status.setText("Подборки из кэша");
-            appendFeedDiagnostic("REFRESH_SCHEDULE", "кэш показан сразу; запрашиваем фоновое обновление, если прошло 30 минут");
+            status.setText(allFeedsCached ? "Подборки из кэша" : "Продолжаем загрузку подборок…");
             HomeFeedScheduler.refreshCachedIfStale(getApplicationContext(), "collections");
+            if (!allFeedsCached) resumeMissingCollectionFeeds();
             return;
         }
         appendFeedDiagnostic("CACHE_MISS", "валидный дисковый кеш не найден; запускается WebView-загрузка");
-        if (collectionsLoadedOnce) {
-            appendFeedDiagnostic("REFRESH_DECISION", "collectionsLoadedOnce=true; ранний выход без сетевого запроса");
-            return;
-        }
+        if (collectionsLoadedOnce) return;
         browserFeedLoading = true;
         showPageLoading("Загрузка подборок через WebView…");
         if (sessionWebView == null) restoreBrowserSession("");
+        browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
+                COLLECTION_PATHS, COLLECTION_TITLES, 0, new ArrayList<>(), 0),
+                sessionWebView == null ? 350 : 100);
+    }
+
+    private boolean hasAllCollectionFeeds(List<HomeSection> cached) {
+        if (cached == null) return false;
+        java.util.Set<String> paths = new java.util.HashSet<>();
+        for (HomeSection section : cached) {
+            if (section != null && section.items != null && !section.items.isEmpty()) {
+                paths.add(section.path);
+            }
+        }
+        for (String path : COLLECTION_PATHS) if (!paths.contains(path)) return false;
+        return true;
+    }
+
+    /** Resume only missing feeds from the durable cache; never redownload completed rows. */
+    private void resumeMissingCollectionFeeds() {
+        if (browserFeedLoading || isFinishing()) return;
+        List<HomeSection> cached = readCollectionsModel();
+        if (cached == null) cached = new ArrayList<>();
+        if (hasAllCollectionFeeds(cached)) {
+            collectionsSectionsMemory = new ArrayList<>(cached);
+            collectionsLoadedOnce = true;
+            return;
+        }
+        if (sessionWebView == null) restoreBrowserSession("");
+        browserFeedLoading = true;
+        status.setText("Догружаем недостающие подборки…");
         browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
                 COLLECTION_PATHS, COLLECTION_TITLES, 0, new ArrayList<>(), 0),
                 sessionWebView == null ? 350 : 100);
