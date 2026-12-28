@@ -139,11 +139,9 @@ public final class HomeFeedRefreshWorker extends Worker {
             changed.putExtra("feed_path", path);
             context.sendBroadcast(changed);
             sendRefreshState(context, group, index, path, title, bulk, total, "success", null);
-            // Collections are deliberately one-shot: their cached snapshot stays
-            // untouched until the user explicitly requests "Обновить всё".
-            if ("home".equals(group)) {
-                HomeFeedScheduler.scheduleNext(context, group, index, path, title);
-            }
+            // Continue the quiet refresh chain for both groups. Collections use
+            // a three-day interval; Home keeps its existing shorter interval.
+            HomeFeedScheduler.scheduleNext(context, group, index, path, title);
             return Result.success();
         } catch (EmptyFeedException e) {
             // Avoid retrying an identical empty/changed page response and spamming the UI.
