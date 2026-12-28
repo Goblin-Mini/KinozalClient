@@ -878,7 +878,8 @@ public class MainActivity extends Activity {
     }
 
     private void loadCollections() {
-        if (deferBrowserNavigationIfBusy(this::loadCollections)) return;
+        // Entering Collections is a screen action, not a reason to wait for the
+        // background feed worker. Render any available snapshot immediately.
         activateFeedScreen("collections");
         currentPath = "collections";
         currentTitle = "Подборки";
@@ -896,6 +897,7 @@ public class MainActivity extends Activity {
             appendFeedDiagnostic("CACHE_MEMORY", "экран показан из памяти Activity; секций="
                     + collectionsSectionsMemory.size() + ", карточек=" + countHomeCards(collectionsSectionsMemory)
                     + ", complete=" + allFeedsCached);
+            renderHome(collectionsSectionsMemory);
             HomeFeedScheduler.refreshCachedIfStale(getApplicationContext(), "collections");
             status.setText(allFeedsCached ? "Показано лент: " + collectionsSectionsMemory.size()
                     : "Продолжаем загрузку подборок…");
@@ -920,6 +922,10 @@ public class MainActivity extends Activity {
             return;
         }
         appendFeedDiagnostic("CACHE_MISS", "валидный дисковый кеш не найден; запускается WebView-загрузка");
+        if (browserFeedLoading) {
+            status.setText("Подборки загружаются…");
+            return;
+        }
         if (collectionsLoadedOnce) return;
         browserFeedLoading = true;
         showPageLoading("Загрузка подборок через WebView…");
