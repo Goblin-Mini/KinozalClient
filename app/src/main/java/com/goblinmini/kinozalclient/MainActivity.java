@@ -1203,8 +1203,9 @@ public class MainActivity extends Activity {
 
     private void loadHomeSectionsInBrowser(String[] paths, String[] titles, int index,
             List<HomeSection> sections, int retry) {
-        // Home and Collections are navigated sequentially; each rendered page is
-        // extracted directly from its authenticated WebView DOM using JavaScript.
+        // Home and Collections share the authenticated WebView, but yield after
+        // the current feed whenever the user requests search/category navigation.
+        // Each completed collection is persisted before yielding, so no progress is lost.
         if (index != 0) return;
         String group = paths == HOME_PATHS ? "Главная" : "Подборки";
         resetFeedDiagnostics(group, paths);
@@ -6080,10 +6081,13 @@ public class MainActivity extends Activity {
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_ENTER",
                 "browserBusy=" + browserRequestInFlight + ", queue=" + browserRequestQueue.size()
                 + ", feedLoading=" + browserFeedLoading + ", tvRefresh=" + tvChannelsRefreshInProgress);
-        // Explicit searches must not wait for the background feed batch to finish.
-        // fetchCatalogPageWithRecovery() submits them to the shared WebView with
-        // user priority, so they run immediately after the current navigation.
-        if (!searchRequest && deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) {
+        // All explicit catalogue navigation (search, categories, browse pages)
+        // requests a cooperative yield from the background feed loader. The current
+        // WebView page is allowed to finish; the loader then saves its partial cache,
+        // stops before starting another feed, and runs this navigation immediately.
+        if (deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) {
+            if (searchRequest) AuthDiagnostics.log(this, "SEARCH_YIELD_REQUESTED",
+                    "queuedAfterCurrentFeed=true, pendingNavigation=true");
             return;
         }
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_STARTED",
