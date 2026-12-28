@@ -1112,15 +1112,36 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
+    /** Persist completed home feeds immediately so navigation/app shutdown cannot erase progress. */
+    private void saveHomeModelIncremental(List<HomeSection> updates) {
+        if (updates == null || updates.isEmpty()) return;
+        java.util.LinkedHashMap<String, HomeSection> merged = new java.util.LinkedHashMap<>();
+        List<HomeSection> existing = readHomeModel();
+        if (existing != null) for (HomeSection section : existing) {
+            if (section != null && section.items != null && !section.items.isEmpty()) {
+                merged.put(section.path, section);
+            }
+        }
+        for (HomeSection section : updates) {
+            if (section != null && section.items != null && !section.items.isEmpty()) {
+                merged.put(section.path, section);
+            }
+        }
+        List<HomeSection> snapshot = new ArrayList<>(merged.values());
+        removeHomeDuplicates(snapshot);
+        saveHomeModel(snapshot);
+    }
+
     private List<HomeSection> readHomeModel() {
         java.io.File file = homeModelFile();
         if (!file.isFile() || file.length() <= 0 || file.length() > 8L * 1024L * 1024L) return null;
         try {
             byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
             org.json.JSONObject rootJson = new org.json.JSONObject(new String(bytes, StandardCharsets.UTF_8));
-            if (rootJson.optInt("version") != 2
-                    || !client.getMirror().equals(rootJson.optString("mirror"))) return null;
-            if (System.currentTimeMillis() - rootJson.optLong("savedAt") > 7L * 24 * 60 * 60 * 1000) return null;
+            if (rootJson.optInt("version") != 2) return null;
+            // The home feed is a display snapshot, not an authenticated session.
+            // Keep showing the last valid snapshot across mirror changes and age;
+            // refresh policy decides when network data is replaced.
             org.json.JSONArray feeds = rootJson.optJSONArray("feeds");
             if (feeds == null) return null;
             List<HomeSection> result = new ArrayList<>();
@@ -1280,12 +1301,17 @@ public class MainActivity extends Activity {
         fetchAndParseHomeFeedsSequentially(paths, titles, 0, initialSections,
                 fetchStarted, parseStarted, loaded -> {
                     if (pendingBrowserNavigation != null) {
-                        if (paths == COLLECTION_PATHS && !loaded.isEmpty()) {
+                        if (!loaded.isEmpty()) {
                             List<HomeSection> partial = new ArrayList<>(loaded);
-                            executeSafely(io, () -> saveCollectionsModelIncremental(partial));
-                            List<HomeSection> combined = mergeCollectionSections(
-                                    collectionsSectionsMemory, partial);
-                            finishHomeBrowserLoad(paths, combined);
+                            if (paths == COLLECTION_PATHS) {
+                                executeSafely(io, () -> saveCollectionsModelIncremental(partial));
+                                List<HomeSection> combined = mergeCollectionSections(
+                                        collectionsSectionsMemory, partial);
+                                finishHomeBrowserLoad(paths, combined);
+                            } else {
+                                executeSafely(io, () -> saveHomeModelIncremental(partial));
+                                finishHomeBrowserLoad(paths, partial);
+                            }
                         } else {
                             finishHomeBrowserLoad(paths, loaded);
                         }
@@ -1642,6 +1668,8 @@ public class MainActivity extends Activity {
                     }
                     if (paths == COLLECTION_PATHS && !loaded.isEmpty()) {
                         saveCollectionsModelIncremental(new ArrayList<>(loaded));
+                    } else if (paths == HOME_PATHS && !loaded.isEmpty()) {
+                        saveHomeModelIncremental(new ArrayList<>(loaded));
                     }
                     final boolean completed = batchOk;
                     final String fallbackReason = failure;
