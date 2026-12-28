@@ -6069,9 +6069,10 @@ public class MainActivity extends Activity {
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_ENTER",
                 "browserBusy=" + browserRequestInFlight + ", queue=" + browserRequestQueue.size()
                 + ", feedLoading=" + browserFeedLoading + ", tvRefresh=" + tvChannelsRefreshInProgress);
-        if (deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) {
-            if (searchRequest) AuthDiagnostics.log(this, "SEARCH_DEFERRED",
-                    "pendingNavigation=" + (pendingBrowserNavigation != null));
+        // Explicit searches must not wait for the background feed batch to finish.
+        // fetchCatalogPageWithRecovery() submits them to the shared WebView with
+        // user priority, so they run immediately after the current navigation.
+        if (!searchRequest && deferBrowserNavigationIfBusy(() -> load(path, title, postBody))) {
             return;
         }
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_STARTED",
