@@ -33,18 +33,24 @@ public final class HomeFeedScheduler {
         "Топ иностранные сериалы", "Топ фильмы", "Топ мульты", "Топ музыка", "Топ игр"
     };
     private static final String[] COLLECTION_PATHS = {
-        "top.php?j=Netflix", "top.php?j=HBO", "top.php?j=Marvel",
-        "top.php?j=Walt%20Disney%20Pictures", "top.php?j=Pixar",
-        "top.php?j=%D0%9F%D1%81%D0%B8%D1%85%D0%BE%D0%BB%D0%BE%D0%B3%D0%B8%D1%87%D0%B5%D1%81%D0%BA%D0%B8%D0%B9%20%D1%82%D1%80%D0%B8%D0%BB%D0%BB%D0%B5%D1%80",
-        "top.php?j=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B3%D0%BE%D0%B4%D0%BD%D0%B8%D0%B9",
+        "top.php?j=Netflix",
+        "top.php?j=HBO",
+        "top.php?j=Marvel",
+        "top_collections.php?j=Disney",
+        "top.php?j=Pixar",
+        "top_collections.php?j=%D0%9F%D1%81%D0%B8%D1%85%D0%BE%D1%82%D1%80%D0%B8%D0%BB%D0%BB%D0%B5%D1%80",
+        "top_collections.php?j=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B3%D0%BE%D0%B4%D0%BD%D1%8B%D0%B5%20%D0%B8%20%D1%80%D0%BE%D0%B6%D0%B4%D0%B5%D1%81%D1%82%D0%B2%D0%B5%D0%BD%D1%81%D0%BA%D0%B8%D0%B5",
         "top.php?j=%D0%A0%D0%B5%D0%B0%D0%BB%D1%8C%D0%BD%D1%8B%D0%B5%20%D1%81%D0%BE%D0%B1%D1%8B%D1%82%D0%B8%D1%8F",
-        "top.php?j=%D0%BB%D1%83%D1%87%D1%88%D0%B8%D0%B9%20%D1%84%D0%B8%D0%BB%D1%8C%D0%BC%20%D0%9E%D1%81%D0%BA%D0%B0%D1%80",
+        "top_collections.php?j=%D0%BE%D1%81%D0%BA%D0%B0%D1%80%D0%BE%D0%BD%D0%BE%D1%81%D0%BD%D1%8B%D0%B5",
         "top.php?j=%D1%8D%D0%BA%D1%80%D0%B0%D0%BD%D0%B8%D0%B7%D0%B0%D1%86%D0%B8%D1%8F",
-        "top.php?j=%D1%84%D0%B8%D0%BB%D1%8C%D0%BC%D1%8B%20%D0%BE%20%D1%81%D0%BF%D0%BE%D1%80%D1%82%D0%B5"
+        "top_collections.php?j=%D0%BF%D0%BE%D0%B1%D0%B5%D0%B3%20%D0%B8%D0%B7%20%D0%B7%D0%B0%D0%BA%D0%BB%D1%8E%D1%87%D0%B5%D0%BD%D0%B8%D1%8F",
+        "top_collections.php?j=%D0%BA%D0%B8%D0%BD%D0%BE%D1%81%D0%BF%D0%BE%D1%80%D1%82",
+        "top_collections.php?j=%D1%8D%D1%80%D0%BE%D1%82%D0%B5%D0%BA%D0%B0"
     };
     private static final String[] COLLECTION_TITLES = {
-        "Netflix", "HBO", "Marvel", "Walt Disney", "Pixar", "Триллер",
-        "Новый год", "Реальные события", "Оскар", "Экранизации", "Спорт"
+        "Netflix", "HBO", "Marvel", "Walt Disney", "Pixar",
+        "Триллер", "Новый год", "Реальные события", "Оскар",
+        "Экранизации", "Побег из заключения", "Спорт", "Эротика"
     };
 
     private HomeFeedScheduler() { }
@@ -69,6 +75,12 @@ public final class HomeFeedScheduler {
     }
 
     public static void scheduleInitial(Context context, String group) {
+        if ("collections".equals(group)) {
+            cancelAutomaticCollectionsRefresh(context);
+            FeedDiagnostics.log(context, group, "SCHEDULE_DISABLED",
+                    "collections are cache-first and refresh only on explicit user action");
+            return;
+        }
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
         String mirror = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
@@ -98,6 +110,12 @@ public final class HomeFeedScheduler {
      * refreshes after its original WorkManager chain had completed.
      */
     public static void refreshCachedIfStale(Context context, String group) {
+        if ("collections".equals(group)) {
+            cancelAutomaticCollectionsRefresh(context);
+            FeedDiagnostics.log(context, group, "CACHE_REFRESH_DISABLED",
+                    "collections remain cached until the user presses Refresh All");
+            return;
+        }
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
         String mirror = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
@@ -120,6 +138,14 @@ public final class HomeFeedScheduler {
                     ExistingWorkPolicy.REPLACE, true, paths.length);
         }
         prefs.edit().putLong(key, now).apply();
+    }
+
+    /** Cancel legacy automatic collection refresh chains created by older app versions. */
+    public static void cancelAutomaticCollectionsRefresh(Context context) {
+        WorkManager.getInstance(context).cancelAllWorkByTag("kinozal-feed-collections");
+        for (int i = 0; i < COLLECTION_PATHS.length; i++) {
+            WorkManager.getInstance(context).cancelUniqueWork("kinozal-feed-collections-" + i);
+        }
     }
 
     /** Queue every feed in order, with a five-minute gap between requests. */
