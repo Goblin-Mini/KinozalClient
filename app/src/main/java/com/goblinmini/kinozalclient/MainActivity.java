@@ -9736,7 +9736,9 @@ public class MainActivity extends Activity {
         if (sessionWebView != null) {
             // A single authenticated WebView request avoids the known HTTP 403
             // attempt followed by a second browser navigation.
-            fetchBrowserPage(href, null, onFreshHtml);
+            // Opening a torrent is an explicit user action: place its detail request
+            // ahead of queued background feeds so the card does not appear unresponsive.
+            fetchBrowserPage(href, null, onFreshHtml, true);
         } else {
             executeSafely(io, () -> {
                 try {
