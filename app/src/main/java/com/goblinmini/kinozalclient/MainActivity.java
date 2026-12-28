@@ -1014,7 +1014,15 @@ public class MainActivity extends Activity {
     }
 
     private void renderCachedHomeIfNeeded() {
-        if (homeList == null || homeSectionsMemory.isEmpty() || homeList.getChildCount() > 0) return;
+        if (homeList == null || homeSectionsMemory.isEmpty()) return;
+        // ensureFeedActions() inserts one fixed toolbar row before this method is
+        // called. That row is not feed content and must not suppress cache render.
+        // Only skip rendering when at least one actual home row is already present.
+        int childCount = homeList.getChildCount();
+        boolean hasToolbarOnly = childCount == 1
+                && "feed-actions".equals(homeList.getChildAt(0).getTag());
+        boolean hasRenderedContent = childCount > 0 && !hasToolbarOnly;
+        if (hasRenderedContent) return;
         LinearLayout previous = list;
         list = homeList;
         renderHome(homeSectionsMemory);
