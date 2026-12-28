@@ -80,7 +80,7 @@ final class PlusGrantVerifier {
         String[] supportedFeatures = {
                 "advanced_search", "favorites", "viewing_history", "backup",
                 "screenshots", "comments", "voice_search", "proxy",
-                "android_tv_channels", "similar", "torrent_download", "afisha"
+                "android_tv_channels", "similar", "torrent_download", "afisha", "seedpipe_streaming"
         };
         java.util.HashSet<String> supported =
                 new java.util.HashSet<>(java.util.Arrays.asList(supportedFeatures));
