@@ -368,11 +368,7 @@ public class MainActivity extends Activity {
         return Color.rgb(211, 215, 218); // soft white
     }
 
-    private static class Torrent {
-        String title, href, size, seeds, leeches, uploaded, poster;
-        long viewedAt = 0L;
-        String releaseType = "r0";
-    }
+
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -9598,28 +9594,7 @@ public class MainActivity extends Activity {
         else renderTorrents(filterLocalItems(saved));
     }
 
-    private static class TorrentDetails {
-        String title = "", poster = "", torrentLink = "", sourcePage = "";
-        String imdbRating = "—", kinopoiskRating = "—", kinozalRating = "—", kinozalStars = "☆☆☆☆☆☆☆☆☆☆", kinozalVotes = "";
-        final java.util.LinkedHashMap<String, String> fields = new java.util.LinkedHashMap<>();
-        final java.util.List<String> screenshotThumbs = new java.util.ArrayList<>();
-        final java.util.List<String> comments = new java.util.ArrayList<>();
-        String screenshotRequestId = "";
-        String screenshotPagesd = "";
-        String similarRequestId = "";
-        String similarPagesd = "";
-        String similarSearchUrl = "";
-        final java.util.List<Torrent> similarTorrents = new java.util.ArrayList<>();
-        boolean similarLoaded = false;
-        boolean similarLoading = false;
-        String releaseRequestId = "";
-        String releasePagesd = "";
-        String releaseText = "";
-        boolean releaseLoaded = false;
-        boolean releaseLoading = false;
-        boolean screenshotsLoaded = false;
-        boolean screenshotsLoading = false;
-    }
+
 
     // Warm the next likely details page while the user navigates the list.
     // The click handler reuses this in-flight request instead of starting a    // second WebView navigation and cancelling the first one.
