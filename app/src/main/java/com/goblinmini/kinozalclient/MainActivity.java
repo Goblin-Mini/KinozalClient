@@ -11311,9 +11311,6 @@ public class MainActivity extends Activity {
     }
 
     private void addMagnetToExternalTorrServer(String baseUrl, String magnet, TorrentDetails data) {
-        // Match TorrServe MatriX "Играть все": add the magnet through the server API,
-        // wait until metadata is ready, then open the server-generated M3U playlist.
-        // Do not select a single file or build a /stream URL on the client.
         executeSafely(io, () -> {
             try {
                 org.json.JSONObject addRequest = new org.json.JSONObject();
@@ -11349,29 +11346,68 @@ public class MainActivity extends Activity {
                     torrentName = data.title == null || data.title.trim().isEmpty()
                             ? hash : data.title;
                 }
-
-                // This is the same endpoint used by TorrServe MatriX's own
-                // "Играть все" button: /playlist/{torrent-name}.m3u?hash=...
                 Uri playlistUri = Uri.parse(baseUrl + "/playlist/" + Uri.encode(torrentName) + ".m3u")
-                        .buildUpon()
-                        .appendQueryParameter("hash", hash)
-                        .build();
-                Intent intent = new Intent(Intent.ACTION_VIEW);
-                intent.setDataAndType(playlistUri, "video/*");
-                intent.putExtra("title", data.title == null ? "" : data.title);
-                intent.putExtra("poster", data.poster == null ? "" : data.poster);
+                        .buildUpon().appendQueryParameter("hash", hash).build();
+
+                java.util.ArrayList<org.json.JSONObject> videoFiles = new java.util.ArrayList<>();
+                java.util.ArrayList<String> fileLabels = new java.util.ArrayList<>();
+                for (int i = 0; i < files.length(); i++) {
+                    org.json.JSONObject file = files.optJSONObject(i);
+                    if (file == null) continue;
+                    String filePath = file.optString("path", file.optString("name", ""));
+                    String lower = filePath.toLowerCase(java.util.Locale.ROOT);
+                    if (!(lower.matches(".*\\\\.(mkv|mp4|avi|mov|wmv|ts|m4v|mpg|mpeg|webm|flv)$"))) continue;
+                    videoFiles.add(file);
+                    String label = filePath.replace('\\\\', '/');
+                    int slash = label.lastIndexOf('/');
+                    if (slash >= 0) label = label.substring(slash + 1);
+                    fileLabels.add(label.isEmpty() ? "Серия " + (videoFiles.size()) : label);
+                }
+
+                final Uri allUri = playlistUri;
+                final String contentTitle = data.title == null ? "" : data.title;
+                final String poster = data.poster == null ? "" : data.poster;
                 runOnUiThread(() -> {
-                    try {
-                        startActivity(intent);
-                    } catch (Exception e) {
-                        showMessage("Не найден плеер, поддерживающий плейлисты TorrServer. Установите VLC или другой совместимый плеер.");
+                    if (videoFiles.size() <= 1) {
+                        launchRemoteTorrServerPlayback(allUri, contentTitle, poster);
+                        return;
                     }
+                    String[] choices = new String[videoFiles.size() + 1];
+                    choices[0] = "▶ Играть всё";
+                    for (int i = 0; i < fileLabels.size(); i++) choices[i + 1] = fileLabels.get(i);
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Выберите серию")
+                            .setItems(choices, (dialog, which) -> {
+                                if (which == 0) {
+                                    launchRemoteTorrServerPlayback(allUri, contentTitle, poster);
+                                    return;
+                                }
+                                org.json.JSONObject selected = videoFiles.get(which - 1);
+                                int fileIndex = selected.optInt("id", selected.optInt("index", which - 1));
+                                Uri streamUri = Uri.parse(baseUrl + "/stream/" + hash)
+                                        .buildUpon().appendQueryParameter("index", String.valueOf(fileIndex)).build();
+                                launchRemoteTorrServerPlayback(streamUri, fileLabels.get(which - 1), poster);
+                            })
+                            .setNegativeButton("Отмена", null)
+                            .show();
                 });
             } catch (Exception e) {
                 String error = safe(e.getMessage());
-                runOnUiThread(() -> showMessage("Не удалось запустить «Играть все» на удалённом TorrServer: " + error));
+                runOnUiThread(() -> showMessage("Не удалось подготовить удалённый TorrServer: " + error));
             }
         });
+    }
+
+    private void launchRemoteTorrServerPlayback(Uri uri, String title, String poster) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, "video/*");
+        intent.putExtra("title", title == null ? "" : title);
+        intent.putExtra("poster", poster == null ? "" : poster);
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            showMessage("Не найден совместимый видеоплеер для удалённого TorrServer.");
+        }
     }
 
     private org.json.JSONObject postTorrServerJson(String baseUrl, org.json.JSONObject request) throws Exception {
