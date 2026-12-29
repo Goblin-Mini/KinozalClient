@@ -11437,62 +11437,8 @@ public class MainActivity extends Activity {
                     throw new java.io.IOException("Удалённый TorrServer не вернул hash добавленной раздачи.");
                 }
 
-                final AlertDialog[] preloadDialog = new AlertDialog[1];
-                final TextView[] preloadStatus = new TextView[1];
-                final ProgressBar[] preloadProgress = new ProgressBar[1];
-                final java.util.concurrent.atomic.AtomicBoolean preloadCancelled =
-                        new java.util.concurrent.atomic.AtomicBoolean(false);
-                runOnUiThread(() -> {
-                    LinearLayout panel = new LinearLayout(MainActivity.this);
-                    panel.setOrientation(LinearLayout.VERTICAL);
-                    panel.setPadding(dp(20), dp(16), dp(20), dp(12));
-                    panel.setBackgroundColor(BG);
-                    TextView heading = text(data.title == null ? "Загрузка торрента" : data.title,
-                            18, Color.WHITE, true);
-                    panel.addView(heading);
-                    TextView state = text("ПРЕДЗАГРУЗКА · подключение к удалённому TorrServer…",
-                            15, GOLD, true);
-                    LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-1, -2);
-                    stateParams.topMargin = dp(12);
-                    panel.addView(state, stateParams);
-                    ProgressBar bar = new ProgressBar(MainActivity.this, null,
-                            android.R.attr.progressBarStyleHorizontal);
-                    bar.setIndeterminate(true);
-                    LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(-1, dp(5));
-                    barParams.topMargin = dp(14);
-                    panel.addView(bar, barParams);
-                    preloadStatus[0] = state;
-                    preloadProgress[0] = bar;
-                    preloadDialog[0] = new AlertDialog.Builder(MainActivity.this)
-                            .setView(panel)
-                            .setNegativeButton("Отмена", (dialog, which) ->
-                                    preloadCancelled.set(true))
-                            .create();
-                    preloadDialog[0].setCancelable(false);
-                    preloadDialog[0].setOnCancelListener(dialog -> preloadCancelled.set(true));
-                    preloadDialog[0].show();
-                });
-
                 org.json.JSONArray files = torrent.optJSONArray("file_stats");
-                for (int attempt = 0; (files == null || files.length() == 0)
-                        && attempt < 60 && !preloadCancelled.get(); attempt++) {
-                    final org.json.JSONObject snapshot = torrent;
-                    runOnUiThread(() -> {
-                        if (preloadStatus[0] == null) return;
-                        long speed = snapshot.optLong("download_speed",
-                                snapshot.optLong("speed", 0L));
-                        int peers = snapshot.optInt("peers", snapshot.optInt("peer_count", 0));
-                        int seeds = snapshot.optInt("seeds", snapshot.optInt("seeders", 0));
-                        long size = snapshot.optLong("length", snapshot.optLong("size", 0L));
-                        String speedText = speed >= 1048576L
-                                ? String.format(java.util.Locale.getDefault(), "%.1f МБ/с", speed / 1048576.0)
-                                : String.format(java.util.Locale.getDefault(), "%.1f КБ/с", speed / 1024.0);
-                        String sizeText = size > 0
-                                ? String.format(java.util.Locale.getDefault(), " · Размер %.1f ГБ", size / 1073741824.0)
-                                : "";
-                        preloadStatus[0].setText("ПРЕДЗАГРУЗКА\nПиры " + peers + " · Сиды " + seeds
-                                + " · Скорость " + speedText + sizeText);
-                    });
+                for (int attempt = 0; (files == null || files.length() == 0) && attempt < 60; attempt++) {
                     Thread.sleep(1000);
                     org.json.JSONObject getRequest = new org.json.JSONObject();
                     getRequest.put("action", "get");
@@ -11500,21 +11446,9 @@ public class MainActivity extends Activity {
                     torrent = postTorrServerJson(baseUrl, getRequest);
                     files = torrent.optJSONArray("file_stats");
                 }
-                if (preloadCancelled.get()) {
-                    if (preloadDialog[0] != null) runOnUiThread(() -> {
-                        if (preloadDialog[0] != null) preloadDialog[0].dismiss();
-                    });
-                    return;
-                }
                 if (files == null || files.length() == 0) {
-                    if (preloadDialog[0] != null) runOnUiThread(() -> {
-                        if (preloadDialog[0] != null) preloadDialog[0].dismiss();
-                    });
                     throw new java.io.IOException("Удалённый TorrServer не подготовил список файлов за 60 секунд.");
                 }
-                if (preloadDialog[0] != null) runOnUiThread(() -> {
-                    if (preloadDialog[0] != null) preloadDialog[0].dismiss();
-                });
 
                 String torrentName = torrent.optString("name", "");
                 if (torrentName.trim().isEmpty()) {
@@ -11566,18 +11500,145 @@ public class MainActivity extends Activity {
                                     return;
                                 }
                                 Uri playUri = Uri.parse(baseUrl + "/play/" + hash + "/" + fileId);
-                                launchRemoteTorrServerPlayback(playUri, fileLabels.get(which), poster);
+                                startRemoteTorrServerPreload(baseUrl, hash, fileId, playUri,
+                                        contentTitle, fileLabels.get(which), poster);
                             })
                             .setPositiveButton("▶ Играть всё", (dialog, which) ->
-                                    launchRemoteTorrServerPlayback(allUri, contentTitle, poster))
+                                    startRemoteTorrServerPreload(baseUrl, hash,
+                                            videoFiles.get(0).optInt("id", 0), allUri,
+                                            contentTitle, contentTitle, poster))
                             .setNeutralButton("▶ Продолжить", (dialog, which) ->
-                                    launchRemoteTorrServerPlayback(continueUri, contentTitle, poster))
+                                    startRemoteTorrServerPreload(baseUrl, hash,
+                                            videoFiles.get(0).optInt("id", 0), continueUri,
+                                            contentTitle, "Продолжить просмотр", poster))
                             .setNegativeButton("Отмена", null)
                             .show();
                 });
             } catch (Exception e) {
                 String error = safe(e.getMessage());
                 runOnUiThread(() -> showMessage("Не удалось подготовить удалённый TorrServer: " + error));
+            }
+        });
+    }
+
+    private void startRemoteTorrServerPreload(String baseUrl, String hash, int fileId,
+                                                Uri playbackUri, String title,
+                                                String fileName, String poster) {
+        if (fileId <= 0) {
+            showMessage("Удалённый TorrServer не вернул корректный ID файла.");
+            return;
+        }
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean preloadRequestFinished =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final String[] preloadError = {null};
+        final PlaybackPreloadDialog[] window = new PlaybackPreloadDialog[1];
+        window[0] = new PlaybackPreloadDialog(this,
+                title == null ? "TorrServer" : title,
+                fileName == null ? "" : fileName,
+                poster, "TorrServer · получение состояния…",
+                () -> cancelled.set(true));
+        window[0].show();
+
+        // TorrServer's own preload endpoint starts the real cache fill. It is
+        // intentionally separate from the stat polling request.
+        executeSafely(externalServicesIo, () -> {
+            try {
+                String preloadUrl = baseUrl + "/stream?link=" + Uri.encode(hash)
+                        + "&index=" + fileId + "&preload";
+                HttpURLConnection connection = (HttpURLConnection) new URL(preloadUrl).openConnection();
+                try {
+                    connection.setConnectTimeout(15000);
+                    connection.setReadTimeout(300000);
+                    connection.setRequestMethod("GET");
+                    connection.setRequestProperty("Accept", "*/*");
+                    int code = connection.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new java.io.IOException("TorrServer preload HTTP " + code);
+                    }
+                    try (java.io.InputStream in = connection.getInputStream()) {
+                        byte[] buffer = new byte[8192];
+                        while (!cancelled.get() && in.read(buffer) != -1) { }
+                    }
+                } finally {
+                    connection.disconnect();
+                }
+            } catch (Exception e) {
+                preloadError[0] = safe(e.getMessage());
+            } finally {
+                preloadRequestFinished.set(true);
+            }
+        });
+
+        executeSafely(externalServicesIo, () -> {
+            try {
+                boolean ready = false;
+                long deadline = System.currentTimeMillis() + 300000L;
+                while (!cancelled.get() && System.currentTimeMillis() < deadline) {
+                    String statUrl = baseUrl + "/stream?link=" + Uri.encode(hash) + "&stat";
+                    HttpURLConnection connection = (HttpURLConnection) new URL(statUrl).openConnection();
+                    org.json.JSONObject stat;
+                    try {
+                        connection.setConnectTimeout(10000);
+                        connection.setReadTimeout(15000);
+                        connection.setRequestMethod("GET");
+                        connection.setRequestProperty("Accept", "application/json");
+                        int code = connection.getResponseCode();
+                        if (code < 200 || code >= 300) {
+                            throw new java.io.IOException("TorrServer stat HTTP " + code);
+                        }
+                        StringBuilder body = new StringBuilder();
+                        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(connection.getInputStream(),
+                                        StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = reader.readLine()) != null) body.append(line);
+                        }
+                        stat = new org.json.JSONObject(body.toString());
+                    } finally {
+                        connection.disconnect();
+                    }
+                    org.json.JSONObject state = stat.optJSONObject("torrent");
+                    if (state == null) state = stat;
+                    long loaded = state.optLong("preloaded_bytes", 0L);
+                    long target = state.optLong("preload_size", 0L);
+                    int percent = target > 0L
+                            ? (int) Math.min(100L, loaded * 100L / target) : -1;
+                    long speed = (long) state.optDouble("download_speed", 0d);
+                    int peers = state.optInt("active_peers", 0);
+                    int totalPeers = state.optInt("total_peers", peers);
+                    int seeds = state.optInt("connected_seeders", 0);
+                    String stats = "Пиры " + peers + "/" + totalPeers + " · Сиды " + seeds
+                            + " · Скорость " + formatTransferRate(speed)
+                            + "\nБуфер " + formatBytes(loaded) + " / "
+                            + (target > 0 ? formatBytes(target) : "определяется");
+                    String stateText = state.optString("stat_string", "ПРЕДЗАГРУЗКА");
+                    window[0].update(stateText, stats, percent);
+                    int torrentStat = state.optInt("stat", -1);
+                    if (target > 0L && loaded >= target
+                            && (torrentStat != 2 || preloadRequestFinished.get())) {
+                        ready = true;
+                        break;
+                    }
+                    if (preloadRequestFinished.get() && preloadError[0] != null) {
+                        throw new java.io.IOException(preloadError[0]);
+                    }
+                    Thread.sleep(1000L);
+                }
+                if (cancelled.get()) return;
+                if (!ready) throw new java.io.IOException(
+                        "TorrServer не сообщил о завершении предзагрузки за 5 минут.");
+                window[0].update("ПРЕДЗАГРУЗКА ЗАВЕРШЕНА",
+                        "Буфер подготовлен. Запуск выбранного файла…", 100);
+                Thread.sleep(350L);
+                window[0].dismiss();
+                runOnUiThread(() -> launchRemoteTorrServerPlayback(
+                        playbackUri, fileName == null ? title : fileName, poster));
+            } catch (Exception e) {
+                String error = safe(e.getMessage());
+                window[0].dismiss();
+                runOnUiThread(() -> showMessage("Ошибка предзагрузки TorrServer: " + error));
             }
         });
     }
