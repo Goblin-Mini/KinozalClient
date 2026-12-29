@@ -337,8 +337,22 @@ public class MainActivity extends Activity {
                 }
             };
 
-    // Parsed detail models are cached independently from HTML.
-    private final TorrentDetailsCache detailDataCache = new TorrentDetailsCache();
+    // Parsed detail models are kept separately from HTML so reopening a release
+    // does not repeatedly parse a large document on the UI thread.
+    private final java.util.LinkedHashMap<String, TorrentDetails> detailDataCache =
+            new java.util.LinkedHashMap<String, TorrentDetails>(32, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, TorrentDetails> eldest) {
+                    return size() > 32;
+                }
+            };
+    private TorrentDetails getCachedDetailData(String key) {
+        synchronized (detailDataCache) { return detailDataCache.get(key); }
+    }
+    private void putCachedDetailData(String key, TorrentDetails data) {
+        if (key == null || data == null) return;
+        synchronized (detailDataCache) { detailDataCache.put(key, data); }
+    }
 
     private static class Category { String title, href, method = "GET", body = ""; }
 
@@ -9584,7 +9598,7 @@ public class MainActivity extends Activity {
         else renderTorrents(filterLocalItems(saved));
     }
 
-    static class TorrentDetails {
+    private static class TorrentDetails {
         String title = "", poster = "", torrentLink = "", sourcePage = "";
         String imdbRating = "—", kinopoiskRating = "—", kinozalRating = "—", kinozalStars = "☆☆☆☆☆☆☆☆☆☆", kinozalVotes = "";
         final java.util.LinkedHashMap<String, String> fields = new java.util.LinkedHashMap<>();
@@ -9624,7 +9638,7 @@ public class MainActivity extends Activity {
         // Render a previously validated detail page immediately. The network
         // refresh below updates ratings, peer counts and other changing fields.
         String cachedHtml = null;
-        TorrentDetails cachedDetails = detailDataCache.get(cacheKey);
+        TorrentDetails cachedDetails = getCachedDetailData(cacheKey);
         if (cachedDetails == null) {
             synchronized (pageCache) { cachedHtml = pageCache.get(cacheKey); }
             if (cachedHtml == null) {
@@ -9641,7 +9655,7 @@ public class MainActivity extends Activity {
                                 && (diskDoc.selectFirst("#main .content") != null
                                 || diskDoc.selectFirst("a[href*=download.php]") != null);
                         if (!valid) return;
-                        detailDataCache.put(cacheKey, parsed);
+                        putCachedDetailData(cacheKey, parsed);
                         synchronized (pageCache) { pageCache.put(cacheKey, diskHtml); }
                         runOnUiThread(() -> {
                             if (href.equals(activeTorrentDetailsHref)
@@ -9667,7 +9681,7 @@ public class MainActivity extends Activity {
                                 && (cachedDoc.selectFirst("#main .content") != null
                                 || cachedDoc.selectFirst("a[href*=download.php]") != null);
                         if (!valid) return;
-                        detailDataCache.put(cacheKey, parsed);
+                        putCachedDetailData(cacheKey, parsed);
                         runOnUiThread(() -> {
                             if (href.equals(activeTorrentDetailsHref)
                                     && activeTorrentDetailsDialog == null) {
@@ -9745,7 +9759,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     synchronized (pageCache) { pageCache.put(cacheKey, html); }
-                    detailDataCache.put(cacheKey, details);
+                    putCachedDetailData(cacheKey, details);
                     t.poster = details.poster;
                     // Do not wait for secondary screenshot/hash requests before
                     // presenting the already parsed release details.
@@ -10155,7 +10169,7 @@ public class MainActivity extends Activity {
                             || doc.selectFirst("a[href*=download.php]") != null);
                     if (!valid) return;
                     synchronized (pageCache) { pageCache.put(key, html); }
-                    detailDataCache.put(key, parsed);
+                    putCachedDetailData(key, parsed);
                     diskCache.put(key, html.getBytes(StandardCharsets.UTF_8));
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()
