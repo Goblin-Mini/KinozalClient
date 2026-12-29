@@ -3221,12 +3221,6 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private static class HomeImageRequest {
-        final String url, referer;
-        boolean started;
-        HomeImageRequest(String url, String referer) { this.url = url; this.referer = referer; }
-    }
-
     private void scheduleVisibleHomePosterLoad() {
         if (list == null) return;
         list.post(() -> {
