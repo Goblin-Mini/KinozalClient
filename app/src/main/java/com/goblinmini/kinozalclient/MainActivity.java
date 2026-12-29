@@ -10138,7 +10138,7 @@ public class MainActivity extends Activity {
                             || doc.selectFirst("a[href*=download.php]") != null);
                     if (!valid) return;
                     synchronized (pageCache) { pageCache.put(key, html); }
-                    putCachedDetailData(key, parsed);
+                    torrentDetailsCache.put(key, parsed);
                     diskCache.put(key, html.getBytes(StandardCharsets.UTF_8));
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()
