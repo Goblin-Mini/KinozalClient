@@ -11356,7 +11356,9 @@ public class MainActivity extends Activity {
                     if (file == null) continue;
                     String filePath = file.optString("path", file.optString("name", ""));
                     String lower = filePath.toLowerCase(java.util.Locale.ROOT);
-                    if (!(lower.matches(".*\\\\.(mkv|mp4|avi|mov|wmv|ts|m4v|mpg|mpeg|webm|flv)$"))) continue;
+                    int dot = lower.lastIndexOf(".");
+                    String extension = dot >= 0 ? lower.substring(dot + 1) : "";
+                    if (!java.util.Arrays.asList("mkv", "mp4", "avi", "mov", "wmv", "ts", "m4v", "mpg", "mpeg", "webm", "flv").contains(extension)) continue;
                     videoFiles.add(file);
                     String label = filePath.replace('\\', '/');
                     int slash = label.lastIndexOf('/');
