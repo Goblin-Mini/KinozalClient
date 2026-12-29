@@ -455,6 +455,11 @@ public class MainActivity extends Activity {
             // later launches follow the user's configured startup section.
             prefs.edit().putBoolean("first_launch_authorization_handled", true).apply();
             firstLaunchAuthorizationPending = true;
+            // Prepare the shared browser transport before showing first-launch
+            // authorization. If the dialog is dismissed without signing in,
+            // the startup catalogue must still use the same WebView transport
+            // as every subsequent launch instead of falling back to native HTTP.
+            restoreBrowserSession(savedBrowserCookies == null ? "" : savedBrowserCookies);
             return;
         }
         // Always keep the authenticated WebView transport available, even when
