@@ -807,6 +807,13 @@ public class MainActivity extends Activity {
         else loadInitialCatalog();
     }
 
+    private static class HomePoster {
+        Torrent torrent;
+        String imageUrl;
+        // Prepared away from the UI thread before the card enters the view tree.
+        List<String> preparedBadges;
+    }
+
     private void loadInitialCatalog() {
         // User navigation is allowed to enter the priority WebView queue while
         // background feeds are loading. Do not park it behind browserFeedLoading.

@@ -10,7 +10,7 @@ import java.util.List;
 final class HomeSection {
     String title;
     String path;
-    final List<HomePoster> items = new ArrayList<>();
+    final List<MainActivity.HomePoster> items = new ArrayList<>();
 
     HomeSection(String title, String path) {
         this.title = title;
