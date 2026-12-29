@@ -807,7 +807,7 @@ public class MainActivity extends Activity {
         else loadInitialCatalog();
     }
 
-    private static class HomePoster {
+    static class HomePoster {
         Torrent torrent;
         String imageUrl;
         // Prepared away from the UI thread before the card enters the view tree.
