@@ -6605,8 +6605,8 @@ public class MainActivity extends Activity {
             return;
         }
         browserHandler.postDelayed(() -> view.evaluateJavascript(
-                "(function(){var h=document.documentElement?document.documentElement.outerHTML:'';"
-                + "var t=(document.title||'')+' '+(document.body?document.body.innerText:'');"
+                "(function(){var h='';var bodyText=(document.body&&document.body.textContent)||'';"
+                + "var t=(document.title||'')+' '+bodyText.slice(0,1200);"
                 + "var l=(location.href||'').toLowerCase();"
                 + "var phrase=/just a moment|one moment|один момент|проверка браузера|проверяем ваш браузер|checking your browser|enable javascript and cookies|attention required|verify you are human|performing security verification/i.test(t);"
                 + "var form=document.querySelector('#challenge-form,.cf-challenge');"
@@ -6623,17 +6623,17 @@ public class MainActivity extends Activity {
                 + "document.querySelectorAll('a[href*=\\\"details.php\\\"]').length,"
                 + "document.querySelectorAll('table.t_peer tr').length-1,"
                 + "document.querySelectorAll('td.nam').length);"
-                + "var catalogText=(document.body?document.body.innerText:'').trim();"
+                + "var catalogText=bodyText.slice(0,3000).trim();"
                 + "var catalogLooksReady=catalogRows>0&&/раздач|скачать|сидов|пиров/i.test(catalogText);"
                 + "var payLink=!!document.querySelector('a[href*=\\\"pay.php\\\"]');"
-                + "var payBody=!!(document.body&&/pay\\.php/i.test(document.body.innerHTML));"
-                + "var patronsBlock=payLink||payBody;"
+                + "var patronsBlock=payLink||/меценаты/i.test(bodyText);"
                 + "var login=!!document.querySelector('form input[type=password]')||(!challengeUrl&&!phrase&&!markers&&/login\\.php|takelogin\\.php/.test(l));"
                 + "var title=(document.title||'').trim();"
                 + "var pageError=/access denied|forbidden|bad gateway|service unavailable|internal server error|ошибка доступа/i.test(title+' '+catalogText.slice(0,500));"
                 + "var realTorrentLinks=[].filter.call(document.querySelectorAll('a[href]'),function(a){return (a.getAttribute('href')||'').indexOf('details.php')>=0;}).length;"
                 + "var kinozalBrowseReady=!c&&!login&&!pageError&&(patronsBlock||(realTorrentLinks>0&&catalogLooksReady));"
                 + "var protectedPageReady=!c&&!login&&!pageError&&ready==='complete';"
+                + "if(kinozalBrowseReady||protectedPageReady){h=document.documentElement?document.documentElement.outerHTML:'';}"
                 + "return JSON.stringify({html:h,url:l,title:title,challenge:c,login:login,clearance:clearance,turnstileToken:token,ready:ready,catalogRows:catalogRows,catalogLooksReady:catalogLooksReady,bodyTextLength:catalogText.length,pageError:pageError,patronsBlock:patronsBlock,kinozalBrowseReady:kinozalBrowseReady,protectedPageReady:protectedPageReady});})()",
                 value -> {
                     if (!isCurrentBrowserResponse(view, requestedUrl)) {
@@ -8681,6 +8681,14 @@ public class MainActivity extends Activity {
                             showMessage("Kinozal не подтвердил выход из аккаунта.");
                         }
                     });
+                    return;
+                }
+                // Cloudflare only needs the live page and its own scripts. Skip the
+                // login-specific DOM scans and input hooks: they add main-thread work
+                // while Turnstile is animating and do not help challenge interaction.
+                if (challengeOnlyWindow) {
+                    AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_CHALLENGE_SKIP_LOGIN_HOOKS",
+                            "reason=challenge_window");
                     return;
                 }
                 // This WebViewClient belongs to the interactive login dialog.
