@@ -75,6 +75,29 @@ final class SeedpipeClient {
         return new org.json.JSONArray(response);
     }
 
+    static JSONObject startPrebuffer(Context context, String infoHash, int fileIndex) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("seconds", "auto");
+        body.put("new_session", true);
+        String url = configuredBaseUrl(context) + "/torrents/" + infoHash
+                + "/files/" + fileIndex + "/prebuffer";
+        return request(url, "POST", configuredToken(context), body);
+    }
+
+    static JSONObject prebufferStatus(Context context, String infoHash,
+                                      int fileIndex, long sessionId) throws Exception {
+        String url = configuredBaseUrl(context) + "/torrents/" + infoHash
+                + "/files/" + fileIndex + "/prebuffer/" + sessionId;
+        return request(url, "GET", configuredToken(context), null);
+    }
+
+    static void stopPrebuffer(Context context, String infoHash,
+                              int fileIndex, long sessionId) throws Exception {
+        String url = configuredBaseUrl(context) + "/torrents/" + infoHash
+                + "/files/" + fileIndex + "/prebuffer/" + sessionId;
+        requestText(url, "DELETE", configuredToken(context), null);
+    }
+
     static String playFile(Context context, String magnet, int fileIndex) throws Exception {
         JSONObject body = new JSONObject();
         body.put("link", magnet);
