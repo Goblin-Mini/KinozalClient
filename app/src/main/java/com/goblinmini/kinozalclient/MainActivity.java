@@ -11586,15 +11586,6 @@ public class MainActivity extends Activity {
     private static final String TORRENT_HANDLER_ACTION_KEY = "torrent_handler_action";
     private static final String TORRENT_HANDLER_REMEMBER_KEY = "torrent_handler_remember";
 
-    private static class TorrentHandlerOption {
-        final android.content.pm.ResolveInfo resolveInfo;
-        final String action;
-        TorrentHandlerOption(android.content.pm.ResolveInfo info, String action) {
-            this.resolveInfo = info;
-            this.action = action;
-        }
-    }
-
     private Uri prepareTorrentForExternalApp(TorrentDetails data, byte[] bytes) throws Exception {
         if (bytes == null || bytes.length < 20 || bytes[0] != 'd') {
             throw new java.io.IOException("Сайт вернул не .torrent-файл. Возможно, сессия истекла или зеркало отклонило запрос.");
