@@ -88,7 +88,14 @@ final class PlaybackPreloadDialog {
         progressParams.topMargin = dp(12);
         root.addView(progressView, progressParams);
 
-        TextView cancel = text("ОТМЕНА", 14, 0xFF9BB7E8, true);\n        cancel.setGravity(Gravity.CENTER);\n        cancel.setPadding(0, dp(12), 0, dp(4));\n        cancel.setFocusable(true);\n        cancel.setOnClickListener(v -> dialog.dismiss());\n        root.addView(cancel, matchWrap());\n\n        dialog.setContentView(root);
+        TextView cancel = text("ОТМЕНА", 14, 0xFF9BB7E8, true);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(0, dp(12), 0, dp(4));
+        cancel.setFocusable(true);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        root.addView(cancel, matchWrap());
+
+        dialog.setContentView(root);
         dialog.setCancelable(false);
         dialog.setOnKeyListener((d, keyCode, event) -> false);
         Window w = dialog.getWindow();
