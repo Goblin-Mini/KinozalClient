@@ -11365,8 +11365,62 @@ public class MainActivity extends Activity {
                     throw new java.io.IOException("Удалённый TorrServer не вернул hash добавленной раздачи.");
                 }
 
+                final AlertDialog[] preloadDialog = new AlertDialog[1];
+                final TextView[] preloadStatus = new TextView[1];
+                final ProgressBar[] preloadProgress = new ProgressBar[1];
+                final java.util.concurrent.atomic.AtomicBoolean preloadCancelled =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                runOnUiThread(() -> {
+                    LinearLayout panel = new LinearLayout(MainActivity.this);
+                    panel.setOrientation(LinearLayout.VERTICAL);
+                    panel.setPadding(dp(20), dp(16), dp(20), dp(12));
+                    panel.setBackgroundColor(BG);
+                    TextView heading = text(data.title == null ? "Загрузка торрента" : data.title,
+                            18, Color.WHITE, true);
+                    panel.addView(heading);
+                    TextView state = text("ПРЕДЗАГРУЗКА · подключение к удалённому TorrServer…",
+                            15, GOLD, true);
+                    LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-1, -2);
+                    stateParams.topMargin = dp(12);
+                    panel.addView(state, stateParams);
+                    ProgressBar bar = new ProgressBar(MainActivity.this, null,
+                            android.R.attr.progressBarStyleHorizontal);
+                    bar.setIndeterminate(true);
+                    LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(-1, dp(5));
+                    barParams.topMargin = dp(14);
+                    panel.addView(bar, barParams);
+                    preloadStatus[0] = state;
+                    preloadProgress[0] = bar;
+                    preloadDialog[0] = new AlertDialog.Builder(MainActivity.this)
+                            .setView(panel)
+                            .setNegativeButton("Отмена", (dialog, which) ->
+                                    preloadCancelled.set(true))
+                            .create();
+                    preloadDialog[0].setCancelable(false);
+                    preloadDialog[0].setOnCancelListener(dialog -> preloadCancelled.set(true));
+                    preloadDialog[0].show();
+                });
+
                 org.json.JSONArray files = torrent.optJSONArray("file_stats");
-                for (int attempt = 0; (files == null || files.length() == 0) && attempt < 60; attempt++) {
+                for (int attempt = 0; (files == null || files.length() == 0)
+                        && attempt < 60 && !preloadCancelled.get(); attempt++) {
+                    final org.json.JSONObject snapshot = torrent;
+                    runOnUiThread(() -> {
+                        if (preloadStatus[0] == null) return;
+                        long speed = snapshot.optLong("download_speed",
+                                snapshot.optLong("speed", 0L));
+                        int peers = snapshot.optInt("peers", snapshot.optInt("peer_count", 0));
+                        int seeds = snapshot.optInt("seeds", snapshot.optInt("seeders", 0));
+                        long size = snapshot.optLong("length", snapshot.optLong("size", 0L));
+                        String speedText = speed >= 1048576L
+                                ? String.format(java.util.Locale.getDefault(), "%.1f МБ/с", speed / 1048576.0)
+                                : String.format(java.util.Locale.getDefault(), "%.1f КБ/с", speed / 1024.0);
+                        String sizeText = size > 0
+                                ? String.format(java.util.Locale.getDefault(), " · Размер %.1f ГБ", size / 1073741824.0)
+                                : "";
+                        preloadStatus[0].setText("ПРЕДЗАГРУЗКА\nПиры " + peers + " · Сиды " + seeds
+                                + " · Скорость " + speedText + sizeText);
+                    });
                     Thread.sleep(1000);
                     org.json.JSONObject getRequest = new org.json.JSONObject();
                     getRequest.put("action", "get");
@@ -11374,9 +11428,21 @@ public class MainActivity extends Activity {
                     torrent = postTorrServerJson(baseUrl, getRequest);
                     files = torrent.optJSONArray("file_stats");
                 }
+                if (preloadCancelled.get()) {
+                    if (preloadDialog[0] != null) runOnUiThread(() -> {
+                        if (preloadDialog[0] != null) preloadDialog[0].dismiss();
+                    });
+                    return;
+                }
                 if (files == null || files.length() == 0) {
+                    if (preloadDialog[0] != null) runOnUiThread(() -> {
+                        if (preloadDialog[0] != null) preloadDialog[0].dismiss();
+                    });
                     throw new java.io.IOException("Удалённый TorrServer не подготовил список файлов за 60 секунд.");
                 }
+                if (preloadDialog[0] != null) runOnUiThread(() -> {
+                    if (preloadDialog[0] != null) preloadDialog[0].dismiss();
+                });
 
                 String torrentName = torrent.optString("name", "");
                 if (torrentName.trim().isEmpty()) {
