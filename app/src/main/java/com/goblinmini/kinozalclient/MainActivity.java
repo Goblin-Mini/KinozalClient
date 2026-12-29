@@ -10840,7 +10840,7 @@ public class MainActivity extends Activity {
             }
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(magnet));
             intent.setPackage("ru.yourok.torrserve");
-            intent.putExtra("poster", posterUrl);
+            intent.putExtra("poster", data.poster == null ? "" : data.poster);
             intent.putExtra("title", data.title == null ? "" : data.title);
             try {
                 startActivity(intent);
