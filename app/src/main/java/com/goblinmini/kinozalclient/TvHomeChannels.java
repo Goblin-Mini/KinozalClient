@@ -70,6 +70,9 @@ final class TvHomeChannels {
             "Кинозал ТВ — Топ зарубежные сериалы",
             "Кинозал ТВ — Топ раздач месяца"
     };
+    // Android TV launcher rows have a finite number of useful slots.
+    // Keep the newest 20 items in local channels and evict older entries.
+    private static final int LOCAL_CHANNEL_PROGRAM_LIMIT = 20;
     private static final String[] FEED_PATHS = {
             "local:favorites",
             "local:recently-viewed",
@@ -381,7 +384,7 @@ final class TvHomeChannels {
             JSONArray result = new JSONArray();
             // recently_viewed is persisted newest-first. Keep that order:
             // the most recently viewed title must be the first launcher card.
-            int limit = Math.min(source.length(), 20);
+            int limit = Math.min(source.length(), LOCAL_CHANNEL_PROGRAM_LIMIT);
             for (int i = 0; i < limit; i++) {
                 JSONObject old = source.optJSONObject(i);
                 if (old == null) continue;
@@ -432,7 +435,7 @@ final class TvHomeChannels {
             JSONArray result = new JSONArray();
             // Favorites are stored oldest-first in insertion order. Publish them
             // newest-first so the most recently added title appears at the left.
-            int start = Math.max(0, source.length() - 20);
+            int start = Math.max(0, source.length() - LOCAL_CHANNEL_PROGRAM_LIMIT);
             for (int i = source.length() - 1; i >= start; i--) {
                 JSONObject old = source.optJSONObject(i);
                 if (old == null) continue;
@@ -517,7 +520,7 @@ final class TvHomeChannels {
         // Avoid publishing duplicates when the provider refused to delete an old row.
         if (deleteFailed) return;
 
-        int limit = Math.min(items.length(), 20);
+        int limit = Math.min(items.length(), LOCAL_CHANNEL_PROGRAM_LIMIT);
         java.util.Set<String> seenTitles = new java.util.HashSet<>();
         java.util.Set<String> seenImages = new java.util.HashSet<>();
         for (int i = 0; i < limit; i++) {
