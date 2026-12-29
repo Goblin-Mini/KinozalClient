@@ -195,6 +195,8 @@ public class MainActivity extends Activity {
     private String pendingKinozalLogoutHost = "";
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
     private boolean browserResponseProcessing = false;
+    // Identifies whether the active WebView navigation belongs to the user or a background feed.
+    private boolean activeBrowserRequestUserPriority = false;
     // Retry transient DNS lookup failures on the same mirror before failing the
     // request. This does not change cookies, user-agent, or mirror selection.
     private int browserDnsRetryCount = 0;
@@ -6945,6 +6947,22 @@ public class MainActivity extends Activity {
                     + ", responseProcessing=" + browserResponseProcessing);
             AuthDiagnostics.log(this, userPriority ? "WEB_REQUEST_QUEUED_PRIORITY" : "WEB_REQUEST_QUEUED",
                     "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
+            // A foreground catalogue action must not wait behind a background feed
+            // request. Yield the shared WebView immediately; the queued foreground
+            // request will be drained by the normal completion path. Cloudflare owns
+            // the WebView exclusively and is deliberately excluded from this path.
+            if (userPriority && !activeBrowserRequestUserPriority
+                    && !cloudflareChallengeInProgress
+                    && !client.getCloudflareChallengeController().isInProgress()
+                    && pendingBrowserCallback != null) {
+                AuthDiagnostics.log(this, "WEB_BACKGROUND_REQUEST_YIELDED",
+                        "activePath=" + activeBrowserRequestUrl + ", foregroundPath=" + path);
+                WebView activeWeb = activityBrowserSession.getWebView();
+                if (activeWeb != null) activeWeb.stopLoading();
+                BrowserPageCallback activeCallback = pendingBrowserCallback;
+                activeCallback.onPage(null,
+                        "Фоновая загрузка остановлена в пользу выбранной категории.");
+            }
             return;
         }
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
@@ -6954,6 +6972,7 @@ public class MainActivity extends Activity {
         activeBrowserRequestUrl = target;
         browserDnsRetryCount = 0;
         browserRequestInFlight = true;
+        activeBrowserRequestUserPriority = userPriority;
         browserResponseProcessing = false;
         // The diagnostic belongs to this request only. Clear the previous
         // request's error before navigation so it cannot trigger a false relogin.
@@ -6983,6 +7002,7 @@ public class MainActivity extends Activity {
                 // session in the same way. Previously only load() did this, so
                 // a long-idle session could leave Home/Collections empty.
                 browserRequestInFlight = false;
+                activeBrowserRequestUserPriority = false;
                 activeBrowserRequestUrl = "";
                 if (loginRedirect && !autoSessionRestoreInProgress
                         && client.getSavedCredentials() != null) {
