@@ -9417,8 +9417,24 @@ public class MainActivity extends Activity {
     }
 
     private void saveRecentlyViewed(Torrent torrent) {
+        saveRecentlyViewed(torrent, null);
+    }
+
+    private void saveRecentlyViewed(Torrent torrent, TorrentDetails details) {
         if (!PlusAccess.hasFeature(this, "viewing_history")) return;
-        if (torrent == null || torrent.href == null || torrent.href.isEmpty()) return;
+        // Use the parsed detail URL as a fallback for home/collection items.
+        if (torrent == null) torrent = new Torrent();
+        if ((torrent.href == null || torrent.href.trim().isEmpty())
+                && details != null) torrent.href = details.sourcePage;
+        if ((torrent.title == null || torrent.title.trim().isEmpty())
+                && details != null) torrent.title = details.title;
+        if ((torrent.poster == null || torrent.poster.trim().isEmpty())
+                && details != null) torrent.poster = details.poster;
+        if (torrent.href == null || torrent.href.trim().isEmpty()) {
+            Log.w("KinozalHistory", "Skip recently viewed: torrent href is empty");
+            return;
+        }
+        torrent.href = torrent.href.trim();
         // Home-feed torrents carry their poster separately from the details parser.
         // Preserve it in history so Continue Watching can build complete TV cards.
         if (torrent.poster == null || torrent.poster.isEmpty()) {
@@ -9454,8 +9470,10 @@ public class MainActivity extends Activity {
                 array.put(o);
             } catch (Exception ignored) { }
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(RECENTLY_VIEWED_KEY, array.toString()).apply();
+        boolean persisted = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(RECENTLY_VIEWED_KEY, array.toString()).commit();
+        Log.i("KinozalHistory", "Saved recently viewed href=" + torrent.href
+                + " count=" + array.length() + " persisted=" + persisted);
         TvHomeChannels.refreshContinue(this);
         scheduleCloudSync();
     }
@@ -10574,7 +10592,7 @@ public class MainActivity extends Activity {
             if (!watch.isEnabled()) return;
             watch.setEnabled(false);
             watch.setText("Подготовка…");
-            saveRecentlyViewed(torrent);
+            saveRecentlyViewed(torrent, data);
             playTorrent(data, watch);
         });
         downloadTorrent.setOnClickListener(v -> {
