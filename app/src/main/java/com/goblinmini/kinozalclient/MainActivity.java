@@ -171,7 +171,7 @@ public class MainActivity extends Activity {
     private final java.util.Map<View, String> plusFeatureControls = new java.util.LinkedHashMap<>();
     private static final String FAVORITES_KEY = "local_favorites";
     private volatile String lastHtml = "";
-    private WebView sessionWebView;
+    private ActivityBrowserSession activityBrowserSession;
     private BrowserSessionManager browserSessions;
     private BrowserPageCallback pendingBrowserCallback;
     private String activeBrowserRequestUrl = "";
@@ -384,6 +384,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         browserSessions = ((KinozalApplication) getApplication()).getBrowserSessionManager();
+        activityBrowserSession = new ActivityBrowserSession(this);
         GOLD = getAccentColor(getSharedPreferences(PREFS, MODE_PRIVATE).getString("accent_color", "gold"));
         fontOffsetSp = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(FONT_SIZE_OFFSET_KEY, 0);
         readTvLaunchIntent(getIntent());
@@ -603,7 +604,7 @@ public class MainActivity extends Activity {
                         client.setProxy(local);
                         dialog.dismiss();
                         showMessage(enabled.isChecked() ? "SOCKS5 включён" : "SOCKS5 отключён");
-                        if (sessionWebView != null) loadInitialCatalog();
+                        if (activityBrowserSession.getWebView() != null) loadInitialCatalog();
                     });
                 } catch (Exception e) {
                     client.setProxy(enabled.isChecked() ? blockedProxy() : Proxy.NO_PROXY);
@@ -714,11 +715,11 @@ public class MainActivity extends Activity {
             cloudflareChallengeInProgress = true;
             cloudflareWindowForChallenge = true;
             pendingCloudflareChallengeUrl = url;
-            if (sessionWebView == null) {
+            if (activityBrowserSession.getWebView() == null) {
                 restoreBrowserSession(client.getSavedBrowserCookies() == null
                         ? "" : client.getSavedBrowserCookies());
             }
-            if (sessionWebView == null) {
+            if (activityBrowserSession.getWebView() == null) {
                 status.setText("Cloudflare заблокировал запрос. Браузерная сессия недоступна.");
                 client.getCloudflareChallengeController().onChallengeDismissed();
                 return;
@@ -734,7 +735,7 @@ public class MainActivity extends Activity {
             if (interruptedUrl != null && !interruptedUrl.isEmpty()) {
                 pendingCloudflareChallengeUrl = interruptedUrl;
             }
-            if (sessionWebView != null) sessionWebView.stopLoading();
+            if (activityBrowserSession.getWebView() != null) activityBrowserSession.getWebView().stopLoading();
             browserRequestInFlight = false;
             browserResponseProcessing = false;
             AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_NATIVE_PAUSE",
@@ -933,10 +934,10 @@ public class MainActivity extends Activity {
         if (collectionsLoadedOnce) return;
         browserFeedLoading = true;
         showPageLoading("Загрузка подборок через WebView…");
-        if (sessionWebView == null) restoreBrowserSession("");
+        if (activityBrowserSession.getWebView() == null) restoreBrowserSession("");
         browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
                 COLLECTION_PATHS, COLLECTION_TITLES, 0, new ArrayList<>(), 0),
-                sessionWebView == null ? 350 : 100);
+                activityBrowserSession.getWebView() == null ? 350 : 100);
     }
 
     private boolean hasAllCollectionFeeds(List<HomeSection> cached) {
@@ -976,12 +977,12 @@ public class MainActivity extends Activity {
             collectionsLoadedOnce = true;
             return;
         }
-        if (sessionWebView == null) restoreBrowserSession("");
+        if (activityBrowserSession.getWebView() == null) restoreBrowserSession("");
         browserFeedLoading = true;
         status.setText("Догружаем недостающие подборки…");
         browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
                 COLLECTION_PATHS, COLLECTION_TITLES, 0, new ArrayList<>(), 0),
-                sessionWebView == null ? 350 : 100);
+                activityBrowserSession.getWebView() == null ? 350 : 100);
     }
 
     private void preloadHomeCache() {
@@ -1073,12 +1074,12 @@ public class MainActivity extends Activity {
 
         // Keep the authenticated browser session as the source of fresh feeds.
         // The local snapshot only improves first paint; it does not replace auth.
-        if (sessionWebView == null) {
+        if (activityBrowserSession.getWebView() == null) {
             restoreBrowserSession("");
         }
         browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
                 HOME_PATHS, HOME_TITLES, 0, new ArrayList<>(), 0),
-                sessionWebView == null ? 350 : 100);
+                activityBrowserSession.getWebView() == null ? 350 : 100);
     }
 
     private java.io.File homeModelFile() {
@@ -1283,7 +1284,7 @@ public class MainActivity extends Activity {
                     status.setText("Показано лент: " + sections.size());
                 } else if (!homeCacheDisplayed) {
                     status.setText("Пробуем резервную загрузку через WebView…");
-                    if (sessionWebView == null) restoreBrowserSession("");
+                    if (activityBrowserSession.getWebView() == null) restoreBrowserSession("");
                     browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
                             homePaths, homeTitles, 0, new ArrayList<>(), 0), 250);
                 }
@@ -1453,7 +1454,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadTvChannelFeedsInBrowser() {
-        if (tvChannelsRefreshInProgress || sessionWebView == null || isFinishing()) return;
+        if (tvChannelsRefreshInProgress || activityBrowserSession.getWebView() == null || isFinishing()) return;
         tvChannelsRefreshInProgress = true;
         List<HomeSection> sections = new ArrayList<>();
         final String generalTopPath = "top.php?c=0&d=0&f=0&j=&k=0&s=0&t=0";
@@ -1602,7 +1603,7 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            WebView web = sessionWebView;
+            WebView web = activityBrowserSession.getWebView();
             if (web == null) {
                 parseHomeFeedFallback(html, title, path, feedIndex, loaded, paths, titles,
                         fetchStarted, parseStarted, callback, "WebView отсутствует");
@@ -1756,7 +1757,7 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.__kinozalParallelResult=null;" + script, ignored -> {
             final Runnable[] poll = new Runnable[1];
             poll[0] = () -> {
-                if (web != sessionWebView || isFinishing()) {
+                if (web != activityBrowserSession.getWebView() || isFinishing()) {
                     callback.accept(null);
                     return;
                 }
@@ -1842,7 +1843,7 @@ public class MainActivity extends Activity {
                         fetchStarted, parseStarted, callback);
                 return;
             }
-            WebView web = sessionWebView;
+            WebView web = activityBrowserSession.getWebView();
             if (web == null) {
                 parseHomeFeedFallback(html, titles[feedIndex], path, feedIndex, loaded, paths, titles,
                         fetchStarted, parseStarted, callback, "WebView отсутствует during fallback");
@@ -2155,13 +2156,13 @@ public class MainActivity extends Activity {
     }
 
     private void logoutFromSidebar() {
-        if (client == null || sessionWebView == null) {
+        if (client == null || activityBrowserSession.getWebView() == null) {
             showMessage("Браузер Kinozal ещё не готов.");
             return;
         }
         if (pendingKinozalLogout) return;
         AuthDiagnostics.log(this, "KINOZAL_LOGOUT_START", "source=sidebar");
-        sessionWebView.evaluateJavascript("(function(){var a=document.querySelector(\"a[href*=\\'logout.php?hash4u=\\']\");return a?a.href:'';})()", value -> {
+        activityBrowserSession.getWebView().evaluateJavascript("(function(){var a=document.querySelector(\"a[href*=\\'logout.php?hash4u=\\']\");return a?a.href:'';})()", value -> {
             String logoutUrl = "";
             try { logoutUrl = new org.json.JSONTokener(value == null ? "\"\\\"" : value).nextValue().toString(); }
             catch (Exception ignored) { }
@@ -2181,7 +2182,7 @@ public class MainActivity extends Activity {
                 pendingKinozalLogout = true;
                 pendingKinozalLogoutHost = target.getHost();
                 if (sidebarLogoutButton != null) sidebarLogoutButton.setEnabled(false);
-                sessionWebView.loadUrl(logoutUrl);
+                activityBrowserSession.getWebView().loadUrl(logoutUrl);
             } catch (Exception e) {
                 showMessage("Не удалось выполнить выход из Kinozal.");
                 AuthDiagnostics.log(this, "KINOZAL_LOGOUT_FAILED", "source=sidebar, reason=invalid_url");
@@ -2524,7 +2525,7 @@ public class MainActivity extends Activity {
                 + ", group=" + group + ", path=" + path + ", title=" + title
                 + ", modelSections=" + ("collections".equals(group)
                     ? collectionsSectionsMemory.size() : homeSectionsMemory.size()));
-        if (sessionWebView == null) {
+        if (activityBrowserSession.getWebView() == null) {
             status.setText("Браузерная сессия ещё не готова. Открой Kinozal и повтори обновление.");
             return;
         }
@@ -2657,7 +2658,7 @@ public class MainActivity extends Activity {
             status.setText("Обновление всех лент уже выполняется.");
             return;
         }
-        if (sessionWebView == null || browserFeedLoading || pendingBrowserCallback != null) {
+        if (activityBrowserSession.getWebView() == null || browserFeedLoading || pendingBrowserCallback != null) {
             status.setText("Сейчас занят браузер Kinozal. Повтори обновление чуть позже.");
             return;
         }
@@ -4645,7 +4646,7 @@ public class MainActivity extends Activity {
                             homeCacheLoadFinished = true;
                             initialHomeFetchPending = false;
                             collectionsLoadedOnce = false;
-                            if (sessionWebView != null) sessionWebView.clearCache(true);
+                            if (activityBrowserSession.getWebView() != null) activityBrowserSession.getWebView().clearCache(true);
                             showMessage("Кэш главной и подборок очищен. Следующее открытие загрузит их заново.");
                         });
                     });
@@ -5923,7 +5924,7 @@ public class MainActivity extends Activity {
             callback.accept(null);
             return;
         }
-        final WebView web = sessionWebView;
+        final WebView web = activityBrowserSession.getWebView();
         if (web == null) {
             lastBrowserError = "Браузерная сессия недоступна. Откройте Настройки → Авторизация.";
             AuthDiagnostics.log(this, "RESTORE_NO_WEBVIEW", "sessionWebView=null");
@@ -6175,19 +6176,19 @@ public class MainActivity extends Activity {
                     "queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
         }
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_STARTED",
-                "transport=" + (sessionWebView != null ? "WebView" : "native-http"));
+                "transport=" + (activityBrowserSession.getWebView() != null ? "WebView" : "native-http"));
         activateBrowseScreen();
         currentPath = path; currentTitle = title; heading.setText(title);
         browsePerfPath = path;
         browsePerfStartedAtMs = android.os.SystemClock.elapsedRealtime();
         Log.i("KinozalPerf", "browse start path=" + path + " transport="
-                + (sessionWebView != null ? "WebView" : "native-http"));
+                + (activityBrowserSession.getWebView() != null ? "WebView" : "native-http"));
 
         // Browse/category pages change frequently. Always request the current
         // page from Kinozal; only Home feeds, posters and torrent details use
         // their dedicated caches.
         showPageLoading("Загрузка каталога…");
-        if (sessionWebView != null) {
+        if (activityBrowserSession.getWebView() != null) {
             fetchCatalogPageWithRecovery(path, postBody, 0, html -> {
                 if (searchRequest) AuthDiagnostics.log(this, "SEARCH_CALLBACK",
                         "success=" + (html != null && !html.isEmpty())
@@ -6301,8 +6302,7 @@ public class MainActivity extends Activity {
         });    }
 
     private void restoreBrowserSession(String cookieHeader) {
-        WebView web = new WebView(this);
-        sessionWebView = web;
+        WebView web = activityBrowserSession.obtain();
         web.setVisibility(View.INVISIBLE);
         String chromeCompatibleUserAgent = browserSessions.configureSessionWebView(web, client);
         AuthDiagnostics.log(this, "WEBVIEW_USER_AGENT_CONFIGURED",
@@ -6470,7 +6470,7 @@ public class MainActivity extends Activity {
                         + ", progress=" + view.getProgress()
                         + ", requestInFlight=" + browserRequestInFlight
                         + ", challenge=" + cloudflareChallengeInProgress);
-                if (pendingKinozalLogout && view == sessionWebView) {
+                if (pendingKinozalLogout && view == activityBrowserSession.getWebView()) {
                     finishSidebarLogout(view);
                     return;
                 }
@@ -6546,9 +6546,9 @@ public class MainActivity extends Activity {
 
     private void waitForCloudflarePage(WebView view, String requestedUrl,
             BrowserPageCallback callback, long startedAt, int attempt) {
-        if (view != sessionWebView || isFinishing() || isDestroyed()) {
+        if (view != activityBrowserSession.getWebView() || isFinishing() || isDestroyed()) {
             AuthDiagnostics.log(this, "CF_POLL_ABORTED",
-                    "attempt=" + attempt + ", sameWebView=" + (view == sessionWebView)
+                    "attempt=" + attempt + ", sameWebView=" + (view == activityBrowserSession.getWebView())
                     + ", finishing=" + isFinishing() + ", destroyed=" + isDestroyed());
             cloudflareChallengeInProgress = false;
             callback.onPage(null, "Проверка Cloudflare прервана: браузерная сессия закрыта.");
@@ -6991,7 +6991,7 @@ public class MainActivity extends Activity {
             callback.accept(null);
             return;
         }
-        WebView web = sessionWebView;
+        WebView web = activityBrowserSession.getWebView();
         if (web == null) {
             lastBrowserError = "Браузерная сессия недоступна.";
             callback.accept(null);
@@ -7780,7 +7780,7 @@ public class MainActivity extends Activity {
         TvHomeChannels.onBrowsableRequestResult(this, requestCode);
 
         if (requestCode == REQUEST_CLOUDFLARE_ACTIVITY) {
-            if (resultCode == RESULT_OK && sessionWebView != null
+            if (resultCode == RESULT_OK && activityBrowserSession.getWebView() != null
                     && !isFinishing() && !isDestroyed()) {
                 // Import only cf_clearance. uid/pass and the active Kinozal login
                 // remain untouched in both browser and native cookie stores.
@@ -7820,8 +7820,8 @@ public class MainActivity extends Activity {
                             // of loading a detached page with no consumer.
                             activeBrowserRequestUrl = retry;
                             browserRequestInFlight = true;
-                            sessionWebView.stopLoading();
-                            sessionWebView.loadUrl(retry);
+                            activityBrowserSession.getWebView().stopLoading();
+                            activityBrowserSession.getWebView().loadUrl(retry);
                             AuthDiagnostics.log(MainActivity.this, "CF_REQUEST_RESUMED",
                                     "callbackPreserved=true, url=" + safeWebViewLogUrl(retry)
                                     + ", queuedRequests=" + browserRequestQueue.size());
@@ -8479,7 +8479,7 @@ public class MainActivity extends Activity {
         if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
             // An already-open login dialog must stay on screen; its WebView is the
             // browser surface that will complete the challenge.
-            if (sessionWebView != null) sessionWebView.loadUrl(pendingCloudflareChallengeUrl);
+            if (activityBrowserSession.getWebView() != null) activityBrowserSession.getWebView().loadUrl(pendingCloudflareChallengeUrl);
             return;
         }
         openCloudflareWindow();
@@ -8503,7 +8503,7 @@ public class MainActivity extends Activity {
                 + ", challengeWindow=" + cloudflareWindowForChallenge
                 + ", dialogExists=" + (cloudflareDialog != null)
                 + ", dialogShowing=" + (cloudflareDialog != null && cloudflareDialog.isShowing())
-                + ", url=" + (sessionWebView == null ? "null" : sessionWebView.getUrl()));
+                + ", url=" + (activityBrowserSession.getWebView() == null ? "null" : activityBrowserSession.getWebView().getUrl()));
         if (cloudflareDialog != null && cloudflareDialog.isShowing()) {
             AuthDiagnostics.log(this, "CF_OPEN_WINDOW_IGNORED", "reason=already_showing");
             return;
@@ -8523,7 +8523,7 @@ public class MainActivity extends Activity {
                     "queuedRequests=" + browserRequestQueue.size()
                     + ", requestInFlight=" + browserRequestInFlight);
             browserRequestQueue.clear();
-            if (sessionWebView != null) sessionWebView.stopLoading();
+            if (activityBrowserSession.getWebView() != null) activityBrowserSession.getWebView().stopLoading();
             BrowserPageCallback interrupted = pendingBrowserCallback;
             if (interrupted != null) {
                 interrupted.onPage(null, "Загрузка каталога прервана для открытия авторизации.");
@@ -8562,11 +8562,8 @@ public class MainActivity extends Activity {
         panel.setMinimumHeight((int)(getResources().getDisplayMetrics().heightPixels * 0.72f));
         panel.setPadding(dp(8), dp(4), dp(8), dp(4));
 
-        WebView existingWeb = sessionWebView;
-        if (existingWeb == null) {
-            existingWeb = new WebView(this);
-            sessionWebView = existingWeb;
-        } else if (existingWeb.getParent() instanceof ViewGroup) {
+        WebView existingWeb = activityBrowserSession.obtain();
+        if (existingWeb.getParent() instanceof ViewGroup) {
             ((ViewGroup) existingWeb.getParent()).removeView(existingWeb);
         }
         final WebView web = existingWeb;
@@ -9796,7 +9793,7 @@ public class MainActivity extends Activity {
         // refresh here can stall the whole app on slower Android TV devices.
         if (hasCachedDetails) return;
 
-        if (sessionWebView != null) {
+        if (activityBrowserSession.getWebView() != null) {
             // A single authenticated WebView request avoids the known HTTP 403
             // attempt followed by a second browser navigation.
             // Opening a torrent is an explicit user action: place its detail request
@@ -9997,7 +9994,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> callback.accept(details));
             }
         };
-        if (sessionWebView != null) {
+        if (activityBrowserSession.getWebView() != null) {
             fetchBrowserPage(endpoint, null, onHtml);
         } else {
             executeSafely(io, () -> {
@@ -10057,7 +10054,7 @@ public class MainActivity extends Activity {
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) callback.accept(details);
             else runOnUiThread(() -> callback.accept(details));
         };
-        if (sessionWebView != null) fetchBrowserPage(endpoint, null, onHtml);
+        if (activityBrowserSession.getWebView() != null) fetchBrowserPage(endpoint, null, onHtml);
         else executeSafely(io, () -> {
             try { onHtml.accept(client.fetch(endpoint)); }
             catch (Exception e) { Log.w("KinozalSimilar", "Load failed", e);
@@ -10117,7 +10114,7 @@ public class MainActivity extends Activity {
             }
         };
 
-        if (sessionWebView != null) {
+        if (activityBrowserSession.getWebView() != null) {
             fetchBrowserPage(endpoint, null, onHtml);
         } else {
             executeSafely(io, () -> {
@@ -10160,7 +10157,7 @@ public class MainActivity extends Activity {
 
     private void prefetchTorrentDetails(Torrent torrent) {
         if (torrent == null || torrent.href == null || torrent.href.trim().isEmpty()
-                || sessionWebView == null || !pendingDetailPrefetchHref.isEmpty()
+                || activityBrowserSession.getWebView() == null || !pendingDetailPrefetchHref.isEmpty()
                 || pendingBrowserCallback != null) return;
         final String href = torrent.href;
         final String key = "details|" + client.getMirror() + "|" + href;
@@ -10737,7 +10734,7 @@ public class MainActivity extends Activity {
 
     private void requestInfoHash(TorrentDetails data,
             java.util.function.Consumer<String> callback) {
-        if (sessionWebView == null) {
+        if (activityBrowserSession.getWebView() == null) {
             if (callback != null) callback.accept(null);
             return;
         }
@@ -11472,7 +11469,7 @@ public class MainActivity extends Activity {
         // Fast path: use the authenticated native HTTP client directly.
         // This avoids reloading the details page and converting the torrent
         // through WebView -> Blob -> Base64 on every download.
-        WebView web = sessionWebView;
+        WebView web = activityBrowserSession.getWebView();
         executeSafely(io, () -> {
             try {
                 String browserCookies = browserSessions.cookies().getCookie(data.torrentLink);
@@ -11897,7 +11894,7 @@ public class MainActivity extends Activity {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putLong(AUTH_PAUSE_ELAPSED_KEY, pausedAt).commit();
         AuthDiagnostics.log(this, "APP_PAUSE", "elapsedRealtimeMs=" + pausedAt
-                + ", webViewAvailable=" + (sessionWebView != null)
+                + ", webViewAvailable=" + (activityBrowserSession.getWebView() != null)
                 + ", restoreInProgress=" + autoSessionRestoreInProgress);
         super.onPause();
     }
@@ -11914,7 +11911,7 @@ public class MainActivity extends Activity {
         String cookieSnapshot = cookieManager.getCookie(client == null ? "" : client.getMirror());
         AuthDiagnostics.log(this, "APP_RESUME", "backgroundDurationKnown=" + durationKnown
                 + ", backgroundDurationMs=" + (durationKnown ? awayMs : "unknown")
-                + ", webViewAvailable=" + (sessionWebView != null)
+                + ", webViewAvailable=" + (activityBrowserSession.getWebView() != null)
                 + ", cookiesPresent=" + (cookieSnapshot != null && !cookieSnapshot.trim().isEmpty())
                 + ", cookieCount=" + (cookieSnapshot == null || cookieSnapshot.trim().isEmpty()
                     ? 0 : cookieSnapshot.split(";").length)
@@ -11932,7 +11929,7 @@ public class MainActivity extends Activity {
     }
 
     private void validateSessionAfterResume() {
-        if (isFinishing() || isDestroyed() || !startupCatalogReady || sessionWebView == null) {
+        if (isFinishing() || isDestroyed() || !startupCatalogReady || activityBrowserSession.getWebView() == null) {
             AuthDiagnostics.log(this, "SESSION_VALIDATION_SKIPPED",
                     "reason=browser_not_ready");
             return;
@@ -12042,26 +12039,9 @@ public class MainActivity extends Activity {
         super.onStop();
     }
 
-    /** Release the Activity-owned WebView without touching the process-wide cookies. */
+    /** Release the Activity-scoped browser component without clearing shared cookies. */
     private void releaseSessionWebView() {
-        WebView web = sessionWebView;
-        sessionWebView = null;
-        if (web == null) return;
-
-        try { web.stopLoading(); } catch (Exception ignored) { }
-        try {
-            web.setWebChromeClient(null);
-            web.setWebViewClient(null);
-        } catch (Exception ignored) { }
-        try {
-            if (web.getParent() instanceof ViewGroup) {
-                ((ViewGroup) web.getParent()).removeView(web);
-            }
-        } catch (Exception ignored) { }
-        try {
-            web.removeAllViews();
-            web.destroy();
-        } catch (Exception ignored) { }
+        if (activityBrowserSession != null) activityBrowserSession.release();
     }
 
     @Override protected void onDestroy() {
