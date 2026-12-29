@@ -4161,26 +4161,9 @@ public class MainActivity extends Activity {
 
         addSettingsAction(right, "Цвет акцента", () -> showAccentPicker());
 
-        // Both torrent backends live in one collapsible settings group.
-        LinearLayout torrentEngineGroup = new LinearLayout(this);
-        torrentEngineGroup.setOrientation(LinearLayout.VERTICAL);
-        torrentEngineGroup.setPadding(dp(10), dp(2), 0, dp(4));
-        torrentEngineGroup.setVisibility(View.GONE);
-        Button torrentEngineButton = addSettingsAction(right, "Торрент движок  ▸", () -> { });
-        torrentEngineButton.setOnClickListener(v -> {
-            boolean expand = torrentEngineGroup.getVisibility() != View.VISIBLE;
-            torrentEngineGroup.setVisibility(expand ? View.VISIBLE : View.GONE);
-            torrentEngineButton.setText(expand ? "Торрент движок  ▾" : "Торрент движок  ▸");
-            if (expand && torrentEngineGroup.getChildCount() > 0) {
-                torrentEngineGroup.getChildAt(0).requestFocus();
-            }
-        });
-        right.addView(torrentEngineGroup, new LinearLayout.LayoutParams(-1, -2));
-        Button torrServeAction = addSettingsAction(torrentEngineGroup,
-                "TorrServe", this::showTorrServeSettings);
-        Button seedpipeAction = addSettingsAction(torrentEngineGroup,
-                "Seedpipe", this::showSeedpipeSettings);
-        registerPlusFeatureControl(seedpipeAction, "seedpipe_streaming");
+        // Open the torrent backends in a dedicated dialog, matching the other
+        // settings sub-windows instead of expanding controls in the main page.
+        addSettingsAction(right, "Торрент движок", this::showTorrentEngineSettings);
 
         Button backupAction = addSettingsAction(right, "Резервная копия", () -> {
             if (!requirePlusFeature("backup")) return;
@@ -10914,6 +10897,45 @@ public class MainActivity extends Activity {
     }
 
 
+
+    private void showTorrentEngineSettings() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(12), dp(18), dp(10));
+        panel.setBackgroundColor(BG);
+
+        Button torrServe = settingsPillButton("TorrServe");
+        Button seedpipe = settingsPillButton("Seedpipe");
+        LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(-1, dp(50));
+        itemParams.bottomMargin = dp(8);
+        panel.addView(torrServe, itemParams);
+        panel.addView(seedpipe, new LinearLayout.LayoutParams(-1, dp(50)));
+
+        boolean seedpipeAvailable = PlusAccess.hasFeature(this, "seedpipe_streaming");
+        seedpipe.setAlpha(seedpipeAvailable ? 1.0f : 0.42f);
+        seedpipe.setText(seedpipeAvailable ? "Seedpipe" : "Seedpipe — доступно в Plus");
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Торрент движок")
+                .setView(panel)
+                .setNegativeButton("Закрыть", null)
+                .create();
+        torrServe.setOnClickListener(v -> {
+            dialog.dismiss();
+            showTorrServeSettings();
+        });
+        seedpipe.setOnClickListener(v -> {
+            if (!requirePlusFeature("seedpipe_streaming")) return;
+            dialog.dismiss();
+            showSeedpipeSettings();
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(Math.min(dp(680),
+                    getResources().getDisplayMetrics().widthPixels - dp(48)), -2);
+        }
+    }
 
     private void showSeedpipeSettings() {
         if (!requirePlusFeature("seedpipe_streaming")) return;
