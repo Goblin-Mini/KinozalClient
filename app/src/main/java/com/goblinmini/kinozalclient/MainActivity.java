@@ -198,7 +198,7 @@ public class MainActivity extends Activity {
     // Retry transient DNS lookup failures on the same mirror before failing the
     // request. This does not change cookies, user-agent, or mirror selection.
     private int browserDnsRetryCount = 0;
-    private final List<Runnable> browserRequestQueue = new ArrayList<>();
+    private final BrowserRequestQueue browserRequestQueue = new BrowserRequestQueue();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable browserRequestTimeout;
     // Independent watchdog: the main-looper Handler can be delayed by a stalled WebView renderer.
@@ -7017,8 +7017,8 @@ public class MainActivity extends Activity {
                 return;
             }
             Runnable queuedRequest = () -> fetchBrowserPage(path, postBody, callback, userPriority);
-            if (userPriority) browserRequestQueue.add(0, queuedRequest);
-            else browserRequestQueue.add(queuedRequest);
+            if (userPriority) browserRequestQueue.addFirst(queuedRequest);
+            else browserRequestQueue.addLast(queuedRequest);
             if (path != null && path.contains("browse.php?s=")) AuthDiagnostics.log(this,
                     "SEARCH_QUEUED", "priority=" + userPriority + ", queue=" + browserRequestQueue.size()
                     + ", activePath=" + activeBrowserRequestUrl
@@ -7184,7 +7184,7 @@ public class MainActivity extends Activity {
                     + ", inFlight=" + browserRequestInFlight + ", sessionRestore=" + autoSessionRestoreInProgress);
             return;
         }
-        Runnable next = browserRequestQueue.remove(0);
+        Runnable next = browserRequestQueue.pollFirst();
         browserHandler.post(next);
     }
 
