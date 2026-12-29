@@ -10899,41 +10899,208 @@ public class MainActivity extends Activity {
 
 
     private void showTorrentEngineSettings() {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean seedpipeAvailable = PlusAccess.hasFeature(this, "seedpipe_streaming");
+
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(18), dp(12), dp(18), dp(10));
         panel.setBackgroundColor(BG);
 
-        Button torrServe = settingsPillButton("TorrServe");
-        Button seedpipe = settingsPillButton("Seedpipe");
-        LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(-1, dp(50));
-        itemParams.bottomMargin = dp(8);
-        panel.addView(torrServe, itemParams);
-        panel.addView(seedpipe, new LinearLayout.LayoutParams(-1, dp(50)));
+        TextView torrTitle = text("TorrServe", 16, GOLD, true);
+        panel.addView(torrTitle);
+        torrServeAddressField = new EditText(this);
+        torrServeAddressField.setSingleLine(true);
+        torrServeAddressField.setText(prefs.getString("torrserve_url", "http://localhost:8090"));
+        torrServeAddressField.setHint("http://адрес:8090");
+        styleSettingsEdit(torrServeAddressField);
+        LinearLayout.LayoutParams fieldParams = new LinearLayout.LayoutParams(-1, dp(46));
+        fieldParams.topMargin = dp(6);
+        panel.addView(torrServeAddressField, fieldParams);
 
-        boolean seedpipeAvailable = PlusAccess.hasFeature(this, "seedpipe_streaming");
-        seedpipe.setAlpha(seedpipeAvailable ? 1.0f : 0.42f);
-        seedpipe.setText(seedpipeAvailable ? "Seedpipe" : "Seedpipe — доступно в Plus");
+        LinearLayout torrActions = new LinearLayout(this);
+        torrActions.setOrientation(LinearLayout.HORIZONTAL);
+        Button torrSave = settingsPillButton("Сохранить");
+        Button torrTest = settingsPillButton("Проверить соединение");
+        Button torrClear = settingsPillButton("Очистить");
+        torrActions.addView(torrSave, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        LinearLayout.LayoutParams testParams = new LinearLayout.LayoutParams(0, dp(44), 1.35f);
+        testParams.leftMargin = dp(8);
+        torrActions.addView(torrTest, testParams);
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(44), 0.85f);
+        clearParams.leftMargin = dp(8);
+        torrActions.addView(torrClear, clearParams);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
+        actionsParams.topMargin = dp(8);
+        panel.addView(torrActions, actionsParams);
 
+        View separator = new View(this);
+        separator.setBackgroundColor(0xFF394044);
+        LinearLayout.LayoutParams separatorParams = new LinearLayout.LayoutParams(-1, dp(1));
+        separatorParams.topMargin = dp(16);
+        separatorParams.bottomMargin = dp(12);
+        panel.addView(separator, separatorParams);
+
+        TextView seedTitle = text("Seedpipe", 16, GOLD, true);
+        panel.addView(seedTitle);
+        CheckBox prefer = new CheckBox(this);
+        prefer.setText("Предпочитать Seedpipe вместо TorrServe");
+        prefer.setTextColor(Color.WHITE);
+        prefer.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        prefer.setChecked(prefs.getBoolean("seedpipe_preferred", false));
+        panel.addView(prefer);
+
+        TextView urlLabel = text("Адрес Seedpipe (локальный или удалённый)", 13, Color.LTGRAY, false);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-1, -2);
+        labelParams.topMargin = dp(8);
+        panel.addView(urlLabel, labelParams);
+        EditText seedUrl = new EditText(this);
+        seedUrl.setSingleLine(true);
+        seedUrl.setHint("http://127.0.0.1:7373");
+        seedUrl.setText(prefs.getString("seedpipe_url", "http://127.0.0.1:7373"));
+        seedUrl.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        styleSettingsEdit(seedUrl);
+        panel.addView(seedUrl, new LinearLayout.LayoutParams(-1, dp(46)));
+
+        TextView connectionState = text(
+                prefs.getString("seedpipe_token", "").isEmpty()
+                        ? "Seedpipe не подключён" : "Seedpipe подключён",
+                13, Color.LTGRAY, false);
+        LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-1, -2);
+        stateParams.topMargin = dp(7);
+        panel.addView(connectionState, stateParams);
+        Button connect = settingsPillButton("Подключить Seedpipe");
+        LinearLayout.LayoutParams connectParams = new LinearLayout.LayoutParams(-1, dp(44));
+        connectParams.topMargin = dp(8);
+        panel.addView(connect, connectParams);
+
+        // Without Plus the Seedpipe section remains visible but entirely read-only.
+        prefer.setEnabled(seedpipeAvailable);
+        seedUrl.setEnabled(seedpipeAvailable);
+        connect.setEnabled(seedpipeAvailable);
+        connectionState.setAlpha(seedpipeAvailable ? 1f : 0.42f);
+        prefer.setAlpha(seedpipeAvailable ? 1f : 0.42f);
+        seedUrl.setAlpha(seedpipeAvailable ? 1f : 0.42f);
+        connect.setAlpha(seedpipeAvailable ? 1f : 0.42f);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.addView(panel, new ScrollView.LayoutParams(-1, -2));
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Торрент движок")
-                .setView(panel)
-                .setNegativeButton("Закрыть", null)
+                .setView(scroll)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Сохранить", null)
                 .create();
-        torrServe.setOnClickListener(v -> {
-            dialog.dismiss();
-            showTorrServeSettings();
+
+        torrClear.setOnClickListener(v -> torrServeAddressField.setText(""));
+        torrSave.setOnClickListener(v -> {
+            String value = torrServeAddressField.getText().toString().trim().replaceAll("/+$", "");
+            if (!value.isEmpty() && !validJackettBase(value)) {
+                showMessage("Укажите адрес с http:// или https://");
+                return;
+            }
+            prefs.edit().putString("torrserve_url", value).apply();
+            showMessage("Адрес TorrServe сохранён");
         });
-        seedpipe.setOnClickListener(v -> {
+        torrTest.setOnClickListener(v -> checkTorrServeConnection());
+        connect.setOnClickListener(v -> {
             if (!requirePlusFeature("seedpipe_streaming")) return;
-            dialog.dismiss();
-            showSeedpipeSettings();
+            String address = seedUrl.getText().toString().trim().replaceAll("/+$", "");
+            if (!(address.startsWith("http://") || address.startsWith("https://"))) {
+                showMessage("Укажите полный адрес Seedpipe, начиная с http:// или https://");
+                return;
+            }
+            prefs.edit().putString("seedpipe_url", address)
+                    .putBoolean("seedpipe_preferred", prefer.isChecked()).apply();
+            connect.setEnabled(false);
+            connectionState.setText("Подключаемся к Seedpipe…");
+            executeSafely(io, () -> {
+                try {
+                    try {
+                        org.json.JSONObject status = SeedpipeClient.status(this);
+                        String version = status.optString("version", "соединение установлено");
+                        runOnUiThread(() -> {
+                            connectionState.setText("Seedpipe подключён · " + version);
+                            connect.setEnabled(true);
+                            showMessage("Seedpipe уже доступен");
+                        });
+                        return;
+                    } catch (Exception statusError) {
+                        String message = safe(statusError.getMessage());
+                        if (!message.contains("HTTP 401")
+                                && !message.contains("authentication-required")
+                                && !message.contains("HTTP 403")) throw statusError;
+                    }
+                    org.json.JSONObject request = SeedpipeClient.askForAccess(this);
+                    String accessSecret = request.optString("secret", "");
+                    String code = request.optString("code", "");
+                    if (accessSecret.isEmpty() || code.isEmpty())
+                        throw new java.io.IOException("Seedpipe вернул неполные данные запроса доступа.");
+                    runOnUiThread(() -> openSeedpipeApproval(code));
+                    String grantedToken = "";
+                    for (int attempt = 0; attempt < 150; attempt++) {
+                        org.json.JSONObject claim = SeedpipeClient.claimAccess(this, accessSecret);
+                        String state = claim.optString("status", "");
+                        if ("allowed".equals(state)) {
+                            grantedToken = claim.optString("token", "");
+                            break;
+                        }
+                        if ("denied".equals(state))
+                            throw new java.io.IOException("Запрос доступа отклонён в Seedpipe.");
+                        Thread.sleep(2000L);
+                    }
+                    if (grantedToken.isEmpty())
+                        throw new java.io.IOException("Истекло ожидание подтверждения доступа в Seedpipe.");
+                    prefs.edit().putString("seedpipe_token", grantedToken).apply();
+                    org.json.JSONObject status = SeedpipeClient.status(this);
+                    String version = status.optString("version", "соединение установлено");
+                    runOnUiThread(() -> {
+                        connectionState.setText("Seedpipe подключён · " + version);
+                        connect.setEnabled(true);
+                        showMessage("Доступ к Seedpipe получен");
+                    });
+                } catch (Exception e) {
+                    String error = safe(e.getMessage());
+                    runOnUiThread(() -> {
+                        connectionState.setText("Не подключён: " + error);
+                        connect.setEnabled(true);
+                        showMessage("Не удалось подключить Seedpipe: " + error);
+                    });
+                }
+            });
+        });
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String torr = torrServeAddressField.getText().toString().trim().replaceAll("/+$", "");
+                if (!torr.isEmpty() && !validJackettBase(torr)) {
+                    showMessage("Укажите адрес TorrServe с http:// или https://");
+                    return;
+                }
+                if (seedpipeAvailable) {
+                    String seed = seedUrl.getText().toString().trim().replaceAll("/+$", "");
+                    if (!(seed.startsWith("http://") || seed.startsWith("https://"))) {
+                        showMessage("Укажите полный адрес Seedpipe, начиная с http:// или https://");
+                        return;
+                    }
+                    prefs.edit().putString("seedpipe_url", seed)
+                            .putBoolean("seedpipe_preferred", prefer.isChecked()).apply();
+                }
+                prefs.edit().putString("torrserve_url", torr).apply();
+                dialog.dismiss();
+                showMessage("Настройки торрент-движка сохранены");
+            });
         });
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
-            dialog.getWindow().setLayout(Math.min(dp(680),
-                    getResources().getDisplayMetrics().widthPixels - dp(48)), -2);
+            dialog.getWindow().setLayout(Math.min(dp(760),
+                    getResources().getDisplayMetrics().widthPixels - dp(40)),
+                    Math.min(getResources().getDisplayMetrics().heightPixels - dp(100), dp(650)));
         }
     }
 
