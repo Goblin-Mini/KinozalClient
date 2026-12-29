@@ -39,11 +39,19 @@ final class BrowserFeedFetcher {
 
     private BrowserFeedFetcher() { }
 
-    // ProxyController is process-wide. Serialize feed WebViews so one worker cannot clear
-    // another worker's override while its page is still loading.
-    static synchronized Result fetch(Context context, String url, String userAgent, Integer localProxyPort,
+    // ProxyController is process-wide, so only proxy-enabled fetches need a shared
+    // critical section. Without an app proxy, independent feed WebViews can navigate
+    // concurrently instead of being serialized behind one slow feed.
+    private static final Object PROXY_OVERRIDE_LOCK = new Object();
+
+    static Result fetch(Context context, String url, String userAgent, Integer localProxyPort,
             long timeoutMs) throws Exception {
-        return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs);
+        if (localProxyPort == null) {
+            return fetchInternal(context, url, userAgent, null, timeoutMs);
+        }
+        synchronized (PROXY_OVERRIDE_LOCK) {
+            return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs);
+        }
     }
 
     private static Result fetchInternal(Context context, String url, String userAgent,
