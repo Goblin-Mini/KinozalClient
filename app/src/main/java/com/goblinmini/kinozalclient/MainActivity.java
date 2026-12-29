@@ -340,19 +340,6 @@ public class MainActivity extends Activity {
     private final TorrentDetailsCache torrentDetailsCache = new TorrentDetailsCache();
 
 
-    private static String normalizeReleaseType(String value) {
-        return "r1".equals(value) || "r2".equals(value) ? value : "r0";
-    }
-
-    private int releaseTypeColor(String value) {
-        String type = normalizeReleaseType(value);
-        // Muted catalogue accents: distinguish release types without neon-bright titles.
-        if ("r1".equals(type)) return Color.rgb(197, 168, 90); // muted gold
-        if ("r2".equals(type)) return Color.rgb(120, 153, 157); // muted teal
-        return Color.rgb(211, 215, 218); // soft white
-    }
-
-
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -7292,7 +7279,7 @@ public class MainActivity extends Activity {
                     Torrent torrent = new Torrent();
                     torrent.title = item.optString("title", "").trim();
                     torrent.href = item.optString("href", "").trim();
-                    torrent.releaseType = normalizeReleaseType(item.optString("releaseType", "r0"));
+                    torrent.releaseType = ReleaseTypeStyle.normalizeReleaseType(item.optString("releaseType", "r0"));
                     if (torrent.title.length() < 3 || torrent.href.isEmpty()) continue;
                     torrent.size = item.optString("size", "—");
                     torrent.seeds = item.optString("seeds", "—");
@@ -7392,7 +7379,7 @@ public class MainActivity extends Activity {
                 Torrent torrent = new Torrent();
                 torrent.title = name;
                 torrent.href = href;
-                torrent.releaseType = normalizeReleaseType(anchor.className());
+                torrent.releaseType = ReleaseTypeStyle.normalizeReleaseType(anchor.className());
                 torrent.size = cells.size() > offset + 2 ? cells.get(offset + 2).text().trim() : "—";
                 torrent.seeds = cells.size() > offset + 3 ? cells.get(offset + 3).text().trim() : "—";
                 torrent.leeches = cells.size() > offset + 4 ? cells.get(offset + 4).text().trim() : "—";
@@ -7567,7 +7554,7 @@ public class MainActivity extends Activity {
             card.setPadding(dp(14), dp(8), dp(14), dp(8));
             card.setBackground(shape(PANEL, 0));
             LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dp(66), 1f);
-            TextView name = text(t.title, 16, releaseTypeColor(t.releaseType), true); name.setMaxLines(2);
+            TextView name = text(t.title, 16, ReleaseTypeStyle.color(t.releaseType), true); name.setMaxLines(2);
             card.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
             TextView size = text(displayTorrentValue(t.size), 13, GOLD, false);
             size.setGravity(Gravity.CENTER);
@@ -9319,7 +9306,7 @@ public class MainActivity extends Activity {
                 t.leeches = o.optString("leeches", "—");
                 t.uploaded = o.optString("uploaded", "—");
                 t.poster = o.optString("poster", "");
-                t.releaseType = normalizeReleaseType(o.optString("releaseType", "r0"));
+                t.releaseType = ReleaseTypeStyle.normalizeReleaseType(o.optString("releaseType", "r0"));
                 if (!t.href.isEmpty()) result.put(t.href, t);
             }
         } catch (Exception ignored) { }
@@ -9333,7 +9320,7 @@ public class MainActivity extends Activity {
             org.json.JSONObject o = new org.json.JSONObject();
             try {
                 o.put("title", t.title); o.put("href", t.href); o.put("size", t.size);
-                o.put("seeds", t.seeds); o.put("leeches", t.leeches); o.put("uploaded", t.uploaded); o.put("poster", t.poster == null ? "" : t.poster); o.put("releaseType", normalizeReleaseType(t.releaseType));
+                o.put("seeds", t.seeds); o.put("leeches", t.leeches); o.put("uploaded", t.uploaded); o.put("poster", t.poster == null ? "" : t.poster); o.put("releaseType", ReleaseTypeStyle.normalizeReleaseType(t.releaseType));
                 array.put(o);
             } catch (Exception ignored) { }
         }
@@ -10204,8 +10191,8 @@ public class MainActivity extends Activity {
         actionRow.addView(favorite, new LinearLayout.LayoutParams(dp(48), dp(48)));
         posterColumn.addView(actionRow);
 
-        String releaseType = normalizeReleaseType(torrent == null ? "r0" : torrent.releaseType);
-        int releaseButtonColor = releaseTypeColor(releaseType);
+        String releaseType = ReleaseTypeStyle.normalizeReleaseType(torrent == null ? "r0" : torrent.releaseType);
+        int releaseButtonColor = ReleaseTypeStyle.color(releaseType);
         Button downloadTorrent = button("↓  Скачать торрент");
         downloadTorrent.setTextSize(fontSize(14));
         // Keep the original dark button appearance; use the release type only
@@ -10448,7 +10435,7 @@ public class MainActivity extends Activity {
                             previousSimilarRow.setNextFocusDownId(row.getId());
                             row.setNextFocusUpId(previousSimilarRow.getId());
                         }
-                        TextView name = text(related.title, 14, releaseTypeColor(related.releaseType), true);
+                        TextView name = text(related.title, 14, ReleaseTypeStyle.color(related.releaseType), true);
                         name.setMaxLines(2); row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
                         TextView meta = text(related.size + "  ↑" + related.seeds + "  ↓" + related.leeches, 11, Color.LTGRAY, false);
                         meta.setGravity(Gravity.CENTER); row.addView(meta, new LinearLayout.LayoutParams(dp(150), -2));
