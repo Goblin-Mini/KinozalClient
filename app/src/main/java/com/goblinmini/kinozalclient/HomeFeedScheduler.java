@@ -170,7 +170,7 @@ public final class HomeFeedScheduler {
         for (int i = 0; i < paths.length; i++) {
             if (cached.contains(paths[i])) continue;
             enqueue(context, group, i, paths[i], titles[i], 0L,
-                    ExistingWorkPolicy.KEEP, false, paths.length);
+                    ExistingWorkPolicy.REPLACE, false, paths.length);
             queued++;
         }
         FeedDiagnostics.log(context, group, "MISSING_FEEDS_ENQUEUED",
