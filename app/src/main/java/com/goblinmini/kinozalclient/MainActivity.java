@@ -172,6 +172,7 @@ public class MainActivity extends Activity {
     private static final String FAVORITES_KEY = "local_favorites";
     private volatile String lastHtml = "";
     private WebView sessionWebView;
+    private BrowserSessionManager browserSessions;
     private BrowserPageCallback pendingBrowserCallback;
     private String activeBrowserRequestUrl = "";
     private boolean browserRequestInFlight = false;
@@ -382,6 +383,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        browserSessions = ((KinozalApplication) getApplication()).getBrowserSessionManager();
         GOLD = getAccentColor(getSharedPreferences(PREFS, MODE_PRIVATE).getString("accent_color", "gold"));
         fontOffsetSp = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(FONT_SIZE_OFFSET_KEY, 0);
         readTvLaunchIntent(getIntent());
@@ -704,7 +706,7 @@ public class MainActivity extends Activity {
                 cloudflareClearanceReloadIssued = false;
                 cloudflareClearanceCookieAtChallengeStart =
                         getCloudflareClearanceCookieValue(
-                                CookieManager.getInstance().getCookie(client.getMirror()));
+                                browserSessions.cookies().getCookie(client.getMirror()));
                 AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
                         "source=native_http, cookiePresent="
                         + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
@@ -2198,7 +2200,7 @@ public class MainActivity extends Activity {
                 return;
             }
             pendingKinozalLogout = false;
-            String browserCookies = CookieManager.getInstance().getCookie(client.getMirror() + "/");
+            String browserCookies = browserSessions.cookies().getCookie(client.getMirror() + "/");
             try {
                 client.clearAccountSessionPreserveCloudflareClearance(browserCookies);
                 updateSidebarLoginStatus(false);
@@ -6024,7 +6026,7 @@ public class MainActivity extends Activity {
                 }
                 if (result.contains("AUTHENTICATED")) {
                     AuthDiagnostics.log(MainActivity.this, "LOGIN_PAGE_VERIFIED", "my.php contains authenticated logout link");
-                    CookieManager manager = CookieManager.getInstance();
+                    CookieManager manager = browserSessions.cookies();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
                     AuthDiagnostics.log(MainActivity.this, "COOKIE_SNAPSHOT", "present=" + (cookies != null && !cookies.trim().isEmpty())
@@ -6249,7 +6251,7 @@ public class MainActivity extends Activity {
      */
     private void resumeCatalogAfterLogin(WebView web, boolean firstLaunch) {
         executeSafely(sessionPersistenceIo, () -> {
-            CookieManager manager = CookieManager.getInstance();
+            CookieManager manager = browserSessions.cookies();
             String freshCookies = null;
             try {
                 manager.flush();
@@ -6302,29 +6304,13 @@ public class MainActivity extends Activity {
         WebView web = new WebView(this);
         sessionWebView = web;
         web.setVisibility(View.INVISIBLE);
-        web.getSettings().setJavaScriptEnabled(true);
-        web.getSettings().setDomStorageEnabled(true);
-        web.getSettings().setLoadsImagesAutomatically(false);
-        web.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        // Use a Chrome-compatible HTTP User-Agent for the WebView navigation.
-        // Android WebView normally advertises both "Version/4.0" and the "; wv"
-        // marker; remove those WebView-specific tokens while retaining the actual
-        // Chromium major/minor version supplied by the installed Android WebView.
-        // This changes only the HTTP User-Agent, not the TLS/JA3 fingerprint.
-        String webViewUserAgent = web.getSettings().getUserAgentString();
-        String chromeCompatibleUserAgent = webViewUserAgent
-                .replace("; wv", "")
-                .replace("Version/4.0 ", "");
-        web.getSettings().setUserAgentString(chromeCompatibleUserAgent);
-        client.setUserAgent(chromeCompatibleUserAgent);
+        String chromeCompatibleUserAgent = browserSessions.configureSessionWebView(web, client);
         AuthDiagnostics.log(this, "WEBVIEW_USER_AGENT_CONFIGURED",
                 "webViewMarkerRemoved=" + !chromeCompatibleUserAgent.contains("; wv")
                 + ", versionMarkerRemoved=" + !chromeCompatibleUserAgent.contains("Version/4.0")
                 + ", chromeTokenPresent=" + chromeCompatibleUserAgent.contains("Chrome/")
                 + ", uaLength=" + chromeCompatibleUserAgent.length());
-        CookieManager manager = CookieManager.getInstance();
-        manager.setAcceptCookie(true);
-        manager.setAcceptThirdPartyCookies(web, true);
+        CookieManager manager = browserSessions.cookies();
         // The encrypted snapshot is the last cookie state persisted by Kinozal.
         // Reapply its values so an older WebView cookie cannot shadow a renewed login.
         String existingBrowserCookies = manager.getCookie(client.getMirror());
@@ -6448,7 +6434,7 @@ public class MainActivity extends Activity {
                             cloudflareClearanceReloadIssued = false;
                             cloudflareClearanceCookieAtChallengeStart =
                                     getCloudflareClearanceCookieValue(
-                                            CookieManager.getInstance().getCookie(client.getMirror()));
+                                            browserSessions.cookies().getCookie(client.getMirror()));
                             AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
                                     "source=webview_http_403, cookiePresent="
                                     + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
@@ -6516,7 +6502,7 @@ public class MainActivity extends Activity {
                                 cloudflareClearanceReloadIssued = false;
                                 cloudflareClearanceCookieAtChallengeStart =
                                         getCloudflareClearanceCookieValue(
-                                                CookieManager.getInstance().getCookie(client.getMirror()));
+                                                browserSessions.cookies().getCookie(client.getMirror()));
                                 AuthDiagnostics.log(MainActivity.this, "CF_CLEARANCE_BASELINE",
                                         "cookiePresent=" + !cloudflareClearanceCookieAtChallengeStart.isEmpty());
                             }
@@ -6684,7 +6670,7 @@ public class MainActivity extends Activity {
                         // the known patrons post-check page, can complete the challenge.
                         boolean catalogReady = state.optBoolean("kinozalBrowseReady", false);
                         boolean protectedPageReady = state.optBoolean("protectedPageReady", false);
-                        String nativeCookieSnapshot = CookieManager.getInstance().getCookie(client.getMirror());
+                        String nativeCookieSnapshot = browserSessions.cookies().getCookie(client.getMirror());
                         boolean nativeClearanceReady = hasCloudflareClearanceCookie(nativeCookieSnapshot);
                         boolean clearanceReady = state.optBoolean("clearance", false) || nativeClearanceReady;
                         String currentClearanceCookie = getCloudflareClearanceCookieValue(nativeCookieSnapshot);
@@ -6726,7 +6712,7 @@ public class MainActivity extends Activity {
                                 protectedUrl = activeBrowserRequestUrl;
                             }
                             if (nativeCookieSnapshot != null && !nativeCookieSnapshot.trim().isEmpty()) {
-                                CookieManager.getInstance().flush();
+                                browserSessions.cookies().flush();
                                 client.saveBrowserCookies(nativeCookieSnapshot);
                                 client.importBrowserCookies(nativeCookieSnapshot);
                             }
@@ -6750,7 +6736,7 @@ public class MainActivity extends Activity {
                          if (catalogReady || (protectedPageReady && clearanceReady)) {
                             // Persist the clearance first, but do not treat the challenge
                             // document (often login.php) as the requested catalogue page.
-                            CookieManager manager = CookieManager.getInstance();
+                            CookieManager manager = browserSessions.cookies();
                             String currentCookies = manager.getCookie(client.getMirror());
                             try {
                                 manager.flush();
@@ -7799,7 +7785,7 @@ public class MainActivity extends Activity {
                 // Import only cf_clearance. uid/pass and the active Kinozal login
                 // remain untouched in both browser and native cookie stores.
                 executeSafely(sessionPersistenceIo, () -> {
-                    CookieManager manager = CookieManager.getInstance();
+                    CookieManager manager = browserSessions.cookies();
                     manager.flush();
                     String cookies = manager.getCookie(client.getMirror());
                     boolean updated = false;
@@ -8610,7 +8596,7 @@ public class MainActivity extends Activity {
         web.setInitialScale(challengeOnlyWindow ? 25 : 0);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
-        CookieManager browserCookies = CookieManager.getInstance();
+        CookieManager browserCookies = browserSessions.cookies();
         browserCookies.setAcceptCookie(true);
         CookieManager.setAcceptFileSchemeCookies(false);
         browserCookies.setAcceptThirdPartyCookies(web, true);
@@ -8719,7 +8705,7 @@ public class MainActivity extends Activity {
                         boolean stillAuthenticated = "true".equals(result);
                         if (!stillAuthenticated && pendingKinozalLogout) {
                             pendingKinozalLogout = false;
-                            String browserCookies = CookieManager.getInstance().getCookie(client.getMirror() + "/");
+                            String browserCookies = browserSessions.cookies().getCookie(client.getMirror() + "/");
                             try {
                                 client.clearAccountSessionPreserveCloudflareClearance(browserCookies);
                                 updateSidebarLoginStatus(false);
@@ -9046,11 +9032,11 @@ public class MainActivity extends Activity {
                 final String reloadTitle = currentTitle == null || currentTitle.trim().isEmpty()
                         ? "Все раздачи" : currentTitle;
                 if (!challengeWasResolved) {
-                    String cookiesAfterClose = CookieManager.getInstance().getCookie(client.getMirror());
+                    String cookiesAfterClose = browserSessions.cookies().getCookie(client.getMirror());
                     int cookieCountAfterClose = cookiesAfterClose == null || cookiesAfterClose.trim().isEmpty()
                             ? 0 : cookiesAfterClose.split(";").length;
                     try {
-                        CookieManager.getInstance().flush();
+                        browserSessions.cookies().flush();
                         if (cookiesAfterClose != null && !cookiesAfterClose.trim().isEmpty()) {
                             client.saveBrowserCookies(cookiesAfterClose);
                             client.importBrowserCookies(cookiesAfterClose);
@@ -11510,7 +11496,7 @@ public class MainActivity extends Activity {
         WebView web = sessionWebView;
         executeSafely(io, () -> {
             try {
-                String browserCookies = CookieManager.getInstance().getCookie(data.torrentLink);
+                String browserCookies = browserSessions.cookies().getCookie(data.torrentLink);
                 if (browserCookies != null && !browserCookies.isEmpty()) {
                     client.importBrowserCookies(browserCookies);
                 }
@@ -11606,7 +11592,7 @@ public class MainActivity extends Activity {
     private void downloadTorrentNativeForPlayback(TorrentDetails data) {
         executeSafely(io, () -> {
             try {
-                String browserCookies = CookieManager.getInstance().getCookie(client.getMirror());
+                String browserCookies = browserSessions.cookies().getCookie(client.getMirror());
                 if (browserCookies != null && !browserCookies.isEmpty()) {
                     client.importBrowserCookies(browserCookies);
                 }
@@ -11650,7 +11636,7 @@ public class MainActivity extends Activity {
             try {
                 // Read cookies for the exact download host. A mirror may differ
                 // from the host used by the release link.
-                String browserCookies = CookieManager.getInstance().getCookie(data.torrentLink);
+                String browserCookies = browserSessions.cookies().getCookie(data.torrentLink);
                 if (browserCookies != null && !browserCookies.isEmpty()) {
                     client.importBrowserCookies(browserCookies);
                 }
@@ -11906,7 +11892,7 @@ public class MainActivity extends Activity {
         try {
             sessionPersistenceIo.execute(() -> {
                 try {
-                    CookieManager manager = CookieManager.getInstance();
+                    CookieManager manager = browserSessions.cookies();
                     // flush() may wait for WebView's cookie store; this worker is
                     // deliberately independent from the main/UI and catalogue I/O threads.
                     manager.flush();
@@ -11945,7 +11931,7 @@ public class MainActivity extends Activity {
         boolean durationKnown = pausedAt > 0L && now >= pausedAt;
         long awayMs = durationKnown ? now - pausedAt : -1L;
         authPrefs.edit().remove(AUTH_PAUSE_ELAPSED_KEY).apply();
-        CookieManager cookieManager = CookieManager.getInstance();
+        CookieManager cookieManager = browserSessions.cookies();
         String cookieSnapshot = cookieManager.getCookie(client == null ? "" : client.getMirror());
         AuthDiagnostics.log(this, "APP_RESUME", "backgroundDurationKnown=" + durationKnown
                 + ", backgroundDurationMs=" + (durationKnown ? awayMs : "unknown")
