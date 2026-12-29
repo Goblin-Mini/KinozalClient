@@ -11316,27 +11316,7 @@ public class MainActivity extends Activity {
                                 showMessage("Seedpipe вернул некорректный индекс файла.");
                                 return;
                             }
-                            showMessage("Seedpipe: подготавливаем выбранную серию…");
-                            executeSafely(seedpipeIo, () -> {
-                                try {
-                                    String playbackUrl = SeedpipeClient.playFile(this,
-                                            magnet, fileIndex);
-                                    Intent intent = new Intent(Intent.ACTION_VIEW);
-                                    intent.setDataAndType(Uri.parse(playbackUrl), "video/*");
-                                    intent.putExtra("title", data.title == null ? "" : data.title);
-                                    intent.putExtra("poster", data.poster == null ? "" : data.poster);
-                                    runOnUiThread(() -> {
-                                        try {
-                                            startActivity(intent);
-                                        } catch (Exception e) {
-                                            showMessage("Не найден видеоплеер для воспроизведения Seedpipe. Установите VLC или другой HTTP-плеер.");
-                                        }
-                                    });
-                                } catch (Exception e) {
-                                    String error = safe(e.getMessage());
-                                    runOnUiThread(() -> showMessage("Ошибка запуска выбранной серии Seedpipe: " + error));
-                                }
-                            });
+                            startSeedpipePreload(magnet, data, hash, fileIndex, labels.get(which));
                         })
                         .setNegativeButton("Отмена", null)
                         .show());
@@ -11345,6 +11325,98 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> showMessage("Не удалось подготовить раздачу в Seedpipe: " + error));
             }
         });
+    }
+
+    private void startSeedpipePreload(String magnet, TorrentDetails data,
+                                      String hash, int fileIndex, String fileName) {
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final PlaybackPreloadDialog[] window = new PlaybackPreloadDialog[1];
+        window[0] = new PlaybackPreloadDialog(this,
+                data.title == null ? "Seedpipe" : data.title,
+                fileName, resolveSeedpipeMetadataUrl(data.poster, data.sourcePage),
+                "Seedpipe · подготовка потока", () -> cancelled.set(true));
+        window[0].show();
+        executeSafely(seedpipeIo, () -> {
+            long sessionId = -1L;
+            try {
+                org.json.JSONObject state = SeedpipeClient.startPrebuffer(
+                        this, hash, fileIndex);
+                sessionId = state.optLong("session_id", -1L);
+                if (sessionId < 0) throw new java.io.IOException(
+                        "Seedpipe не вернул идентификатор сеанса предзагрузки.");
+                boolean ready = false;
+                long deadline = System.currentTimeMillis() + 300000L;
+                while (!cancelled.get() && System.currentTimeMillis() < deadline) {
+                    state = SeedpipeClient.prebufferStatus(this, hash, fileIndex, sessionId);
+                    org.json.JSONObject torrentState = SeedpipeClient.torrent(this, hash);
+                    int percent = state.optInt("percent", 0);
+                    long rate = state.optLong("download_bytes_per_sec",
+                            torrentState.optLong("download_bytes_per_sec", 0L));
+                    long eta = state.optLong("eta_ms", -1L);
+                    int peers = torrentState.optInt("peers", 0);
+                    int seeds = torrentState.optInt("connected_seeders", 0);
+                    long readyBytes = state.optLong("ready_bytes", 0L);
+                    long targetBytes = state.optLong("target_bytes", 0L);
+                    String speed = formatTransferRate(rate);
+                    String etaText = eta >= 0 ? " · Осталось " + formatDuration(eta) : "";
+                    String stats = "Пиры " + peers + " · Сиды " + seeds
+                            + " · Скорость " + speed + etaText
+                            + "\nБуфер " + formatBytes(readyBytes) + " / "
+                            + formatBytes(targetBytes);
+                    window[0].update("ПРЕДЗАГРУЗКА · " + state.optString("health", "ожидание"),
+                            stats, percent);
+                    if (state.optBoolean("ready", false)) {
+                        ready = true;
+                        break;
+                    }
+                    Thread.sleep(1000L);
+                }
+                if (cancelled.get()) {
+                    if (sessionId >= 0) SeedpipeClient.stopPrebuffer(this, hash, fileIndex, sessionId);
+                    return;
+                }
+                if (!ready) throw new java.io.IOException(
+                        "Seedpipe не завершил предзагрузку за 5 минут.");
+                window[0].update("ПРЕДЗАГРУЗКА ЗАВЕРШЕНА", "Буфер подготовлен. Запуск…", 100);
+                String playbackUrl = SeedpipeClient.playFile(this, magnet, fileIndex);
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(Uri.parse(playbackUrl), "video/*");
+                intent.putExtra("title", data.title == null ? "" : data.title);
+                intent.putExtra("poster", data.poster == null ? "" : data.poster);
+                window[0].dismiss();
+                runOnUiThread(() -> {
+                    try { startActivity(intent); }
+                    catch (Exception e) {
+                        showMessage("Не найден видеоплеер для воспроизведения Seedpipe. Установите VLC или другой HTTP-плеер.");
+                    }
+                });
+            } catch (Exception e) {
+                String error = safe(e.getMessage());
+                window[0].dismiss();
+                runOnUiThread(() -> showMessage("Ошибка предзагрузки Seedpipe: " + error));
+            }
+        });
+    }
+
+    private String formatTransferRate(long bytesPerSecond) {
+        if (bytesPerSecond >= 1048576L) return String.format(java.util.Locale.getDefault(),
+                "%.1f МБ/с", bytesPerSecond / 1048576.0);
+        return String.format(java.util.Locale.getDefault(), "%.1f КБ/с",
+                bytesPerSecond / 1024.0);
+    }
+
+    private String formatBytes(long bytes) {
+        if (bytes >= 1073741824L) return String.format(java.util.Locale.getDefault(),
+                "%.2f ГБ", bytes / 1073741824.0);
+        if (bytes >= 1048576L) return String.format(java.util.Locale.getDefault(),
+                "%.1f МБ", bytes / 1048576.0);
+        return bytes + " Б";
+    }
+
+    private String formatDuration(long millis) {
+        long seconds = Math.max(0L, millis / 1000L);
+        return String.format(java.util.Locale.getDefault(), "%d:%02d", seconds / 60L, seconds % 60L);
     }
 
     private void addMagnetToExternalTorrServer(String baseUrl, String magnet, TorrentDetails data) {
