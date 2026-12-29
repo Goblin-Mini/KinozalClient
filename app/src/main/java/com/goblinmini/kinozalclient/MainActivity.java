@@ -325,6 +325,8 @@ public class MainActivity extends Activity {
     // This hides the Kinozal/Cloudflare round trip behind the user's reading time.
     private final java.util.Map<String, String> infoHashCache = new java.util.HashMap<>();
     private String pendingInfoHashId;
+    private long pendingInfoHashRequestId;
+    private Runnable pendingInfoHashTimeout;
     private final List<java.util.function.Consumer<String>> pendingInfoHashCallbacks = new ArrayList<>();
 
     private interface BrowserPageCallback { void onPage(String html, String error); }
@@ -10785,21 +10787,40 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (releaseId.equals(pendingInfoHashId)) {
+        if (releaseId.equals(pendingInfoHashId) && pendingInfoHashTimeout != null) {
             if (callback != null) pendingInfoHashCallbacks.add(callback);
             return;
         }
 
-        // Only one top-level WebView navigation can be active. If the user
-        // switches to another release, finish the old waiters gracefully.
-        if (pendingInfoHashId != null) {            List<java.util.function.Consumer<String>> old = new ArrayList<>(pendingInfoHashCallbacks);
+        if (pendingInfoHashTimeout != null) {
+            browserHandler.removeCallbacks(pendingInfoHashTimeout);
+            pendingInfoHashTimeout = null;
+        }
+        if (pendingInfoHashId != null) {
+            List<java.util.function.Consumer<String>> old =
+                    new ArrayList<>(pendingInfoHashCallbacks);
             pendingInfoHashCallbacks.clear();
             pendingInfoHashId = null;
             for (java.util.function.Consumer<String> waiter : old) waiter.accept(null);
         }
+
         pendingInfoHashId = releaseId;
+        final long requestId = ++pendingInfoHashRequestId;
         pendingInfoHashCallbacks.clear();
         if (callback != null) pendingInfoHashCallbacks.add(callback);
+
+        // Recover if a WebView navigation is interrupted and never calls back.
+        pendingInfoHashTimeout = () -> {
+            if (requestId != pendingInfoHashRequestId
+                    || !releaseId.equals(pendingInfoHashId)) return;
+            pendingInfoHashTimeout = null;
+            pendingInfoHashId = null;
+            List<java.util.function.Consumer<String>> waiters =
+                    new ArrayList<>(pendingInfoHashCallbacks);
+            pendingInfoHashCallbacks.clear();
+            for (java.util.function.Consumer<String> waiter : waiters) waiter.accept(null);
+        };
+        browserHandler.postDelayed(pendingInfoHashTimeout, 25000);
 
         String endpoint = Uri.parse(data.sourcePage).buildUpon()
                 .path("/get_srv_details.php")
@@ -10809,7 +10830,12 @@ public class MainActivity extends Activity {
                 .build().toString();
 
         fetchBrowserPage(endpoint, null, response -> {
-            if (!releaseId.equals(pendingInfoHashId)) return;
+            if (requestId != pendingInfoHashRequestId
+                    || !releaseId.equals(pendingInfoHashId)) return;
+            if (pendingInfoHashTimeout != null) {
+                browserHandler.removeCallbacks(pendingInfoHashTimeout);
+                pendingInfoHashTimeout = null;
+            }
             String hash = parseInfoHash(response);
             if (hash != null) {
                 synchronized (infoHashCache) { infoHashCache.put(releaseId, hash); }
