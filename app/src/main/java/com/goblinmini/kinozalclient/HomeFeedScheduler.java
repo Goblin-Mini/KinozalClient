@@ -77,6 +77,16 @@ public final class HomeFeedScheduler {
         for (int i = 0; i < HOME_PATHS.length; i++) markHomeFeedRefreshed(context, i);
     }
 
+    public static void markHomeFeedRefreshed(Context context, String path) {
+        if (path == null) return;
+        for (int i = 0; i < HOME_PATHS.length; i++) {
+            if (HOME_PATHS[i].equals(path)) {
+                markHomeFeedRefreshed(context, i);
+                return;
+            }
+        }
+    }
+
     /** Runs a silent authenticated browse.php request once per hour. */
     public static void ensureSessionKeepAliveScheduled(Context context) {
         androidx.work.Constraints constraints = new androidx.work.Constraints.Builder()
