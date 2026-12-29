@@ -6987,8 +6987,7 @@ public class MainActivity extends Activity {
                 if (loginRedirect && !autoSessionRestoreInProgress
                         && client.getSavedCredentials() != null) {
                     if (sessionRecheckInProgress) {
-                        callback.accept(result);
-                        runNextBrowserRequest();
+                        deliverBrowserCallbackAndDrain(callback, result, path);
                         return;
                     }
                     // A Cloudflare challenge can look like a login redirect. Confirm the
@@ -7022,13 +7021,11 @@ public class MainActivity extends Activity {
                         } else {
                             // A challenge, timeout, or missing marker is not proof that the
                             // credentials expired. Preserve the session and report the request error.
-                            callback.accept(null);
-                            runNextBrowserRequest();
+                            deliverBrowserCallbackAndDrain(callback, null, path);
                         }
                     });
                 } else {
-                    callback.accept(result);
-                    runNextBrowserRequest();
+                    deliverBrowserCallbackAndDrain(callback, result, path);
                 }
             });
         };
@@ -7088,6 +7085,22 @@ public class MainActivity extends Activity {
                     || isCloudflareChallengeContinuation(target, pending);
         } catch (Exception ignored) {
             return false;
+        }
+    }
+
+    // A consumer callback must never strand the single WebView request queue.
+    // Feed/UI callbacks may throw while rendering or scheduling follow-up work;
+    // release the queue in all cases and record the failure for diagnostics.
+    private void deliverBrowserCallbackAndDrain(java.util.function.Consumer<String> callback,
+            String html, String requestPath) {
+        try {
+            callback.accept(html);
+        } catch (RuntimeException e) {
+            AuthDiagnostics.log(this, "WEB_CALLBACK_FAILED",
+                    "path=" + requestPath + ", error=" + e.getClass().getSimpleName());
+            Log.e("KinozalBrowser", "Browser response callback failed for " + requestPath, e);
+        } finally {
+            runNextBrowserRequest();
         }
     }
 
