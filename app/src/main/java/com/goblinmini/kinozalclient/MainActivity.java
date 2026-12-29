@@ -200,15 +200,8 @@ public class MainActivity extends Activity {
     private int browserDnsRetryCount = 0;
     private final BrowserRequestQueue browserRequestQueue = new BrowserRequestQueue();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private Runnable browserRequestTimeout;
-    // Independent watchdog: the main-looper Handler can be delayed by a stalled WebView renderer.
-    private final java.util.concurrent.ScheduledExecutorService browserWatchdog =
-            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread thread = new Thread(r, "KinozalBrowserWatchdog");
-                thread.setDaemon(true);
-                return thread;
-            });
-    private java.util.concurrent.ScheduledFuture<?> browserWatchdogFuture;
+    private final BrowserRequestWatchdog browserRequestWatchdog =
+            new BrowserRequestWatchdog(browserHandler);
     private boolean startupCatalogReady = false;
     private boolean firstLaunchAuthorizationPending = false;
     private boolean firstLaunchAuthorizationShown = false;
@@ -727,10 +720,7 @@ public class MainActivity extends Activity {
             // Pause the current WebView navigation without discarding its completion
             // callback or queued catalogue work. The callback is the owner of the
             // original request and must receive the response after clearance is renewed.
-            if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
-            browserRequestTimeout = null;
-            if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
-            browserWatchdogFuture = null;
+            browserRequestWatchdog.cancel();
             String interruptedUrl = activeBrowserRequestUrl;
             if (interruptedUrl != null && !interruptedUrl.isEmpty()) {
                 pendingCloudflareChallengeUrl = interruptedUrl;
@@ -5948,10 +5938,7 @@ public class MainActivity extends Activity {
                 "transport=WebView, mirror=" + client.getMirror());
         AuthDiagnostics.log(this, "RESTORE_START", "transport=WebView, mirror=" + client.getMirror());
 
-        if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
-        browserRequestTimeout = null;
-        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
-        browserWatchdogFuture = null;
+        browserRequestWatchdog.cancel();
         if (pendingBrowserCallback != null) {
             pendingBrowserCallback = null;
         }
@@ -7064,10 +7051,7 @@ public class MainActivity extends Activity {
             if (error != null) lastBrowserError = error;
             pendingBrowserCallback = null;
             browserResponseProcessing = false;
-            if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
-            browserRequestTimeout = null;
-            if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
-            browserWatchdogFuture = null;
+            browserRequestWatchdog.cancel();
             runOnUiThread(() -> {
                 String result = error == null ? html : null;
                 boolean loginRedirect = result == null && error != null
@@ -7129,35 +7113,34 @@ public class MainActivity extends Activity {
         // Bind the timeout to THIS request. Never read pendingBrowserCallback here:
         // an already-dispatched timeout from an older request could otherwise time out
         // whichever newer request happens to be pending when it runs.
-        browserRequestTimeout = () -> {
-            if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]) {
-                AuthDiagnostics.log(MainActivity.this, "WEB_TIMEOUT_IGNORED",
-                        "path=" + path + ", reason=request_no_longer_active");
-                return;
-            }
-            web.stopLoading();
-            AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT",
-                    "path=" + path + ", timeoutMs=90000");
-            requestCallback[0].onPage(null,
-                    "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
-        };
-        // Keep the UI-thread timeout, plus an independent watchdog in case WebView stalls
-        // the main looper and prevents Handler callbacks from running.
-        browserHandler.postDelayed(browserRequestTimeout, 90000);
-        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
-        browserWatchdogFuture = browserWatchdog.schedule(() -> {
-            AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_FIRED",
-                    "path=" + path + ", timeoutMs=90000");
-            runOnUiThread(() -> {
-                if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]
-                        || isFinishing() || isDestroyed()) return;
-                web.stopLoading();
-                AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_RECOVERY",
-                        "path=" + path + ", action=stop_loading_and_fail_request");
-                requestCallback[0].onPage(null,
-                        "Загрузка Kinozal зависла более чем на 90 секунд. Повторите запрос.");
-            });
-        }, 90, java.util.concurrent.TimeUnit.SECONDS);
+        // Keep both the UI-thread timeout and an independent watchdog in case
+        // the WebView renderer stalls the main looper.
+        browserRequestWatchdog.arm(90000,
+                () -> {
+                    if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]) {
+                        AuthDiagnostics.log(MainActivity.this, "WEB_TIMEOUT_IGNORED",
+                                "path=" + path + ", reason=request_no_longer_active");
+                        return;
+                    }
+                    web.stopLoading();
+                    AuthDiagnostics.log(MainActivity.this, "WEB_REQUEST_TIMEOUT",
+                            "path=" + path + ", timeoutMs=90000");
+                    requestCallback[0].onPage(null,
+                            "Тайм-аут ожидания ответа Kinozal (90 секунд). Проверьте соединение или авторизацию.");
+                },
+                () -> {
+                    AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_FIRED",
+                            "path=" + path + ", timeoutMs=90000");
+                    runOnUiThread(() -> {
+                        if (pendingBrowserCallback != requestCallback[0] || requestCompleted[0]
+                                || isFinishing() || isDestroyed()) return;
+                        web.stopLoading();
+                        AuthDiagnostics.log(MainActivity.this, "WEB_WATCHDOG_RECOVERY",
+                                "path=" + path + ", action=stop_loading_and_fail_request");
+                        requestCallback[0].onPage(null,
+                                "Загрузка Kinozal зависла более чем на 90 секунд. Повторите запрос.");
+                    });
+                });
         AuthDiagnostics.log(this, "WEB_REQUEST_START", "path=" + path + ", method=" + (postBody == null ? "GET" : "POST"));
         if (postBody == null) {
             web.loadUrl(target);
@@ -8542,10 +8525,7 @@ public class MainActivity extends Activity {
             browserRequestInFlight = false;
             browserResponseProcessing = false;
             activeBrowserRequestUrl = "";
-            if (browserRequestTimeout != null) browserHandler.removeCallbacks(browserRequestTimeout);
-            browserRequestTimeout = null;
-            if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
-            browserWatchdogFuture = null;
+            browserRequestWatchdog.cancel();
         }
         final String base = client.getMirror();
         final java.util.Set<String> allowedHosts = new java.util.HashSet<>();
@@ -12067,8 +12047,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) { }
         }
         releaseSessionWebView();
-        if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
-        browserWatchdog.shutdownNow();
+        browserRequestWatchdog.shutdown();
         io.shutdownNow();
         seedpipeIo.shutdownNow();
         imageIo.shutdownNow();
