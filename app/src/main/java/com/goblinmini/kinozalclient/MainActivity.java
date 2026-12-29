@@ -10827,8 +10827,8 @@ public class MainActivity extends Activity {
 
         TextView connectionState = text(
                 prefs.getString("seedpipe_token", "").isEmpty()
-                        ? "Seedpipe не подключён" : "Seedpipe подключён",
-                13, Color.LTGRAY, false);
+                        ? "Seedpipe: не подключался" : "Seedpipe: проверяем подключение…",
+                13, 0xFFFFC857, true);
         LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-1, -2);
         stateParams.topMargin = dp(7);
         panel.addView(connectionState, stateParams);
@@ -10958,6 +10958,7 @@ public class MainActivity extends Activity {
             });
         });
         dialog.show();
+        refreshSeedpipeConnectionState(connectionState);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
             dialog.getWindow().setLayout(Math.min(dp(760),
@@ -10996,8 +10997,8 @@ public class MainActivity extends Activity {
 
         TextView connectionState = text(
                 prefs.getString("seedpipe_token", "").isEmpty()
-                        ? "Seedpipe не подключён" : "Seedpipe подключён",
-                13, Color.LTGRAY, false);
+                        ? "Seedpipe: не подключался" : "Seedpipe: проверяем подключение…",
+                13, 0xFFFFC857, true);
         LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-1, -2);
         stateParams.topMargin = dp(8);
         panel.addView(connectionState, stateParams);
@@ -11099,12 +11100,42 @@ public class MainActivity extends Activity {
             });
         });
         dialog.show();
+        refreshSeedpipeConnectionState(connectionState);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
             dialog.getWindow().setLayout(Math.min(dp(520),
                     getResources().getDisplayMetrics().widthPixels - dp(40)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+    }
+
+    private void refreshSeedpipeConnectionState(TextView stateView) {
+        if (getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString("seedpipe_token", "").trim().isEmpty()) {
+            stateView.setText("Seedpipe: не подключался");
+            stateView.setTextColor(0xFFFFC857);
+            return;
+        }
+        stateView.setText("Seedpipe: проверяем подключение…");
+        stateView.setTextColor(0xFFFFC857);
+        executeSafely(io, () -> {
+            try {
+                org.json.JSONObject status = SeedpipeClient.status(this);
+                String version = status.optString("version", "");
+                runOnUiThread(() -> {
+                    stateView.setText("Seedpipe подключён"
+                            + (version.isEmpty() ? "" : " · " + version));
+                    stateView.setTextColor(0xFF4CAF50);
+                });
+            } catch (Exception error) {
+                String detail = safe(error.getMessage());
+                runOnUiThread(() -> {
+                    stateView.setText("Seedpipe: ошибка подключения"
+                            + (detail.isEmpty() ? "" : " · " + detail));
+                    stateView.setTextColor(0xFFF44336);
+                });
+            }
+        });
     }
 
     private void openSeedpipeApproval(String code) {
