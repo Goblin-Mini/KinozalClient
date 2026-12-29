@@ -7247,12 +7247,16 @@ public class MainActivity extends Activity {
         // The path belongs to the request that produced this HTML. Never read
         // currentPath here: the user may have navigated elsewhere while the
         // WebView callback was being delivered.
-        if (!java.util.Objects.equals(currentPath, requestedPath)
-                || !"browse".equals(activeFeedScreen)) {
+        if (!java.util.Objects.equals(currentPath, requestedPath)) {
             Log.i("KinozalSearch", "Ignoring stale catalogue response path=" + requestedPath
                     + ", currentPath=" + currentPath + ", htmlChars=" + html.length());
             return;
         }
+        // A background Home/Collections refresh may temporarily activate its own
+        // view tree while this foreground request is being parsed. The requested
+        // path is the authoritative navigation token: if it still matches, restore
+        // Browse before rendering instead of silently dropping the user's result.
+        if (!"browse".equals(activeFeedScreen)) activateBrowseScreen();
         final long parseStartedAt = android.os.SystemClock.elapsedRealtime();
         // Parse the immutable response snapshot. The shared WebView may start the
         // next queued navigation immediately after this callback; querying its live
@@ -7355,8 +7359,10 @@ public class MainActivity extends Activity {
     }
 
     private void finishCatalogLoad(String html, String requestedPath, List<Torrent> parsed) {
-        if (!java.util.Objects.equals(currentPath, requestedPath)
-                || !"browse".equals(activeFeedScreen)) return;
+        if (!java.util.Objects.equals(currentPath, requestedPath)) return;
+        // Keep a foreground catalogue response visible even if a background feed
+        // changed the active feed container while parsing was running.
+        if (!"browse".equals(activeFeedScreen)) activateBrowseScreen();
         lastHtml = html;
         progress.setVisibility(View.GONE);
         torrents.clear();
