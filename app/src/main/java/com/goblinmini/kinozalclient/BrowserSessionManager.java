@@ -45,7 +45,6 @@ public final class BrowserSessionManager {
         return userAgent;
     }
 
-    /** Returns the process-wide cookie manager used by every Kinozal screen. */
     /**
      * Applies the settings shared by the interactive login and Cloudflare window.
      * Activity-specific navigation callbacks and UI focus remain Activity-owned.
@@ -73,6 +72,7 @@ public final class BrowserSessionManager {
         cookieManager.setAcceptThirdPartyCookies(web, true);
     }
 
+    /** Returns the process-wide cookie manager used by every Kinozal screen. */
     public CookieManager cookies() {
         return cookieManager;
     }
