@@ -41,6 +41,16 @@ public final class HomeFeedRefreshWorker extends Worker {
         if (group == null || path == null || title == null || index < 0) return Result.failure();
 
         Context context = getApplicationContext();
+        // Interactive catalogue navigation has priority over silent feed refreshes.
+        // BrowserFeedFetcher creates a WebView on the process main Looper, so it
+        // must not compete with MainActivity while the app is visible.
+        android.app.ActivityManager.RunningAppProcessInfo processInfo =
+                new android.app.ActivityManager.RunningAppProcessInfo();
+        android.app.ActivityManager.getMyMemoryState(processInfo);
+        if (processInfo.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
+            HomeFeedScheduler.deferWhileAppVisible(context, group, index, path, title, bulk, total);
+            return Result.success();
+        }
         String mirror = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
                 .getString("mirror", KinozalHttpClient.DEFAULT_MIRROR);
         Socks5ProxyBridge bridge = Socks5ProxyBridge.getInstance(context);
