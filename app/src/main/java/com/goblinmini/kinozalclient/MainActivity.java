@@ -77,6 +77,12 @@ public class MainActivity extends Activity {
     };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // Keep playback independent from long-running catalogue/feed tasks.
+    private final ExecutorService seedpipeIo = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "KinozalSeedpipePlayback");
+        thread.setDaemon(true);
+        return thread;
+    });
     // Image cache reads/downloads must not block catalogue parsing or other app I/O.
     private final ExecutorService imageIo = Executors.newFixedThreadPool(3);
     // Home refresh is isolated so nine feed requests cannot starve poster loading.
@@ -10845,7 +10851,7 @@ public class MainActivity extends Activity {
             pendingInfoHashCallbacks.clear();
             pendingInfoHashId = null;
             for (java.util.function.Consumer<String> waiter : waiters) waiter.accept(hash);
-        });
+        }, true);
     }
 
     private void playTorrent(TorrentDetails data) {
@@ -11050,11 +11056,8 @@ public class MainActivity extends Activity {
 
     private void playWithSeedpipe(String magnet, TorrentDetails data) {
         showMessage("Seedpipe: получаем список серий и файлов…");
-        executeSafely(io, () -> {
+        executeSafely(seedpipeIo, () -> {
             try {
-                String base = SeedpipeClient.configuredBaseUrl(this);
-                String token = SeedpipeClient.configuredToken(this);
-
                 org.json.JSONObject added = SeedpipeClient.addTorrent(this, magnet,
                         data.title, data.poster);
                 String hash = added.optString("info_hash", "");
@@ -11104,7 +11107,7 @@ public class MainActivity extends Activity {
                                 return;
                             }
                             showMessage("Seedpipe: подготавливаем выбранную серию…");
-                            executeSafely(io, () -> {
+                            executeSafely(seedpipeIo, () -> {
                                 try {
                                     String playbackUrl = SeedpipeClient.playFile(this,
                                             magnet, fileIndex);
@@ -11877,6 +11880,7 @@ public class MainActivity extends Activity {
         if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
         browserWatchdog.shutdownNow();
         io.shutdownNow();
+        seedpipeIo.shutdownNow();
         imageIo.shutdownNow();
         homeRefreshIo.shutdownNow();
         sessionPersistenceIo.shutdown();
