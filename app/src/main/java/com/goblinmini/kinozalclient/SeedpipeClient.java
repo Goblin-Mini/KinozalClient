@@ -34,32 +34,49 @@ final class SeedpipeClient {
         return token == null ? "" : token.trim();
     }
 
-    static String createPlaylistUrl(Context context, String magnet, String title,
-                                    String posterUrl) throws Exception {
-        String api = configuredBaseUrl(context);
-        String token = configuredToken(context);
-
-        JSONObject add = new JSONObject();
-        add.put("link", magnet);
-        add.put("title", title == null ? "" : title);
+    static JSONObject addTorrent(Context context, String magnet, String title,
+                                 String posterUrl) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("link", magnet);
+        if (title != null && !title.trim().isEmpty()) body.put("title", title.trim());
         if (posterUrl != null && posterUrl.startsWith("http")) {
-            add.put("poster_url", posterUrl);
+            body.put("poster_url", posterUrl);
         }
-        add.put("wait_seconds", 90);
-        JSONObject torrent = request(api + "/torrents", "POST", token, add);
-        String hash = torrent.optString("info_hash", "");
-        if (hash.isEmpty()) throw new java.io.IOException(
-                "Seedpipe не вернул info_hash добавленной раздачи.");
+        body.put("wait_seconds", 120);
+        return request(configuredBaseUrl(context) + "/torrents", "POST",
+                configuredToken(context), body);
+    }
 
-        JSONObject playback = request(api + "/torrents/" + hash + "/playback",
-                "POST", token, new JSONObject());
-        String path = playback.optString("path", "");
+    static void updateTorrent(Context context, String infoHash, String title,
+                              String posterUrl) throws Exception {
+        JSONObject body = new JSONObject();
+        if (title != null && !title.trim().isEmpty()) body.put("title", title.trim());
+        if (posterUrl != null && posterUrl.startsWith("http")) {
+            body.put("poster_url", posterUrl);
+        }
+        if (body.length() == 0) return;
+        request(configuredBaseUrl(context) + "/torrents/" + infoHash, "PATCH",
+                configuredToken(context), body);
+    }
+
+    static org.json.JSONArray files(Context context, String infoHash) throws Exception {
+        String response = requestText(configuredBaseUrl(context) + "/torrents/"
+                + infoHash + "/files", "GET", configuredToken(context), null);
+        return new org.json.JSONArray(response);
+    }
+
+    static String playFile(Context context, String magnet, int fileIndex) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("link", magnet);
+        body.put("file", fileIndex);
+        body.put("wait_seconds", 120);
+        JSONObject playback = request(configuredBaseUrl(context).replace("/api/v1", "")
+                + "/api/v1/play", "POST", configuredToken(context), body);
+        String path = playback.optString("url", "");
         if (path.isEmpty()) throw new java.io.IOException(
-                "Seedpipe не вернул ссылку воспроизведения.");
-        URL base = new URL(api);
-        URL resolved = new URL(base.getProtocol(), base.getHost(), base.getPort(),
-                path.startsWith("/") ? path : "/" + path);
-        return resolved.toString();
+                "Seedpipe не вернул ссылку выбранного файла.");
+        return new URL(new URL(configuredBaseUrl(context).replace("/api/v1", "") + "/"),
+                path).toString();
     }
 
     static JSONObject status(Context context) throws Exception {
@@ -83,6 +100,12 @@ final class SeedpipeClient {
 
     private static JSONObject request(String url, String method, String token,
                                       JSONObject payload) throws Exception {
+        String body = requestText(url, method, token, payload);
+        return body.isEmpty() ? new JSONObject() : new JSONObject(body);
+    }
+
+    private static String requestText(String url, String method, String token,
+                                       JSONObject payload) throws Exception {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(url).openConnection();
@@ -117,7 +140,7 @@ final class SeedpipeClient {
                         + (detail.isEmpty() ? "" : ": "
                         + detail.substring(0, Math.min(220, detail.length()))));
             }
-            return body.length() == 0 ? new JSONObject() : new JSONObject(body.toString());
+            return body.toString();
         } finally {
             if (connection != null) connection.disconnect();
         }
