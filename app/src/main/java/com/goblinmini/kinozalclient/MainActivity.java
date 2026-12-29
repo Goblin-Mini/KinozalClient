@@ -174,8 +174,9 @@ public class MainActivity extends Activity {
     private ActivityBrowserSession activityBrowserSession;
     private BrowserSessionManager browserSessions;
     private BrowserPageCallback pendingBrowserCallback;
-    private String activeBrowserRequestUrl = "";
-    private boolean browserRequestInFlight = false;
+    private final BrowserRequestState browserRequestState = new BrowserRequestState();
+    
+    
     private boolean cloudflareWindowOpenPending = false;
     // True while the shared WebView is displaying an active Cloudflare challenge.
     // The user must be able to open the interactive window without navigating away.
@@ -194,10 +195,10 @@ public class MainActivity extends Activity {
     private boolean pendingKinozalLogout = false;
     private String pendingKinozalLogoutHost = "";
     // Keep the request pending while DOM extraction / Cloudflare polling is asynchronous.
-    private boolean browserResponseProcessing = false;
+    
     // Retry transient DNS lookup failures on the same mirror before failing the
     // request. This does not change cookies, user-agent, or mirror selection.
-    private int browserDnsRetryCount = 0;
+    
     private final BrowserRequestQueue browserRequestQueue = new BrowserRequestQueue();
     private final android.os.Handler browserHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final BrowserRequestWatchdog browserRequestWatchdog =
@@ -256,7 +257,7 @@ public class MainActivity extends Activity {
     private String getFeedDiagnosticsText() {
         String persistent = FeedDiagnostics.read(this);
         if (!persistent.trim().isEmpty()) return persistent;
-        synchronized (feedDiagnosticsLock) { return feedLoadDiagnostics.toString(); }
+        synchronized (feedDiagnosticsLock) { return feedLoadDiagnostics.function toString() { [native code] }(); }
     }
 
     private int homeRenderGeneration = 0;
@@ -520,12 +521,12 @@ public class MainActivity extends Activity {
         CheckBox enabled = new CheckBox(this);
         enabled.setText("Использовать SOCKS5 для приложения");
         enabled.setTextColor(GOLD);
-        enabled.setButtonTintList(android.content.res.ColorStateList.valueOf(TEAL));
+        enabled.setButtonTintList(android.content.res.ColorStateList.function valueOf() { [native code] }(TEAL));
         enabled.setChecked(cfg.enabled);
         panel.addView(enabled);
         EditText host = proxyField("Адрес сервера", cfg.host, android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        EditText port = proxyField("Порт", String.valueOf(cfg.port), android.text.InputType.TYPE_CLASS_NUMBER);
+        EditText port = proxyField("Порт", String.function valueOf() { [native code] }(cfg.port), android.text.InputType.TYPE_CLASS_NUMBER);
         EditText username = proxyField("Логин (если требуется)", cfg.username,
                 android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         EditText password = proxyField("Пароль (если требуется)", cfg.password,
@@ -547,11 +548,11 @@ public class MainActivity extends Activity {
         testResult.setPadding(0, dp(5), 0, 0);
         panel.addView(testResult);
         test.setOnClickListener(v -> {
-            final String testHost = host.getText().toString().trim();
-            final String testUser = username.getText().toString().trim();
-            final String testPassword = password.getText().toString();
+            final String testHost = host.getText().function toString() { [native code] }().trim();
+            final String testUser = username.getText().function toString() { [native code] }().trim();
+            final String testPassword = password.getText().function toString() { [native code] }();
             final int testPort;
-            try { testPort = Integer.parseInt(port.getText().toString().trim()); }
+            try { testPort = Integer.parseInt(port.getText().function toString() { [native code] }().trim()); }
             catch (Exception e) { testResult.setTextColor(RED); testResult.setText("Укажите корректный порт"); return; }
             test.setEnabled(false);
             testResult.setTextColor(TEAL);
@@ -581,11 +582,11 @@ public class MainActivity extends Activity {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(TEAL);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 int portValue;
-                try { portValue = Integer.parseInt(port.getText().toString().trim()); }
+                try { portValue = Integer.parseInt(port.getText().function toString() { [native code] }().trim()); }
                 catch (Exception e) { showMessage("Укажите корректный порт SOCKS5"); return; }
                 try {
-                    socks5Bridge.saveSettings(enabled.isChecked(), host.getText().toString(),
-                            portValue, username.getText().toString(), password.getText().toString());
+                    socks5Bridge.saveSettings(enabled.isChecked(), host.getText().function toString() { [native code] }(),
+                            portValue, username.getText().function toString() { [native code] }(), password.getText().function toString() { [native code] }());
                     Proxy local;
                     if (enabled.isChecked()) local = socks5Bridge.start();
                     else { socks5Bridge.stop(); local = Proxy.NO_PROXY; }
@@ -721,13 +722,13 @@ public class MainActivity extends Activity {
             // callback or queued catalogue work. The callback is the owner of the
             // original request and must receive the response after clearance is renewed.
             browserRequestWatchdog.cancel();
-            String interruptedUrl = activeBrowserRequestUrl;
+            String interruptedUrl = browserRequestState.activeUrl;
             if (interruptedUrl != null && !interruptedUrl.isEmpty()) {
                 pendingCloudflareChallengeUrl = interruptedUrl;
             }
             if (activityBrowserSession.getWebView() != null) activityBrowserSession.getWebView().stopLoading();
-            browserRequestInFlight = false;
-            browserResponseProcessing = false;
+            browserRequestState.inFlight = false;
+            browserRequestState.responseProcessing = false;
             AuthDiagnostics.log(MainActivity.this, "CLOUDFLARE_NATIVE_PAUSE",
                     "callbackPreserved=" + (pendingBrowserCallback != null)
                     + ", queuedRequests=" + browserRequestQueue.size()
@@ -1116,7 +1117,7 @@ public class MainActivity extends Activity {
             java.io.File target = homeModelFile();
             java.io.File temp = new java.io.File(target.getParentFile(), target.getName() + ".tmp");
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) {
-                out.write(rootJson.toString().getBytes(StandardCharsets.UTF_8));
+                out.write(rootJson.function toString() { [native code] }().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
             if (target.exists() && !target.delete()) throw new java.io.IOException("Cannot replace home cache");
@@ -1510,7 +1511,7 @@ public class MainActivity extends Activity {
                     java.io.File target = tvChannelModelFile();
                     java.io.File temp = new java.io.File(target.getParentFile(), target.getName() + ".tmp");
                     try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) {
-                        out.write(rootJson.toString().getBytes(StandardCharsets.UTF_8));
+                        out.write(rootJson.function toString() { [native code] }().getBytes(StandardCharsets.UTF_8));
                         out.getFD().sync();
                     }
                     if (target.exists() && !target.delete()) throw new java.io.IOException("Cannot replace TV channel cache");
@@ -1626,7 +1627,7 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) { }
             }
 
-            String script = buildHomeParallelExtractScript(batchPaths.toString(), feedIndex,
+            String script = buildHomeParallelExtractScript(batchPaths.function toString() { [native code] }(), feedIndex,
                     org.json.JSONObject.quote(currentHtml));
             long batchStarted = android.os.SystemClock.elapsedRealtime();
             evaluateHomeParallelBatch(web, script, value -> {
@@ -2164,7 +2165,7 @@ public class MainActivity extends Activity {
         AuthDiagnostics.log(this, "KINOZAL_LOGOUT_START", "source=sidebar");
         activityBrowserSession.getWebView().evaluateJavascript("(function(){var a=document.querySelector(\"a[href*=\\'logout.php?hash4u=\\']\");return a?a.href:'';})()", value -> {
             String logoutUrl = "";
-            try { logoutUrl = new org.json.JSONTokener(value == null ? "\"\\\"" : value).nextValue().toString(); }
+            try { logoutUrl = new org.json.JSONTokener(value == null ? "\"\\\"" : value).nextValue().function toString() { [native code] }(); }
             catch (Exception ignored) { }
             try {
                 Uri target = Uri.parse(logoutUrl);
@@ -2263,8 +2264,8 @@ public class MainActivity extends Activity {
         if (raw == null || raw.trim().isEmpty()) return "";
         try {
             java.net.URI uri = java.net.URI.create(raw.trim());
-            return uri.isAbsolute() ? uri.toString()
-                    : java.net.URI.create(client.getMirror() + "/").resolve(uri).toString();
+            return uri.isAbsolute() ? uri.function toString() { [native code] }()
+                    : java.net.URI.create(client.getMirror() + "/").resolve(uri).function toString() { [native code] }();
         } catch (Exception ignored) { return raw.trim(); }
     }
 
@@ -2282,7 +2283,7 @@ public class MainActivity extends Activity {
                 if (image != null) {
                     String raw = image.attr("content").trim();
                     if (!raw.isEmpty()) imageUrl = doc.baseUri().isEmpty()
-                            ? resolveImageUrl(raw) : java.net.URI.create(doc.baseUri()).resolve(raw).toString();
+                            ? resolveImageUrl(raw) : java.net.URI.create(doc.baseUri()).resolve(raw).function toString() { [native code] }();
                 }
                 if (imageUrl.isEmpty()) {
                     Element poster = doc.selectFirst("img[src*=/poster/], img[data-src*=/poster/]");
@@ -2396,7 +2397,7 @@ public class MainActivity extends Activity {
         try {
             java.net.URI uri = java.net.URI.create(value.trim());
             java.net.URI base = java.net.URI.create(client.getMirror());
-            if (!uri.isAbsolute()) return base.resolve(uri).toString();
+            if (!uri.isAbsolute()) return base.resolve(uri).function toString() { [native code] }();
 
             // Only translate URLs that point to one of Kinozal's known site mirrors.
             // Poster/CDN hosts are separate from the selected mirror and must stay intact.
@@ -2406,11 +2407,11 @@ public class MainActivity extends Activity {
                     String mirrorHost = java.net.URI.create(knownMirror).getHost();
                     if (mirrorHost != null && host.equalsIgnoreCase(mirrorHost)) {
                         return new java.net.URI(base.getScheme(), null, base.getHost(), base.getPort(),
-                                uri.getPath(), uri.getQuery(), uri.getFragment()).toString();
+                                uri.getPath(), uri.getQuery(), uri.getFragment()).function toString() { [native code] }();
                     }
                 }
             }
-            return uri.toString();
+            return uri.function toString() { [native code] }();
         } catch (Exception ignored) { return value; }
     }
 
@@ -2774,7 +2775,7 @@ public class MainActivity extends Activity {
         // Hide the completed bulk-refresh message automatically, but only if
         // it has not been replaced by a newer refresh status in the meantime.
         if (label != null) {
-            final String completedMessage = label.getText().toString();
+            final String completedMessage = label.getText().function toString() { [native code] }();
             browserHandler.postDelayed(() -> {
                 TextView currentLabel = feedRefreshStatusViews.get(group);
                 LinearLayout currentPanel = feedRefreshPanels.get(group);
@@ -2862,7 +2863,7 @@ public class MainActivity extends Activity {
                     label.setVisibility(View.GONE);
                 } else {
                     label.setText("Лента обновлена: " + title);
-                    final String completedMessage = label.getText().toString();
+                    final String completedMessage = label.getText().function toString() { [native code] }();
                     browserHandler.postDelayed(() -> {
                         TextView currentLabel = feedRefreshStatusViews.get(group);
                         LinearLayout currentPanel = feedRefreshPanels.get(group);
@@ -3629,7 +3630,7 @@ public class MainActivity extends Activity {
         main.addView(searchBar, sbp);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
-        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.function valueOf() { [native code] }(GOLD));
         progress.setVisibility(View.GONE);
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(-1, dp(3));
         progressParams.bottomMargin = dp(5);
@@ -3825,7 +3826,7 @@ public class MainActivity extends Activity {
             rootJson.put("mirror", client.getMirror());
             rootJson.put("savedAt", System.currentTimeMillis());
             rootJson.put("feeds", feeds);
-            writeModelAtomically(collectionsModelFile(), rootJson.toString());
+            writeModelAtomically(collectionsModelFile(), rootJson.function toString() { [native code] }());
         } catch (Exception ignored) { }
     }
 
@@ -4439,12 +4440,12 @@ public class MainActivity extends Activity {
             if (clipboard != null && clipboard.hasPrimaryClip()
                     && clipboard.getPrimaryClip().getItemCount() > 0) {
                 CharSequence value = clipboard.getPrimaryClip().getItemAt(0).coerceToText(this);
-                if (value != null) code.setText(value.toString().trim());
+                if (value != null) code.setText(value.function toString() { [native code] }().trim());
                 else showMessage("В буфере обмена нет текста");
             } else showMessage("Буфер обмена пуст");
         });
         activate.setOnClickListener(v -> {
-            String serial = code.getText().toString().trim();
+            String serial = code.getText().function toString() { [native code] }().trim();
             if (serial.isEmpty()) {
                 showMessage("Введите серийный номер или вставьте его из буфера");
                 code.requestFocus();
@@ -4579,7 +4580,7 @@ public class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("TorrServe")
                 .setView(panel).create();
         save.setOnClickListener(v -> {
-            String value = torrServeAddressField.getText().toString().trim().replaceAll("/+$", "");
+            String value = torrServeAddressField.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
             if (!value.isEmpty() && !validJackettBase(value)) {
                 showMessage("Укажите адрес с http:// или https://");
                 return;
@@ -4597,7 +4598,7 @@ public class MainActivity extends Activity {
     }
 
     private void checkTorrServeConnection() {
-        String base = torrServeAddressField == null ? "" : torrServeAddressField.getText().toString()
+        String base = torrServeAddressField == null ? "" : torrServeAddressField.getText().function toString() { [native code] }()
                 .trim().replaceAll("/+$", "");
         if (base.isEmpty() || !validJackettBase(base)) {
             showMessage("Укажите корректный адрес TorrServe");
@@ -4687,8 +4688,8 @@ public class MainActivity extends Activity {
                 }
                 if (code < 200 || code >= 300)
                     throw new java.io.IOException("/viewed: HTTP " + code + " "
-                            + body.toString().substring(0, Math.min(180, body.length())));
-                org.json.JSONArray entries = new org.json.JSONArray(body.toString());
+                            + body.function toString() { [native code] }().substring(0, Math.min(180, body.length())));
+                org.json.JSONArray entries = new org.json.JSONArray(body.function toString() { [native code] }());
                 final String report = "API /viewed: доступен\n"
                         + "Записей в истории TorrServer: " + entries.length()
                         + "\n\nПроверяется только список истории. Временные позиции воспроизведения "
@@ -4778,7 +4779,7 @@ public class MainActivity extends Activity {
         String[] keys = {FAVORITES_KEY, RECENTLY_VIEWED_KEY, SEARCH_HISTORY_KEY,
                 "mirror", "startup_source", "torrserve_url"};
         for (String key : keys) if (prefs.contains(key)) app.put(key, prefs.getAll().get(key));
-        app.put("advanced_search_presets", loadAdvancedSearchPresets().toString());
+        app.put("advanced_search_presets", loadAdvancedSearchPresets().function toString() { [native code] }());
         root.put("app", app);
         org.json.JSONObject jackett = new org.json.JSONObject();
         for (java.util.Map.Entry<String, ?> entry :
@@ -4798,7 +4799,7 @@ public class MainActivity extends Activity {
     private void exportUserBackup() {
         if (!requirePlusFeature("backup")) return;
         try {
-            String json = buildUserBackup().toString(2);
+            String json = buildUserBackup().function toString() { [native code] }(2);
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("application/json");
@@ -4852,7 +4853,7 @@ public class MainActivity extends Activity {
                     Object savedPresets = app.get("advanced_search_presets");
                     org.json.JSONArray importedPresets = savedPresets instanceof org.json.JSONArray
                             ? (org.json.JSONArray) savedPresets
-                            : new org.json.JSONArray(String.valueOf(savedPresets));
+                            : new org.json.JSONArray(String.function valueOf() { [native code] }(savedPresets));
                     if (!saveAdvancedSearchPresets(importedPresets))
                         throw new java.io.IOException("Не удалось восстановить пресеты");
                 }
@@ -5234,7 +5235,7 @@ public class MainActivity extends Activity {
                     while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
                     body.append(new String(out.toByteArray(), StandardCharsets.UTF_8));
                 }
-                org.json.JSONObject json = new org.json.JSONObject(body.toString());
+                org.json.JSONObject json = new org.json.JSONObject(body.function toString() { [native code] }());
                 if (!json.optBoolean("success", false)) throw new java.io.IOException(json.optString("message", "Не удалось определить страну"));
                 String country = json.optString("country", "не определена");
                 runOnUiThread(() -> target.setText("Страна подключения: " + country));
@@ -5425,9 +5426,9 @@ public class MainActivity extends Activity {
         dialog.setOnShowListener(v -> {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-                String p = primary.getText().toString().trim();
-                String b = backup.getText().toString().trim();
-                String c = custom.getText().toString().trim();
+                String p = primary.getText().function toString() { [native code] }().trim();
+                String b = backup.getText().function toString() { [native code] }().trim();
+                String c = custom.getText().function toString() { [native code] }().trim();
                 if (!validJackettBase(p) || !validJackettBase(b)
                         || (!c.isEmpty() && !validJackettBase(c))) {
                     showMessage("Укажите корректные адреса серверов с http:// или https://");
@@ -5437,7 +5438,7 @@ public class MainActivity extends Activity {
                         .putString("primary", p.replaceAll("/+$", ""))
                         .putString("backup", b.replaceAll("/+$", ""))
                         .putString("custom", c.replaceAll("/+$", ""))
-                        .putString("apikey", key.getText().toString().trim()).apply();
+                        .putString("apikey", key.getText().function toString() { [native code] }().trim()).apply();
                 dialog.dismiss();
                 showMessage("Настройки Jackett сохранены");
             });
@@ -5453,7 +5454,7 @@ public class MainActivity extends Activity {
 
     private void checkJackettCustomServer(EditText addressField, EditText keyField,
                                            Button checkButton, TextView resultView) {
-        String base = addressField.getText().toString().trim().replaceAll("/+$", "");
+        String base = addressField.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
         if (!validJackettBase(base)) {
             resultView.setText("✕");
             resultView.setTextColor(Color.RED);
@@ -5463,7 +5464,7 @@ public class MainActivity extends Activity {
         checkButton.setEnabled(false);
         resultView.setText("…");
         resultView.setTextColor(TEAL);
-        String apiKey = keyField.getText().toString().trim();
+        String apiKey = keyField.getText().function toString() { [native code] }().trim();
         executeSafely(io, () -> {
             HttpURLConnection connection = null;
             boolean success = false;
@@ -5482,7 +5483,7 @@ public class MainActivity extends Activity {
                         byte[] buffer = new byte[2048];
                         int read;
                         while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
-                        String body = output.toString("UTF-8");
+                        String body = output.function toString() { [native code] }("UTF-8");
                         success = body.contains("<caps") || body.contains(":caps");
                         if (!success) error = "Ответ не похож на Torznab API";
                     }
@@ -5594,7 +5595,7 @@ public class MainActivity extends Activity {
                         xml.append(new String(buffer, 0, count, StandardCharsets.UTF_8));
                     input.close();
                     connection.disconnect();
-                    Document rss = Jsoup.parse(xml.toString(), "", org.jsoup.parser.Parser.xmlParser());
+                    Document rss = Jsoup.parse(xml.function toString() { [native code] }(), "", org.jsoup.parser.Parser.xmlParser());
                     found = new ArrayList<>(rss.select("item"));
                     used = server;
                     break;
@@ -6163,14 +6164,14 @@ public class MainActivity extends Activity {
     private void load(String path, String title, String postBody) {
         boolean searchRequest = path != null && path.contains("browse.php?s=");
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_ENTER",
-                "browserBusy=" + browserRequestInFlight + ", queue=" + browserRequestQueue.size()
+                "browserBusy=" + browserRequestState.inFlight + ", queue=" + browserRequestQueue.size()
                 + ", feedLoading=" + browserFeedLoading + ", tvRefresh=" + tvChannelsRefreshInProgress);
         // Do not block user navigation on browserFeedLoading. The request below
         // enters fetchCatalogPageWithRecovery() with userPriority=true and is placed
         // ahead of queued background feeds as soon as the current WebView page ends.
         if (searchRequest && browserFeedLoading) {
             AuthDiagnostics.log(this, "SEARCH_PRIORITY_QUEUE",
-                    "queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
+                    "queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestState.inFlight);
         }
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_STARTED",
                 "transport=" + (activityBrowserSession.getWebView() != null ? "WebView" : "native-http"));
@@ -6192,7 +6193,7 @@ public class MainActivity extends Activity {
                         + ", htmlChars=" + (html == null ? 0 : html.length())
                         + ", error=" + (lastBrowserError == null ? "none" : lastBrowserError)
                         + ", queue=" + browserRequestQueue.size()
-                        + ", inFlight=" + browserRequestInFlight);
+                        + ", inFlight=" + browserRequestState.inFlight);
                 if (html != null && !html.isEmpty()) {
                     lastKinozalConnectionStatus = "установлено";
                     updateSidebarConnectionInfo();
@@ -6281,7 +6282,7 @@ public class MainActivity extends Activity {
                         + ", startupStartedBefore=" + startupCatalogStarted
                         + ", windowFocus=" + hasWindowFocus()
                         + ", webViewAttached=" + (web.getParent() != null)
-                        + ", browserBusy=" + (browserRequestInFlight || pendingBrowserCallback != null)
+                        + ", browserBusy=" + (browserRequestState.inFlight || pendingBrowserCallback != null)
                         + ", browserFeedLoading=" + browserFeedLoading);
 
                 if (firstLaunch) {
@@ -6366,7 +6367,7 @@ public class MainActivity extends Activity {
                 super.onPageStarted(view, url, favicon);
                 AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_PAGE_STARTED",
                         "url=" + safeWebViewLogUrl(url)
-                        + ", requestInFlight=" + browserRequestInFlight
+                        + ", requestInFlight=" + browserRequestState.inFlight
                         + ", challenge=" + cloudflareChallengeInProgress);
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
@@ -6374,28 +6375,28 @@ public class MainActivity extends Activity {
                 super.onReceivedError(view, request, error);
                 if (request.isForMainFrame()) {
                     AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_MAIN_FRAME_ERROR",
-                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            "url=" + safeWebViewLogUrl(request.getUrl().function toString() { [native code] }())
                             + ", code=" + error.getErrorCode()
-                            + ", description=" + safeWebViewLogText(error.getDescription().toString(), 160));
+                            + ", description=" + safeWebViewLogText(error.getDescription().function toString() { [native code] }(), 160));
                 }
                 if (request.isForMainFrame() && pendingBrowserCallback != null
-                        && isCurrentBrowserResponse(view, request.getUrl().toString())) {
+                        && isCurrentBrowserResponse(view, request.getUrl().function toString() { [native code] }())) {
                     // Android reports DNS resolution failures as ERROR_HOST_LOOKUP
                     // (net::ERR_NAME_NOT_RESOLVED). Retry the exact same navigation
                     // twice with a short delay; never treat this as a login failure.
                     if (error.getErrorCode() == WebViewClient.ERROR_HOST_LOOKUP
-                            && browserDnsRetryCount < 2) {
-                        final int attempt = ++browserDnsRetryCount;
+                            && browserRequestState.dnsRetryCount < 2) {
+                        final int attempt = ++browserRequestState.dnsRetryCount;
                         final BrowserPageCallback owner = pendingBrowserCallback;
-                        final String retryUrl = activeBrowserRequestUrl;
+                        final String retryUrl = browserRequestState.activeUrl;
                         long delayMs = attempt == 1 ? 1200L : 3000L;
                         AuthDiagnostics.log(MainActivity.this, "WEB_DNS_RETRY",
                                 "attempt=" + attempt + ", delayMs=" + delayMs
                                         + ", url=" + retryUrl);
                         browserHandler.postDelayed(() -> {
                             if (pendingBrowserCallback == owner
-                                    && browserRequestInFlight
-                                    && retryUrl.equals(activeBrowserRequestUrl)
+                                    && browserRequestState.inFlight
+                                    && retryUrl.equals(browserRequestState.activeUrl)
                                     && !isFinishing() && !isDestroyed()) {
                                 view.loadUrl(retryUrl);
                             }
@@ -6413,13 +6414,13 @@ public class MainActivity extends Activity {
                 super.onReceivedHttpError(view, request, response);
                 if (request.isForMainFrame()) {
                     AuthDiagnostics.log(MainActivity.this, "WEBVIEW_SESSION_HTTP_ERROR",
-                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            "url=" + safeWebViewLogUrl(request.getUrl().function toString() { [native code] }())
                             + ", status=" + response.getStatusCode()
                             + ", reason=" + safeWebViewLogText(response.getReasonPhrase(), 120)
                             + ", challenge=" + cloudflareChallengeInProgress);
                 }
                 if (request.isForMainFrame() && pendingBrowserCallback != null
-                        && isCurrentBrowserResponse(view, request.getUrl().toString())) {
+                        && isCurrentBrowserResponse(view, request.getUrl().function toString() { [native code] }())) {
                     // Cloudflare commonly serves its JavaScript challenge with HTTP 403.
                     // Do not discard that document: onPageFinished must inspect it and
                     // give the existing WebView time to complete the browser challenge.
@@ -6439,7 +6440,7 @@ public class MainActivity extends Activity {
                         cloudflareChallengeInProgress = true;
                         browserRequestQueue.clear();
                         client.getCloudflareChallengeController().beginBrowserChallenge(
-                                request.getUrl().toString(), response.getStatusCode(), null);
+                                request.getUrl().function toString() { [native code] }(), response.getStatusCode(), null);
                         appendFeedDiagnostic("CLOUDFLARE_HTTP_403",
                                 "allowing WebView challenge document; url=" + request.getUrl());
                         return;
@@ -6454,7 +6455,7 @@ public class MainActivity extends Activity {
                     android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
                 handler.cancel();
                 if (pendingBrowserCallback != null && isCurrentBrowserResponse(view, view.getUrl())) {
-                    lastBrowserError = "Ошибка SSL: " + error.toString();
+                    lastBrowserError = "Ошибка SSL: " + error.function toString() { [native code] }();
                     BrowserPageCallback cb = pendingBrowserCallback;
                     cb.onPage(null, lastBrowserError);
                 }
@@ -6465,15 +6466,15 @@ public class MainActivity extends Activity {
                         "url=" + safeWebViewLogUrl(url)
                         + ", title=" + safeWebViewLogText(view.getTitle(), 120)
                         + ", progress=" + view.getProgress()
-                        + ", requestInFlight=" + browserRequestInFlight
+                        + ", requestInFlight=" + browserRequestState.inFlight
                         + ", challenge=" + cloudflareChallengeInProgress);
                 if (pendingKinozalLogout && view == activityBrowserSession.getWebView()) {
                     finishSidebarLogout(view);
                     return;
                 }
-                if (pendingBrowserCallback != null && !browserResponseProcessing
+                if (pendingBrowserCallback != null && !browserRequestState.responseProcessing
                         && isCurrentBrowserResponse(view, url)) {
-                    browserResponseProcessing = true;
+                    browserRequestState.responseProcessing = true;
                     long pageFinishedAt = android.os.SystemClock.elapsedRealtime();
                     logBrowsePerf("webview-page-finished",
                             browsePerfStartedAtMs > 0 ? pageFinishedAt - browsePerfStartedAtMs : -1,
@@ -6508,13 +6509,13 @@ public class MainActivity extends Activity {
                             client.getCloudflareChallengeController().beginBrowserChallenge(
                                     view.getUrl() == null ? url : view.getUrl(), 403, null);
                             cloudflareWindowForChallenge = true;
-                            pendingCloudflareChallengeUrl = activeBrowserRequestUrl;
+                            pendingCloudflareChallengeUrl = browserRequestState.activeUrl;
                             appendFeedDiagnostic("CLOUDFLARE_CHALLENGE",
                                     "real WebView navigation waiting for challenge completion; url=" + url);
                             // Keep the original request pending. Complete the challenge in a
                             // dedicated Activity/WebView; do not reparent the hidden catalogue WebView.
-                            pendingCloudflareChallengeUrl = activeBrowserRequestUrl == null
-                                    || activeBrowserRequestUrl.isEmpty() ? url : activeBrowserRequestUrl;
+                            pendingCloudflareChallengeUrl = browserRequestState.activeUrl == null
+                                    || browserRequestState.activeUrl.isEmpty() ? url : browserRequestState.activeUrl;
                             browserHandler.post(() -> launchCloudflareActivity(pendingCloudflareChallengeUrl));
                             return;
                         }
@@ -6579,8 +6580,8 @@ public class MainActivity extends Activity {
             if (actualUri != null && actualUri.getHost() != null
                     && actualUri.getHost().equalsIgnoreCase(Uri.parse(client.getMirror()).getHost())
                     && "/my.php".equalsIgnoreCase(actualPath)
-                    && activeBrowserRequestUrl != null && !activeBrowserRequestUrl.isEmpty()) {
-                String retryUrl = activeBrowserRequestUrl;
+                    && browserRequestState.activeUrl != null && !browserRequestState.activeUrl.isEmpty()) {
+                String retryUrl = browserRequestState.activeUrl;
                 AuthDiagnostics.log(this, "CLOUDFLARE_PROFILE_NAVIGATION_RECOVERY",
                         "profileUrl=" + currentUrl + ", retry=" + retryUrl);
                 pendingCloudflareChallengeUrl = retryUrl;
@@ -6706,7 +6707,7 @@ public class MainActivity extends Activity {
                                 && !cloudflareClearanceReloadIssued) {
                             String protectedUrl = pendingCloudflareChallengeUrl;
                             if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
-                                protectedUrl = activeBrowserRequestUrl;
+                                protectedUrl = browserRequestState.activeUrl;
                             }
                             if (nativeCookieSnapshot != null && !nativeCookieSnapshot.trim().isEmpty()) {
                                 browserSessions.cookies().flush();
@@ -6767,7 +6768,7 @@ public class MainActivity extends Activity {
 
                             String protectedUrl = pendingCloudflareChallengeUrl;
                             if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
-                                protectedUrl = activeBrowserRequestUrl;
+                                protectedUrl = browserRequestState.activeUrl;
                             }
                             if (protectedUrl == null || protectedUrl.trim().isEmpty()) {
                                 cloudflareChallengeInProgress = false;
@@ -6974,7 +6975,7 @@ public class MainActivity extends Activity {
     private void fetchBrowserPage(String path, String postBody,
             java.util.function.Consumer<String> callback, boolean userPriority) {
         final long webRequestStartedAt = RuntimeDiagnostics.now();
-        RuntimeDiagnostics.event("WEB_REQUEST_START", "path=" + path + ", queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
+        RuntimeDiagnostics.event("WEB_REQUEST_START", "path=" + path + ", queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestState.inFlight);
         // Cloudflare owns the single WebView/network lane until the protected
         // page has been reloaded and delivered. Never let queued catalogue work
         // start another request while the challenge is active.
@@ -7000,7 +7001,7 @@ public class MainActivity extends Activity {
         }
         // The hidden WebView is a single navigation lane. Never cancel an active
         // request just because another screen/feed asks for a page.
-        if (browserRequestInFlight || pendingBrowserCallback != null) {
+        if (browserRequestState.inFlight || pendingBrowserCallback != null) {
             // Keep the queue bounded and preserve user-request priority. The
             // queue applies both decisions atomically; MainActivity retains all
             // WebView, Cloudflare, and callback lifecycle ownership.
@@ -7014,8 +7015,8 @@ public class MainActivity extends Activity {
             }
             if (path != null && path.contains("browse.php?s=")) AuthDiagnostics.log(this,
                     "SEARCH_QUEUED", "priority=" + userPriority + ", queue=" + browserRequestQueue.size()
-                    + ", activePath=" + activeBrowserRequestUrl
-                    + ", responseProcessing=" + browserResponseProcessing);
+                    + ", activePath=" + browserRequestState.activeUrl
+                    + ", responseProcessing=" + browserRequestState.responseProcessing);
             AuthDiagnostics.log(this, userPriority ? "WEB_REQUEST_QUEUED_PRIORITY" : "WEB_REQUEST_QUEUED",
                     "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
             return;
@@ -7024,10 +7025,10 @@ public class MainActivity extends Activity {
         web.setVisibility(View.INVISIBLE);
         if (web.getParent() == null) root.addView(web, new LinearLayout.LayoutParams(1, 1));
         String target = requestedTarget;
-        activeBrowserRequestUrl = target;
-        browserDnsRetryCount = 0;
-        browserRequestInFlight = true;
-        browserResponseProcessing = false;
+        browserRequestState.activeUrl = target;
+        browserRequestState.dnsRetryCount = 0;
+        browserRequestState.inFlight = true;
+        browserRequestState.responseProcessing = false;
         // The diagnostic belongs to this request only. Clear the previous
         // request's error before navigation so it cannot trigger a false relogin.
         lastBrowserError = null;
@@ -7046,7 +7047,7 @@ public class MainActivity extends Activity {
             RuntimeDiagnostics.event("WEB_REQUEST_END", "path=" + path + ", durationMs=" + (RuntimeDiagnostics.now() - webRequestStartedAt) + ", error=" + (error == null ? "none" : error.getClass().getSimpleName()) + ", htmlChars=" + (html == null ? 0 : html.length()));
             if (error != null) lastBrowserError = error;
             pendingBrowserCallback = null;
-            browserResponseProcessing = false;
+            browserRequestState.responseProcessing = false;
             browserRequestWatchdog.cancel();
             runOnUiThread(() -> {
                 String result = error == null ? html : null;
@@ -7055,8 +7056,8 @@ public class MainActivity extends Activity {
                 // Feed requests and catalogue navigation must recover an expired
                 // session in the same way. Previously only load() did this, so
                 // a long-idle session could leave Home/Collections empty.
-                browserRequestInFlight = false;
-                activeBrowserRequestUrl = "";
+                browserRequestState.inFlight = false;
+                browserRequestState.activeUrl = "";
                 if (loginRedirect && !autoSessionRestoreInProgress
                         && client.getSavedCredentials() != null) {
                     if (sessionRecheckInProgress) {
@@ -7166,11 +7167,11 @@ public class MainActivity extends Activity {
 
     private void runNextBrowserRequest() {
         if (cloudflareChallengeInProgress || client.getCloudflareChallengeController().isInProgress()
-                || browserRequestInFlight || autoSessionRestoreInProgress
+                || browserRequestState.inFlight || autoSessionRestoreInProgress
                 || browserRequestQueue.isEmpty()) {
             if (!browserRequestQueue.isEmpty()) AuthDiagnostics.log(this, "WEB_QUEUE_BLOCKED",
                     "queue=" + browserRequestQueue.size() + ", challenge=" + cloudflareChallengeInProgress
-                    + ", inFlight=" + browserRequestInFlight + ", sessionRestore=" + autoSessionRestoreInProgress);
+                    + ", inFlight=" + browserRequestState.inFlight + ", sessionRestore=" + autoSessionRestoreInProgress);
             return;
         }
         Runnable next = browserRequestQueue.pollFirst();
@@ -7178,13 +7179,13 @@ public class MainActivity extends Activity {
     }
 
     private boolean isCurrentBrowserResponse(WebView view, String url) {
-        if (view == null || url == null || activeBrowserRequestUrl == null
-                || activeBrowserRequestUrl.isEmpty()) return false;
+        if (view == null || url == null || browserRequestState.activeUrl == null
+                || browserRequestState.activeUrl.isEmpty()) return false;
         String current = view.getUrl();
         if (current == null) return false;
         Uri reported = Uri.parse(url);
         Uri actual = Uri.parse(current);
-        Uri expected = Uri.parse(activeBrowserRequestUrl);
+        Uri expected = Uri.parse(browserRequestState.activeUrl);
         if (!sameCloudflareDocument(reported, actual)) return false;
         String actualHost = actual.getHost();
         String expectedHost = expected.getHost();
@@ -7196,7 +7197,7 @@ public class MainActivity extends Activity {
         if (actualPath.equals(expectedPath)
                 && (java.util.Objects.equals(actual.getQuery(), expected.getQuery())
                     || isCloudflareOnlyQueryChange(expected, actual))) return true;
-        if (isCloudflareChallengeContinuation(activeBrowserRequestUrl, current)) return true;
+        if (isCloudflareChallengeContinuation(browserRequestState.activeUrl, current)) return true;
         String path = actualPath.toLowerCase(java.util.Locale.ROOT);
         if (path.matches(".*/(browse|browser)\\.php")) return true;
         return path.matches(".*/(login|takelogin)\\.php");
@@ -7718,7 +7719,7 @@ public class MainActivity extends Activity {
         org.json.JSONArray array = new org.json.JSONArray();
         for (String value : history) array.put(value);
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(SEARCH_HISTORY_KEY, array.toString()).apply();
+                .putString(SEARCH_HISTORY_KEY, array.function toString() { [native code] }()).apply();
     }
 
     private void showSearchHistory() {
@@ -7787,7 +7788,7 @@ public class MainActivity extends Activity {
                     final boolean clearanceUpdated = updated;
                     browserHandler.post(() -> {
                         String retry = pendingCloudflareChallengeUrl;
-                        if (retry == null || retry.isEmpty()) retry = activeBrowserRequestUrl;
+                        if (retry == null || retry.isEmpty()) retry = browserRequestState.activeUrl;
                         pendingCloudflareChallengeUrl = "";
                         if (!clearanceUpdated) {
                             cloudflareChallengeInProgress = false;
@@ -7801,22 +7802,22 @@ public class MainActivity extends Activity {
                         }
                         cloudflareChallengeInProgress = false;
                         cloudflareWindowForChallenge = false;
-                        browserResponseProcessing = false;
+                        browserRequestState.responseProcessing = false;
                         client.getCloudflareChallengeController().onChallengeFinished();
                         if (pendingBrowserCallback != null && retry != null && !retry.isEmpty()) {
                             // Re-arm the same request owner before navigating. This lets
                             // onPageFinished deliver HTML to the original callback instead
                             // of loading a detached page with no consumer.
-                            activeBrowserRequestUrl = retry;
-                            browserRequestInFlight = true;
+                            browserRequestState.activeUrl = retry;
+                            browserRequestState.inFlight = true;
                             activityBrowserSession.getWebView().stopLoading();
                             activityBrowserSession.getWebView().loadUrl(retry);
                             AuthDiagnostics.log(MainActivity.this, "CF_REQUEST_RESUMED",
                                     "callbackPreserved=true, url=" + safeWebViewLogUrl(retry)
                                     + ", queuedRequests=" + browserRequestQueue.size());
                         } else {
-                            browserRequestInFlight = false;
-                            activeBrowserRequestUrl = "";
+                            browserRequestState.inFlight = false;
+                            browserRequestState.activeUrl = "";
                             AuthDiagnostics.log(MainActivity.this, "CF_REQUEST_RESUMED",
                                     "callbackPreserved=false, queuedRequests=" + browserRequestQueue.size());
                             runNextBrowserRequest();
@@ -7829,7 +7830,7 @@ public class MainActivity extends Activity {
             } else {
                 cloudflareChallengeInProgress = false;
                 cloudflareWindowForChallenge = false;
-                browserResponseProcessing = false;
+                browserRequestState.responseProcessing = false;
                 pendingCloudflareChallengeUrl = "";
                 client.getCloudflareChallengeController().onChallengeDismissed();
                 AuthDiagnostics.log(this, "CF_ACTIVITY_RETURN", "success=false; challenge cancelled");
@@ -7883,7 +7884,7 @@ public class MainActivity extends Activity {
         final String label;
         final String value;
         FilterOption(String label, String value) { this.label = label; this.value = value; }
-        @Override public String toString() { return label; }
+        @Override public String function toString() { [native code] }() { return label; }
     }
 
     private android.widget.Spinner addFilterSpinner(LinearLayout parent, String label,
@@ -8002,7 +8003,7 @@ public class MainActivity extends Activity {
         years[0] = new FilterOption("Все года", "0");
         for (int i = 1; i < years.length; i++) {
             int year = 2026 - (i - 1);
-            years[i] = new FilterOption(String.valueOf(year), String.valueOf(year));
+            years[i] = new FilterOption(String.function valueOf() { [native code] }(year), String.function valueOf() { [native code] }(year));
         }
 
         ScrollView scroll = new ScrollView(this);
@@ -8020,7 +8021,7 @@ public class MainActivity extends Activity {
         query.setTextColor(Color.WHITE);
         query.setHintTextColor(TEAL);
         query.setHint("Название раздачи");
-        query.setText(search == null ? "" : search.getText().toString());
+        query.setText(search == null ? "" : search.getText().function toString() { [native code] }());
         query.setTextSize(fontSize(16));
         query.setSelectAllOnFocus(false);
         query.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -8059,7 +8060,7 @@ public class MainActivity extends Activity {
         CheckBox remember = new CheckBox(this);
         remember.setText("Запомнить параметры фильтра");
         remember.setTextColor(Color.WHITE);
-        remember.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        remember.setButtonTintList(android.content.res.ColorStateList.function valueOf() { [native code] }(GOLD));
         remember.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getBoolean("advanced_search_remember", true));
         panel.addView(remember);
@@ -8135,13 +8136,13 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Новый пресет")
                     .setView(nameInput).setNegativeButton("Отмена", null)
                     .setPositiveButton("Сохранить", (d, whichButton) -> {
-                        String enteredName = nameInput.getText().toString().trim();
+                        String enteredName = nameInput.getText().function toString() { [native code] }().trim();
                         final String name = enteredName.isEmpty()
                                 ? "Поиск " + (storedPresets.length() + 1) : enteredName;
                         try {
                             org.json.JSONObject preset = new org.json.JSONObject();
                             preset.put("name", name);
-                            preset.put("q", query.getText().toString().trim());
+                            preset.put("q", query.getText().function toString() { [native code] }().trim());
                             String[] keys = {"g", "c", "v", "d", "w", "t", "f"};
                             for (int i = 0; i < keys.length; i++)
                                 preset.put(keys[i], ((FilterOption) filterSpinners[i].getSelectedItem()).value);
@@ -8197,7 +8198,7 @@ public class MainActivity extends Activity {
         dialog.setOnShowListener(ignored -> {
             Button apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             apply.setOnClickListener(v -> {
-                String q = query.getText().toString().trim();
+                String q = query.getText().function toString() { [native code] }().trim();
                 try {
                     StringBuilder path = new StringBuilder("browse.php?");
                     appendFilterParam(path, "s", q);
@@ -8217,12 +8218,12 @@ public class MainActivity extends Activity {
                         for (int i = 0; i < keys.length; i++)
                             last.put(keys[i], ((FilterOption) filterSpinners[i].getSelectedItem()).value);
                         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                                .putString("advanced_search_last", last.toString()).apply();
+                                .putString("advanced_search_last", last.function toString() { [native code] }()).apply();
                     }
                     if (search != null) search.setText(q);
                     page = 0;
                     String title = q.isEmpty() ? "Фильтр раздач" : "Поиск: " + q;
-                    load(path.toString(), title);
+                    load(path.function toString() { [native code] }(), title);
                     dialog.dismiss();
                 } catch (Exception e) {
                     showMessage("Не удалось сформировать параметры поиска: " + safe(e.getMessage()));
@@ -8265,7 +8266,7 @@ public class MainActivity extends Activity {
 
     private boolean saveAdvancedSearchPresets(org.json.JSONArray presets) {
         if (presets == null) return false;
-        String serialized = presets.toString();
+        String serialized = presets.function toString() { [native code] }();
         boolean primarySaved = getSharedPreferences("kinozal_search_presets", MODE_PRIVATE)
                 .edit().putString("presets", serialized).commit();
         boolean backupSaved = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -8290,9 +8291,9 @@ public class MainActivity extends Activity {
     }
 
     private void submitSearch() {
-        String q = search.getText().toString().trim(); if (q.isEmpty()) return;
+        String q = search.getText().function toString() { [native code] }().trim(); if (q.isEmpty()) return;
         AuthDiagnostics.log(this, "SEARCH_SUBMIT", "queryLength=" + q.length()
-                + ", browserBusy=" + (browserRequestInFlight || pendingBrowserCallback != null)
+                + ", browserBusy=" + (browserRequestState.inFlight || pendingBrowserCallback != null)
                 + ", queue=" + browserRequestQueue.size()
                 + ", feedLoading=" + browserFeedLoading
                 + ", tvRefresh=" + tvChannelsRefreshInProgress
@@ -8300,7 +8301,7 @@ public class MainActivity extends Activity {
                 + ", sessionRestore=" + autoSessionRestoreInProgress);
         RuntimeDiagnostics.event("SEARCH_SUBMIT", "queryLength=" + q.length()
                 + ", queue=" + browserRequestQueue.size()
-                + ", inFlight=" + browserRequestInFlight);
+                + ", inFlight=" + browserRequestState.inFlight);
         saveSearchHistory(q);
         try { load("browse.php?s=" + URLEncoder.encode(q, "UTF-8"), "Поиск: " + q); }
         catch (Exception e) {
@@ -8337,7 +8338,7 @@ public class MainActivity extends Activity {
                     boolean categoryLink = lower.matches(".*(?:[?&](?:cat|category|browse|section|c)=|/browse\\.php\\?).*");
                     if (!categoryLink) continue;
                     String absolute = a.absUrl("href");
-                    if (absolute.isEmpty()) absolute = java.net.URI.create(client.getMirror() + "/").resolve(href).toString();
+                    if (absolute.isEmpty()) absolute = java.net.URI.create(client.getMirror() + "/").resolve(href).function toString() { [native code] }();
                     try {
                         java.net.URI base = java.net.URI.create(client.getMirror());
                         java.net.URI target = java.net.URI.create(absolute);
@@ -8387,7 +8388,7 @@ public class MainActivity extends Activity {
                         Category item = new Category(); item.title = label;
                         item.method = form != null && form.attr("method").equalsIgnoreCase("post") ? "POST" : "GET";
                         if ("POST".equals(item.method)) {
-                            item.href = action; item.body = encoded.toString();
+                            item.href = action; item.body = encoded.function toString() { [native code] }();
                         } else {
                             item.href = action + (action.contains("?") ? "&" : "?") + encoded;
                         }
@@ -8444,7 +8445,7 @@ public class MainActivity extends Activity {
         try {
             Uri uri = Uri.parse(value);
             // Query strings may contain Cloudflare challenge tokens; never log them.
-            return uri.buildUpon().clearQuery().fragment(null).build().toString();
+            return uri.buildUpon().clearQuery().fragment(null).build().function toString() { [native code] }();
         } catch (Exception ignored) {
             return value.split("\\?", 2)[0];
         }
@@ -8501,8 +8502,8 @@ public class MainActivity extends Activity {
         // profile and torrent-detail requests. Reparenting it while a request is
         // loading changes the main-frame URL and invalidates that request's callback.
         // Wait until the single WebView lane and its bounded queue are fully idle.
-        if (!cloudflareChallengeInProgress && (browserRequestInFlight || pendingBrowserCallback != null
-                || browserResponseProcessing || autoSessionRestoreInProgress
+        if (!cloudflareChallengeInProgress && (browserRequestState.inFlight || pendingBrowserCallback != null
+                || browserRequestState.responseProcessing || autoSessionRestoreInProgress
                 || sessionRecheckInProgress || !browserRequestQueue.isEmpty())) {
             // Authorization is an explicit user action and must not wait behind
             // the "Все раздачи" startup feed. Cancel only the in-flight hidden
@@ -8510,7 +8511,7 @@ public class MainActivity extends Activity {
             // Cloudflare challenge navigation is excluded above and is never cancelled.
             AuthDiagnostics.log(this, "AUTHORIZATION_PREEMPTS_BROWSER_FEED",
                     "queuedRequests=" + browserRequestQueue.size()
-                    + ", requestInFlight=" + browserRequestInFlight);
+                    + ", requestInFlight=" + browserRequestState.inFlight);
             browserRequestQueue.clear();
             if (activityBrowserSession.getWebView() != null) activityBrowserSession.getWebView().stopLoading();
             BrowserPageCallback interrupted = pendingBrowserCallback;
@@ -8518,9 +8519,9 @@ public class MainActivity extends Activity {
                 interrupted.onPage(null, "Загрузка каталога прервана для открытия авторизации.");
             }
             pendingBrowserCallback = null;
-            browserRequestInFlight = false;
-            browserResponseProcessing = false;
-            activeBrowserRequestUrl = "";
+            browserRequestState.inFlight = false;
+            browserRequestState.responseProcessing = false;
+            browserRequestState.activeUrl = "";
             browserRequestWatchdog.cancel();
         }
         final String base = client.getMirror();
@@ -8640,9 +8641,9 @@ public class MainActivity extends Activity {
                 super.onReceivedError(view, request, error);
                 if (request.isForMainFrame()) {
                     AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_MAIN_FRAME_ERROR",
-                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            "url=" + safeWebViewLogUrl(request.getUrl().function toString() { [native code] }())
                             + ", code=" + error.getErrorCode()
-                            + ", description=" + safeWebViewLogText(error.getDescription().toString(), 160));
+                            + ", description=" + safeWebViewLogText(error.getDescription().function toString() { [native code] }(), 160));
                 }
             }
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
@@ -8650,7 +8651,7 @@ public class MainActivity extends Activity {
                 super.onReceivedHttpError(view, request, response);
                 if (request.isForMainFrame()) {
                     AuthDiagnostics.log(MainActivity.this, "WEBVIEW_AUTH_HTTP_ERROR",
-                            "url=" + safeWebViewLogUrl(request.getUrl().toString())
+                            "url=" + safeWebViewLogUrl(request.getUrl().function toString() { [native code] }())
                             + ", status=" + response.getStatusCode()
                             + ", reason=" + safeWebViewLogText(response.getReasonPhrase(), 120));
                 }
@@ -8845,8 +8846,8 @@ public class MainActivity extends Activity {
         });
 
         insert.setOnClickListener(v -> {
-            String username = loginField.getText().toString();
-            String password = passwordField.getText().toString();
+            String username = loginField.getText().function toString() { [native code] }();
+            String password = passwordField.getText().function toString() { [native code] }();
             if (username.trim().isEmpty() || password.isEmpty()) {
                 showMessage("Заполните логин и пароль.");
                 return;
@@ -8873,8 +8874,8 @@ public class MainActivity extends Activity {
             });
         });
         signIn.setOnClickListener(v -> {
-            String username = loginField.getText().toString();
-            String password = passwordField.getText().toString();
+            String username = loginField.getText().function toString() { [native code] }();
+            String password = passwordField.getText().function toString() { [native code] }();
             if (username.trim().isEmpty() || password.isEmpty()) {
                 showMessage("Заполните логин и пароль.");
                 return;
@@ -9260,7 +9261,7 @@ public class MainActivity extends Activity {
                         android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
             }, 180);
             inputDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String value = editor.getText().toString();
+                String value = editor.getText().function toString() { [native code] }();
                 String quoted = org.json.JSONObject.quote(value);
                 String script = "(function(){var e=window.__kinozalTarget;"
                         + "if(!e||!e.isConnected)return 'NO_FIELD';e.focus();"
@@ -9307,7 +9308,7 @@ public class MainActivity extends Activity {
         content.addView(address, new LinearLayout.LayoutParams(-1, dp(48)));
         new AlertDialog.Builder(this).setTitle("Своё зеркало").setView(content)
                 .setPositiveButton("Сохранить", (d, which) -> {
-                    String value = address.getText().toString().trim();
+                    String value = address.getText().function toString() { [native code] }().trim();
                     if (!value.matches("(?i)^https://[^/\\s]+/?$")) {
                         showMessage("Введите полный HTTPS-адрес зеркала, например https://kinozal.me");
                         return;
@@ -9362,7 +9363,7 @@ public class MainActivity extends Activity {
                 array.put(o);
             } catch (Exception ignored) { }
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(FAVORITES_KEY, array.toString()).apply();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(FAVORITES_KEY, array.function toString() { [native code] }()).apply();
         TvHomeChannels.refreshFavorites(this);
         scheduleCloudSync();
     }
@@ -9468,7 +9469,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) { }
         }
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(RECENTLY_VIEWED_KEY, array.toString()).apply();
+                .putString(RECENTLY_VIEWED_KEY, array.function toString() { [native code] }()).apply();
         TvHomeChannels.refreshContinue(this);
         scheduleCloudSync();
     }
@@ -9500,7 +9501,7 @@ public class MainActivity extends Activity {
     }
 
     private List<Torrent> filterLocalItems(List<Torrent> source) {
-        String query = localListSearch == null ? "" : localListSearch.getText().toString().trim()
+        String query = localListSearch == null ? "" : localListSearch.getText().function toString() { [native code] }().trim()
                 .toLowerCase(java.util.Locale.ROOT);
         if (query.isEmpty()) return new ArrayList<>(source);
         List<Torrent> filtered = new ArrayList<>();
@@ -9576,7 +9577,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) { }
         }
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(RECENTLY_VIEWED_KEY, array.toString()).apply();
+                .putString(RECENTLY_VIEWED_KEY, array.function toString() { [native code] }()).apply();
         TvHomeChannels.refreshContinue(this);
         scheduleCloudSync();
     }
@@ -9833,7 +9834,7 @@ public class MainActivity extends Activity {
                     int filled = Math.max(0, Math.min(10, (int)Math.round(Double.parseDouble(width.group(1)) / 10.0)));
                     StringBuilder stars = new StringBuilder();
                     for (int i = 0; i < 10; i++) stars.append(i < filled ? "★" : "☆");
-                    data.kinozalStars = stars.toString();
+                    data.kinozalStars = stars.function toString() { [native code] }();
                 } catch (Exception ignored) { }
             }
         }
@@ -9928,7 +9929,7 @@ public class MainActivity extends Activity {
             String src = ogImage.attr("content").trim();
             if (!src.isEmpty()) data.poster = src.startsWith("http") ? src
                     : doc.baseUri().isEmpty() ? src
-                    : java.net.URI.create(doc.baseUri()).resolve(src).toString();
+                    : java.net.URI.create(doc.baseUri()).resolve(src).function toString() { [native code] }();
         }
         if (data.poster.isEmpty()) {
             Element poster = doc.selectFirst("img[src*=/poster/]");
@@ -9960,7 +9961,7 @@ public class MainActivity extends Activity {
                 .clearQuery()
                 .appendQueryParameter("id", details.releaseRequestId)
                 .appendQueryParameter("pagesd", details.releasePagesd)
-                .build().toString();
+                .build().function toString() { [native code] }();
         java.util.function.Consumer<String> onHtml = html -> {
             String release = "";
             if (html != null && !html.trim().isEmpty()) {
@@ -10004,7 +10005,7 @@ public class MainActivity extends Activity {
         } else if (!details.similarRequestId.isEmpty() && !details.similarPagesd.isEmpty()) {
             endpoint = Uri.parse(details.sourcePage).buildUpon().path("/get_srv_details.php")
                     .clearQuery().appendQueryParameter("id", details.similarRequestId)
-                    .appendQueryParameter("pagesd", details.similarPagesd).build().toString();
+                    .appendQueryParameter("pagesd", details.similarPagesd).build().function toString() { [native code] }();
         } else {
             details.similarLoaded = true;
             details.similarLoading = false;
@@ -10065,7 +10066,7 @@ public class MainActivity extends Activity {
                 .clearQuery()
                 .appendQueryParameter("id", details.screenshotRequestId)
                 .appendQueryParameter("pagesd", details.screenshotPagesd)
-                .build().toString();
+                .build().function toString() { [native code] }();
 
         java.util.function.Consumer<String> onHtml = html -> {
             if (html != null && !html.trim().isEmpty()) {
@@ -10121,13 +10122,13 @@ public class MainActivity extends Activity {
             StringBuilder value = new StringBuilder();
             for (org.jsoup.nodes.Node node = bold.nextSibling(); node != null; node = node.nextSibling()) {
                 if (node instanceof Element && ((Element) node).tagName().equalsIgnoreCase("b")) break;
-                String part = org.jsoup.Jsoup.parse(node.toString()).text().trim();
+                String part = org.jsoup.Jsoup.parse(node.function toString() { [native code] }()).text().trim();
                 if (!part.isEmpty()) {
                     if (value.length() > 0) value.append(' ');
                     value.append(part);
                 }
             }
-            String text = value.toString().replaceAll("\\s+", " ").trim();
+            String text = value.function toString() { [native code] }().replaceAll("\\s+", " ").trim();
             if (!text.isEmpty()) fields.put(label, text);
         }
     }
@@ -10777,7 +10778,7 @@ public class MainActivity extends Activity {
                 .clearQuery()
                 .appendQueryParameter("id", releaseId)
                 .appendQueryParameter("action", "2")
-                .build().toString();
+                .build().function toString() { [native code] }();
 
         fetchBrowserPage(endpoint, null, response -> {
             if (requestId != pendingInfoHashRequestId
@@ -10888,7 +10889,7 @@ public class MainActivity extends Activity {
         CheckBox prefer = new CheckBox(this);
         prefer.setText("Предпочитать Seedpipe вместо TorrServe");
         prefer.setTextColor(Color.WHITE);
-        prefer.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        prefer.setButtonTintList(android.content.res.ColorStateList.function valueOf() { [native code] }(GOLD));
         prefer.setChecked(prefs.getBoolean("seedpipe_preferred", false));
         panel.addView(prefer);
 
@@ -10939,7 +10940,7 @@ public class MainActivity extends Activity {
 
         torrClear.setOnClickListener(v -> torrServeAddressField.setText(""));
         torrSave.setOnClickListener(v -> {
-            String value = torrServeAddressField.getText().toString().trim().replaceAll("/+$", "");
+            String value = torrServeAddressField.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
             if (!value.isEmpty() && !validJackettBase(value)) {
                 showMessage("Укажите адрес с http:// или https://");
                 return;
@@ -10950,7 +10951,7 @@ public class MainActivity extends Activity {
         torrTest.setOnClickListener(v -> checkTorrServeConnection());
         connect.setOnClickListener(v -> {
             if (!requirePlusFeature("seedpipe_streaming")) return;
-            String address = seedUrl.getText().toString().trim().replaceAll("/+$", "");
+            String address = seedUrl.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
             if (!(address.startsWith("http://") || address.startsWith("https://"))) {
                 showMessage("Укажите полный адрес Seedpipe, начиная с http:// или https://");
                 return;
@@ -11018,13 +11019,13 @@ public class MainActivity extends Activity {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(GOLD);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String torr = torrServeAddressField.getText().toString().trim().replaceAll("/+$", "");
+                String torr = torrServeAddressField.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
                 if (!torr.isEmpty() && !validJackettBase(torr)) {
                     showMessage("Укажите адрес TorrServe с http:// или https://");
                     return;
                 }
                 if (seedpipeAvailable) {
-                    String seed = seedUrl.getText().toString().trim().replaceAll("/+$", "");
+                    String seed = seedUrl.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
                     if (!(seed.startsWith("http://") || seed.startsWith("https://"))) {
                         showMessage("Укажите полный адрес Seedpipe, начиная с http:// или https://");
                         return;
@@ -11057,7 +11058,7 @@ public class MainActivity extends Activity {
         CheckBox prefer = new CheckBox(this);
         prefer.setText("Предпочитать Seedpipe вместо TorrServe");
         prefer.setTextColor(Color.WHITE);
-        prefer.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        prefer.setButtonTintList(android.content.res.ColorStateList.function valueOf() { [native code] }(GOLD));
         prefer.setChecked(prefs.getBoolean("seedpipe_preferred", false));
         panel.addView(prefer);
 
@@ -11094,7 +11095,7 @@ public class MainActivity extends Activity {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(GOLD);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String address = url.getText().toString().trim().replaceAll("/+$", "");
+                String address = url.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
                 if (!(address.startsWith("http://") || address.startsWith("https://"))) {
                     showMessage("Укажите полный адрес Seedpipe, начиная с http:// или https://");
                     return;
@@ -11105,7 +11106,7 @@ public class MainActivity extends Activity {
                 showMessage("Настройки Seedpipe сохранены");
             });
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-                String address = url.getText().toString().trim().replaceAll("/+$", "");
+                String address = url.getText().function toString() { [native code] }().trim().replaceAll("/+$", "");
                 if (!(address.startsWith("http://") || address.startsWith("https://"))) {
                     showMessage("Укажите полный адрес Seedpipe, начиная с http:// или https://");
                     return;
@@ -11235,7 +11236,7 @@ public class MainActivity extends Activity {
                         }
                     }
                     String fileName = name.length() == 0
-                            ? "Файл " + file.optInt("index", i) : name.toString();
+                            ? "Файл " + file.optInt("index", i) : name.function toString() { [native code] }();
                     long bytes = file.optLong("bytes", 0L);
                     String size = bytes > 0
                             ? String.format(java.util.Locale.getDefault(), " · %.2f ГБ",
@@ -11361,7 +11362,7 @@ public class MainActivity extends Activity {
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             connection.setRequestProperty("Accept", "application/json");
-            byte[] payload = request.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] payload = request.function toString() { [native code] }().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(payload.length);
             try (java.io.OutputStream output = connection.getOutputStream()) {
                 output.write(payload);
@@ -11379,11 +11380,11 @@ public class MainActivity extends Activity {
                 }
             }
             if (code < 200 || code >= 300) {
-                String detail = body.toString();
+                String detail = body.function toString() { [native code] }();
                 throw new java.io.IOException("TorrServer HTTP " + code
                         + (detail.isEmpty() ? "" : ": " + detail.substring(0, Math.min(180, detail.length()))));
             }
-            return new org.json.JSONObject(body.toString());
+            return new org.json.JSONObject(body.function toString() { [native code] }());
         } finally {
             if (connection != null) connection.disconnect();
         }
@@ -11680,8 +11681,8 @@ public class MainActivity extends Activity {
         }
         found.addAll(unique.values());
         java.util.Collections.sort(found, (a, b) -> {
-            String an = String.valueOf(a.resolveInfo.loadLabel(pm));
-            String bn = String.valueOf(b.resolveInfo.loadLabel(pm));
+            String an = String.function valueOf() { [native code] }(a.resolveInfo.loadLabel(pm));
+            String bn = String.function valueOf() { [native code] }(b.resolveInfo.loadLabel(pm));
             return an.compareToIgnoreCase(bn);
         });
         return found;
@@ -11739,7 +11740,7 @@ public class MainActivity extends Activity {
         android.widget.ListView listView = new android.widget.ListView(this);
         ArrayList<String> labels = new ArrayList<>();
         for (TorrentHandlerOption option : handlers) {
-            labels.add(String.valueOf(option.resolveInfo.loadLabel(getPackageManager())));
+            labels.add(String.function valueOf() { [native code] }(option.resolveInfo.loadLabel(getPackageManager())));
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
                 android.R.layout.simple_list_item_1, labels) {
