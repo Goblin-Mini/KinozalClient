@@ -379,11 +379,10 @@ final class TvHomeChannels {
         try {
             JSONArray source = new JSONArray(raw);
             JSONArray result = new JSONArray();
-            // recently_viewed is persisted newest-first. Publish in reverse
-            // insertion order, matching the working Favorites channel ordering,
-            // so the most recently viewed title is displayed at the left.
-            int start = Math.max(0, source.length() - 20);
-            for (int i = source.length() - 1; i >= start; i--) {
+            // recently_viewed is persisted newest-first. Keep that order:
+            // the most recently viewed title must be the first launcher card.
+            int limit = Math.min(source.length(), 20);
+            for (int i = 0; i < limit; i++) {
                 JSONObject old = source.optJSONObject(i);
                 if (old == null) continue;
                 JSONObject item = new JSONObject();
@@ -528,8 +527,16 @@ final class TvHomeChannels {
             String href = item.optString("href").trim();
             String image = item.optString("image", "").trim();
             if (title.isEmpty() || href.isEmpty()) continue;
-            // Do not publish broken placeholder tiles to the Android TV launcher.
-            if (!(image.startsWith("https://") || image.startsWith("http://"))) continue;
+            // A missing poster must not suppress the whole history item.
+            // Publish it with the app's built-in placeholder artwork instead.
+            if (!(image.startsWith("https://") || image.startsWith("http://"))) {
+                if ("continue".equals(channelKey)) {
+                    image = "android.resource://" + activity.getPackageName()
+                            + "/" + R.drawable.kinozal_poster_placeholder;
+                } else {
+                    continue;
+                }
+            }
             if (!"continue".equals(channelKey)) {
                 String titleKey = normalizeChannelTitle(title);
                 String imageKey = normalizeChannelImage(image);
@@ -559,7 +566,8 @@ final class TvHomeChannels {
                     .setType(TvContractCompat.PreviewPrograms.TYPE_MOVIE)
                     .setTitle(title)
                     .setDescription(description.toString())
-                    .setWeight("favorites".equals(channelKey) ? (limit - i) : (i + 1))
+                    .setWeight(("favorites".equals(channelKey) || "continue".equals(channelKey))
+                            ? (limit - i) : (i + 1))
                     .setIntentUri(Uri.parse(openIntent.toUri(Intent.URI_INTENT_SCHEME)))
                     .setInternalProviderId("kinozal:" + channelKey + ":" + href);
             Uri posterUri = (image.startsWith("https://") || image.startsWith("http://"))
