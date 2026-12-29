@@ -10840,7 +10840,7 @@ public class MainActivity extends Activity {
             }
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(magnet));
             intent.setPackage("ru.yourok.torrserve");
-            intent.putExtra("poster", data.poster == null ? "" : data.poster);
+            intent.putExtra("poster", posterUrl);
             intent.putExtra("title", data.title == null ? "" : data.title);
             try {
                 startActivity(intent);
@@ -11247,18 +11247,35 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String resolveSeedpipeMetadataUrl(String value, String baseUrl) {
+        if (value == null || value.trim().isEmpty()) return "";
+        String candidate = value.trim();
+        try {
+            java.net.URL resolved = candidate.startsWith("http://") || candidate.startsWith("https://")
+                    ? new java.net.URL(candidate)
+                    : new java.net.URL(new java.net.URL(baseUrl), candidate);
+            String protocol = resolved.getProtocol();
+            return ("http".equalsIgnoreCase(protocol) || "https".equalsIgnoreCase(protocol))
+                    && resolved.getHost() != null ? resolved.toString() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private void playWithSeedpipe(String magnet, TorrentDetails data) {
-        showMessage("Seedpipe: получаем список серий и файлов…");
+        showMessage("Seedpipe: передаём постер и получаем список серий…");
+        final String posterUrl = resolveSeedpipeMetadataUrl(data.poster, data.sourcePage);
+        final String descriptionUrl = resolveSeedpipeMetadataUrl(data.sourcePage, data.sourcePage);
         executeSafely(seedpipeIo, () -> {
             try {
                 org.json.JSONObject added = SeedpipeClient.addTorrent(this, magnet,
-                        data.title, data.poster);
+                        data.title, posterUrl, descriptionUrl);
                 String hash = added.optString("info_hash", "");
                 if (hash.isEmpty()) {
                     throw new java.io.IOException("Seedpipe не вернул info_hash добавленной раздачи.");
                 }
 
-                SeedpipeClient.updateTorrent(this, hash, data.title, data.poster);
+                SeedpipeClient.updateTorrent(this, hash, data.title, posterUrl, descriptionUrl);
                 org.json.JSONArray files = SeedpipeClient.files(this, hash);
                 if (files.length() == 0) {
                     throw new java.io.IOException("Seedpipe не обнаружил файлы в раздаче.");
