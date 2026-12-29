@@ -10571,8 +10571,11 @@ public class MainActivity extends Activity {
 
         // Add a release to "Недавно смотрели" only after an explicit user action.
         watch.setOnClickListener(v -> {
+            if (!watch.isEnabled()) return;
+            watch.setEnabled(false);
+            watch.setText("Подготовка…");
             saveRecentlyViewed(torrent);
-            playTorrent(data);
+            playTorrent(data, watch);
         });
         downloadTorrent.setOnClickListener(v -> {
             if (!requirePlusFeature("torrent_download")) return;
@@ -10641,9 +10644,10 @@ public class MainActivity extends Activity {
         });
         if (data.poster != null && !data.poster.isEmpty()) loadImageIntoView(data.poster, poster);
         watch.requestFocus();
-        // Info hash is fetched on demand when the user presses «Просмотр».
-        // Eagerly navigating the shared WebView on every card open competes
-        // with catalogue navigation and causes repeat-open stalls.
+        // Warm the small info-hash request while the user is reading the card.
+        // A click during this request joins the same in-flight operation instead
+        // of waiting for a second WebView navigation.
+        prefetchInfoHash(data);
     }
 
     private void addDetailField(LinearLayout parent, String key, String value, int column, boolean description) {
@@ -10764,8 +10768,12 @@ public class MainActivity extends Activity {
         }, true);
     }
 
-    private void playTorrent(TorrentDetails data) {
+    private void playTorrent(TorrentDetails data, Button watchButton) {
         requestInfoHash(data, hash -> {
+            if (watchButton != null) {
+                watchButton.setEnabled(true);
+                watchButton.setText("Просмотр");
+            }
             if (hash == null) {
                 showMessage("Не удалось получить ссылку для воспроизведения. Проверьте авторизацию Kinozal и повторите.");
                 return;
