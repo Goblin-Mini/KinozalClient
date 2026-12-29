@@ -11308,20 +11308,22 @@ public class MainActivity extends Activity {
                 }
 
                 runOnUiThread(() -> {
+                    final AlertDialog[] activeDialog = new AlertDialog[1];
+                    android.widget.ListView episodeRows = createEpisodeListView(labels, (parent, view, which, id) -> {
+                        if (which < 0 || which >= media.size()) return;
+                        int fileIndex = media.get(which).optInt("index", -1);
+                        if (fileIndex < 0) {
+                            showMessage("Seedpipe вернул некорректный индекс файла.");
+                            return;
+                        }
+                        if (activeDialog[0] != null) activeDialog[0].dismiss();
+                        startSeedpipePreload(magnet, data, hash, fileIndex, labels.get(which));
+                    });
                     AlertDialog dialog = new AlertDialog.Builder(this)
                             .setTitle("Выберите серию или файл · Seedpipe")
-                            .setView(createEpisodeListView(labels, (parent, view, which, id) -> {
-                                if (which < 0 || which >= media.size()) return;
-                                int fileIndex = media.get(which).optInt("index", -1);
-                                if (fileIndex < 0) {
-                                    showMessage("Seedpipe вернул некорректный индекс файла.");
-                                    return;
-                                }
-                                AlertDialog active = (AlertDialog) parent.getTag();
-                                if (active != null) active.dismiss();
-                                startSeedpipePreload(magnet, data, hash, fileIndex, labels.get(which));
-                            }))
+                            .setView(episodeRows)
                             .create();
+                    activeDialog[0] = dialog;
                     dialog.show();
                     dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
                             Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
