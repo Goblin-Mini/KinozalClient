@@ -4160,9 +4160,27 @@ public class MainActivity extends Activity {
         addSettingsAction(left, "Очистить кэш", () -> confirmClearCache());
 
         addSettingsAction(right, "Цвет акцента", () -> showAccentPicker());
-        addSettingsAction(right, "TorrServe", () -> showTorrServeSettings());
-        Button seedpipeAction = addSettingsAction(right, "Seedpipe", this::showSeedpipeSettings);
+
+        // Both torrent backends live in one collapsible settings group.
+        LinearLayout torrentEngineGroup = new LinearLayout(this);
+        torrentEngineGroup.setOrientation(LinearLayout.VERTICAL);
+        torrentEngineGroup.setPadding(dp(10), dp(2), 0, dp(4));
+        torrentEngineGroup.setVisibility(View.GONE);
+        Button torrentEngineButton = addSettingsAction(right, "Торрент движок  ▸", () -> {
+            boolean expand = torrentEngineGroup.getVisibility() != View.VISIBLE;
+            torrentEngineGroup.setVisibility(expand ? View.VISIBLE : View.GONE);
+            torrentEngineButton.setText(expand ? "Торрент движок  ▾" : "Торрент движок  ▸");
+            if (expand && torrentEngineGroup.getChildCount() > 0) {
+                torrentEngineGroup.getChildAt(0).requestFocus();
+            }
+        });
+        right.addView(torrentEngineGroup, new LinearLayout.LayoutParams(-1, -2));
+        Button torrServeAction = addSettingsAction(torrentEngineGroup,
+                "TorrServe", this::showTorrServeSettings);
+        Button seedpipeAction = addSettingsAction(torrentEngineGroup,
+                "Seedpipe", this::showSeedpipeSettings);
         registerPlusFeatureControl(seedpipeAction, "seedpipe_streaming");
+
         Button backupAction = addSettingsAction(right, "Резервная копия", () -> {
             if (!requirePlusFeature("backup")) return;
             new AlertDialog.Builder(this)
