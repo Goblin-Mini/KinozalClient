@@ -148,24 +148,24 @@ public final class HomeFeedScheduler {
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
         String mirror = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
                 .getString("mirror", KinozalHttpClient.DEFAULT_MIRROR);
-        android.content.SharedPreferences prefs = context.getSharedPreferences(
-                "kinozal_feed_schedule", Context.MODE_PRIVATE);
-        String key = "cache_refresh_at_" + group;
-        long last = prefs.getLong(key, 0L);
-        long now = System.currentTimeMillis();
-        long cooldownMs = TimeUnit.MINUTES.toMillis(30L);
-        if (last > 0L && now - last < cooldownMs) {
-            FeedDiagnostics.log(context, group, "CACHE_REFRESH_SKIP",
-                    "reason=cooldown, ageMs=" + (now - last) + ", mirror=" + mirror);
+        // Home freshness is tracked per feed by successful completion, not by
+        // when a bulk refresh was enqueued. Never replace a valid scheduled
+        // two-hour chain just because the screen was opened again.
+        if ("home".equals(group)) {
+            int enqueued = 0;
+            for (int i = 0; i < paths.length; i++) {
+                if (isHomeFeedFresh(context, i)) continue;
+                enqueue(context, group, i, paths[i], titles[i], 0L,
+                        ExistingWorkPolicy.KEEP, false, paths.length);
+                enqueued++;
+            }
+            FeedDiagnostics.log(context, group, enqueued == 0 ? "CACHE_REFRESH_SKIP" : "CACHE_REFRESH_ENQUEUE",
+                    "reason=per_feed_two_hour_freshness, enqueued=" + enqueued
+                            + ", total=" + paths.length + ", mirror=" + mirror);
             return;
         }
-        FeedDiagnostics.log(context, group, "CACHE_REFRESH_ENQUEUE",
-                "feeds=" + paths.length + ", firstDelayMinutes=0, staggerMinutes=5, mirror=" + mirror);
-        for (int i = 0; i < paths.length; i++) {
-            enqueue(context, group, i, paths[i], titles[i], i * 5L,
-                    ExistingWorkPolicy.REPLACE, true, paths.length);
-        }
-        prefs.edit().putLong(key, now).apply();
+        // Collections are refreshed only by their independent three-day chain.
+        scheduleInitial(context, group);
     }
 
     /** Queue every feed in order, with a five-minute gap between requests. */
