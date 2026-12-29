@@ -194,6 +194,15 @@ public final class HomeFeedScheduler {
         enqueue(context, group, index, paths[index], titles[index], 0L, ExistingWorkPolicy.REPLACE, false, 1);
     }
 
+    /** Defer silent WebView work while the interactive app is visible. */
+    static void deferWhileAppVisible(Context context, String group, int index,
+            String path, String title, boolean bulk, int total) {
+        enqueue(context, group, index, path, title, 5L,
+                ExistingWorkPolicy.APPEND_OR_REPLACE, bulk, total);
+        FeedDiagnostics.log(context, group, "WORK_DEFERRED",
+                "reason=interactive_app_visible, retryMinutes=5, path=" + path);
+    }
+
     static void scheduleNext(Context context, String group, int index, String path, String title) {
         long minutes = "home".equals(group)
                 ? 120L + index * 5L
