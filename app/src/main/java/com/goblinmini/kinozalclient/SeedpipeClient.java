@@ -35,28 +35,38 @@ final class SeedpipeClient {
     }
 
     static JSONObject addTorrent(Context context, String magnet, String title,
-                                 String posterUrl) throws Exception {
+                                 String posterUrl, String descriptionUrl) throws Exception {
         JSONObject body = new JSONObject();
         body.put("link", magnet);
         if (title != null && !title.trim().isEmpty()) body.put("title", title.trim());
-        if (posterUrl != null && posterUrl.startsWith("http")) {
-            body.put("poster_url", posterUrl);
-        }
+        if (isHttpUrl(posterUrl)) body.put("poster_url", posterUrl);
+        if (isHttpUrl(descriptionUrl)) body.put("description_url", descriptionUrl);
         body.put("wait_seconds", 120);
         return request(configuredBaseUrl(context) + "/torrents", "POST",
                 configuredToken(context), body);
     }
 
     static void updateTorrent(Context context, String infoHash, String title,
-                              String posterUrl) throws Exception {
+                              String posterUrl, String descriptionUrl) throws Exception {
         JSONObject body = new JSONObject();
         if (title != null && !title.trim().isEmpty()) body.put("title", title.trim());
-        if (posterUrl != null && posterUrl.startsWith("http")) {
-            body.put("poster_url", posterUrl);
-        }
+        if (isHttpUrl(posterUrl)) body.put("poster_url", posterUrl);
+        if (isHttpUrl(descriptionUrl)) body.put("description_url", descriptionUrl);
         if (body.length() == 0) return;
         request(configuredBaseUrl(context) + "/torrents/" + infoHash, "PATCH",
                 configuredToken(context), body);
+    }
+
+    private static boolean isHttpUrl(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        try {
+            java.net.URL url = new java.net.URL(value.trim());
+            return ("http".equalsIgnoreCase(url.getProtocol())
+                    || "https".equalsIgnoreCase(url.getProtocol()))
+                    && url.getHost() != null && !url.getHost().isEmpty();
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     static org.json.JSONArray files(Context context, String infoHash) throws Exception {
