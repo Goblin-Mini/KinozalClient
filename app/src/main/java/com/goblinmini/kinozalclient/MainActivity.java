@@ -340,7 +340,6 @@ public class MainActivity extends Activity {
     // Bounded LRU cache for parsed torrent detail models.
     private final TorrentDetailsCache torrentDetailsCache = new TorrentDetailsCache();
 
-    private static class Category { String title, href, method = "GET", body = ""; }
 
     private static String normalizeReleaseType(String value) {
         return "r1".equals(value) || "r2".equals(value) ? value : "r0";
