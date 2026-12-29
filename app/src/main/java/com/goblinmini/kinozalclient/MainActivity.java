@@ -8949,8 +8949,8 @@ public class MainActivity extends Activity {
                     return;
                 }
                 loginVerified[0] = true;
-                browserCookies.flush();
-                String cookie = browserCookies.getCookie(base);
+                browserSessions.flushCookies();
+                String cookie = browserSessions.getCookies(base);
                 if (cookie == null || cookie.trim().isEmpty()) {
                     done.setEnabled(true);
                     showMessage("Аккаунт подтверждён, но сайт не выдал cookies сессии. Окно оставлено открытым.");
@@ -8972,7 +8972,7 @@ public class MainActivity extends Activity {
                 firstLaunchAuthorizationShown = false;
                 firstLaunchAuthorizationPending = false;
                 detachWeb.run();
-                configureSessionWebViewClient(web, browserCookies);
+                configureSessionWebViewClient(web, browserSessions.cookies());
                 dialog.dismiss();
                 showMessage("Вход в Kinozal подтверждён. Загружаю каталог.");
                 status.setText("Вход в Kinozal выполнен");
@@ -8999,7 +8999,7 @@ public class MainActivity extends Activity {
             cloudflareWindowForChallenge = false;
             // The login dialog temporarily installs its own WebViewClient. Always
             // restore the normal session client before any later catalogue request.
-            configureSessionWebViewClient(web, browserCookies);
+            configureSessionWebViewClient(web, browserSessions.cookies());
             if (web.getParent() == panel) {
                 panel.removeView(web);
                 web.setVisibility(View.INVISIBLE);
