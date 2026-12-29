@@ -928,7 +928,12 @@ public class MainActivity extends Activity {
         }
         appendFeedDiagnostic("CACHE_MISS", "валидный дисковый кеш не найден; запускается WebView-загрузка");
         if (browserFeedLoading) {
-            status.setText("Подборки загружаются…");
+            // The Home feed owns the single WebView lane. Do not drop the
+            // user's Collections navigation: resume it as soon as Home yields.
+            pendingBrowserNavigation = this::loadCollections;
+            status.setText("Подборки начнут загружаться после текущего обновления…");
+            appendFeedDiagnostic("COLLECTIONS_DEFERRED",
+                    "reason=home_or_tv_feed_busy; navigation queued for after current feed");
             return;
         }
         if (collectionsLoadedOnce) return;
@@ -967,6 +972,11 @@ public class MainActivity extends Activity {
         if (isFinishing()) return;
         if (browserFeedLoading) {
             appendFeedDiagnostic("RESUME_WAIT", "another feed request is active; retry when it completes");
+            // A partial Collections cache must not leave the screen permanently
+            // incomplete when Home/TV currently owns the shared WebView.
+            if ("collections".equals(currentPath) && pendingBrowserNavigation == null) {
+                pendingBrowserNavigation = this::resumeMissingCollectionFeeds;
+            }
             return;
         }
         List<HomeSection> cached = readCollectionsModel();
