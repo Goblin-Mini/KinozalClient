@@ -329,7 +329,6 @@ public class MainActivity extends Activity {
     private Runnable pendingInfoHashTimeout;
     private final List<java.util.function.Consumer<String>> pendingInfoHashCallbacks = new ArrayList<>();
 
-    private interface BrowserPageCallback { void onPage(String html, String error); }
     private final java.util.LinkedHashMap<String, String> pageCache =
             new java.util.LinkedHashMap<String, String>(48, 0.75f, true) {
                 @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, String> eldest) {
