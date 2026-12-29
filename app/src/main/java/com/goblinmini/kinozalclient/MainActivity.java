@@ -11023,24 +11023,87 @@ public class MainActivity extends Activity {
     }
 
     private void playWithSeedpipe(String magnet, TorrentDetails data) {
+        showMessage("Seedpipe: получаем список серий и файлов…");
         executeSafely(io, () -> {
             try {
-                String playbackUrl = SeedpipeClient.createPlaylistUrl(this, magnet,
+                String base = SeedpipeClient.configuredBaseUrl(this);
+                String token = SeedpipeClient.configuredToken(this);
+
+                org.json.JSONObject added = SeedpipeClient.addTorrent(this, magnet,
                         data.title, data.poster);
-                Intent intent = new Intent(Intent.ACTION_VIEW);
-                intent.setDataAndType(Uri.parse(playbackUrl), "video/*");
-                intent.putExtra("title", data.title == null ? "" : data.title);
-                intent.putExtra("poster", data.poster == null ? "" : data.poster);
-                runOnUiThread(() -> {
-                    try {
-                        startActivity(intent);
-                    } catch (Exception e) {
-                        showMessage("Не найден видеоплеер для воспроизведения Seedpipe. Установите VLC или другой HTTP-плеер.");
+                String hash = added.optString("info_hash", "");
+                if (hash.isEmpty()) {
+                    throw new java.io.IOException("Seedpipe не вернул info_hash добавленной раздачи.");
+                }
+
+                SeedpipeClient.updateTorrent(this, hash, data.title, data.poster);
+                org.json.JSONArray files = SeedpipeClient.files(this, hash);
+                if (files.length() == 0) {
+                    throw new java.io.IOException("Seedpipe не обнаружил файлы в раздаче.");
+                }
+
+                java.util.ArrayList<org.json.JSONObject> media = new java.util.ArrayList<>();
+                java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+                for (int i = 0; i < files.length(); i++) {
+                    org.json.JSONObject file = files.optJSONObject(i);
+                    if (file == null) continue;
+                    org.json.JSONArray path = file.optJSONArray("path");
+                    StringBuilder name = new StringBuilder();
+                    if (path != null) {
+                        for (int j = 0; j < path.length(); j++) {
+                            if (name.length() > 0) name.append("/");
+                            name.append(path.optString(j));
+                        }
                     }
-                });
+                    String fileName = name.length() == 0
+                            ? "Файл " + file.optInt("index", i) : name.toString();
+                    long bytes = file.optLong("bytes", 0L);
+                    String size = bytes > 0
+                            ? String.format(java.util.Locale.getDefault(), " · %.2f ГБ",
+                                    bytes / 1073741824.0) : "";
+                    media.add(file);
+                    labels.add(fileName + size);
+                }
+                if (media.isEmpty()) {
+                    throw new java.io.IOException("Seedpipe вернул пустой список файлов.");
+                }
+
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("Выберите серию или файл · Seedpipe")
+                        .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                            if (which < 0 || which >= media.size()) return;
+                            int fileIndex = media.get(which).optInt("index", -1);
+                            if (fileIndex < 0) {
+                                showMessage("Seedpipe вернул некорректный индекс файла.");
+                                return;
+                            }
+                            showMessage("Seedpipe: подготавливаем выбранную серию…");
+                            executeSafely(io, () -> {
+                                try {
+                                    String playbackUrl = SeedpipeClient.playFile(this,
+                                            magnet, fileIndex);
+                                    Intent intent = new Intent(Intent.ACTION_VIEW);
+                                    intent.setDataAndType(Uri.parse(playbackUrl), "video/*");
+                                    intent.putExtra("title", data.title == null ? "" : data.title);
+                                    intent.putExtra("poster", data.poster == null ? "" : data.poster);
+                                    runOnUiThread(() -> {
+                                        try {
+                                            startActivity(intent);
+                                        } catch (Exception e) {
+                                            showMessage("Не найден видеоплеер для воспроизведения Seedpipe. Установите VLC или другой HTTP-плеер.");
+                                        }
+                                    });
+                                } catch (Exception e) {
+                                    String error = safe(e.getMessage());
+                                    runOnUiThread(() -> showMessage("Ошибка запуска выбранной серии Seedpipe: " + error));
+                                }
+                            });
+                        })
+                        .setNegativeButton("Отмена", null)
+                        .show());
             } catch (Exception e) {
                 String error = safe(e.getMessage());
-                runOnUiThread(() -> showMessage("Не удалось запустить Seedpipe: " + error));
+                runOnUiThread(() -> showMessage("Не удалось подготовить раздачу в Seedpipe: " + error));
             }
         });
     }
