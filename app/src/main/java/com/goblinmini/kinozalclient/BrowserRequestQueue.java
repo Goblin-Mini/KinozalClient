@@ -11,6 +11,8 @@ import java.util.Deque;
  * remains responsible for Cloudflare/session gates and dispatch timing.
  */
 final class BrowserRequestQueue {
+    static final int MAX_QUEUED_REQUESTS = 6;
+
     private final Deque<Runnable> requests = new ArrayDeque<>();
 
     /**
@@ -19,8 +21,8 @@ final class BrowserRequestQueue {
      * @return true when the request was accepted, false when it was null or
      *         the queue had already reached its configured capacity.
      */
-    synchronized boolean offer(Runnable request, boolean userPriority, int maxSize) {
-        if (request == null || maxSize <= 0 || requests.size() >= maxSize) return false;
+    synchronized boolean offer(Runnable request, boolean userPriority) {
+        if (request == null || requests.size() >= MAX_QUEUED_REQUESTS) return false;
         if (userPriority) requests.addFirst(request);
         else requests.addLast(request);
         return true;

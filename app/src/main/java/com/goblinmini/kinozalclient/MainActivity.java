@@ -7005,7 +7005,7 @@ public class MainActivity extends Activity {
             // queue applies both decisions atomically; MainActivity retains all
             // WebView, Cloudflare, and callback lifecycle ownership.
             Runnable queuedRequest = () -> fetchBrowserPage(path, postBody, callback, userPriority);
-            if (!browserRequestQueue.offer(queuedRequest, userPriority, 6)) {
+            if (!browserRequestQueue.offer(queuedRequest, userPriority)) {
                 AuthDiagnostics.log(this, "WEB_REQUEST_REJECTED",
                         "path=" + path + ", reason=queue_limit, queuedRequests="
                                 + browserRequestQueue.size());
