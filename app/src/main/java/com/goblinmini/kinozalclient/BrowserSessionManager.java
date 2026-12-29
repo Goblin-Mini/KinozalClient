@@ -46,6 +46,33 @@ public final class BrowserSessionManager {
     }
 
     /** Returns the process-wide cookie manager used by every Kinozal screen. */
+    /**
+     * Applies the settings shared by the interactive login and Cloudflare window.
+     * Activity-specific navigation callbacks and UI focus remain Activity-owned.
+     */
+    public void configureInteractiveWebView(WebView web, boolean challengeOnlyWindow) {
+        if (web == null) throw new IllegalArgumentException("WebView must not be null");
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setLoadsImagesAutomatically(true);
+        // Preserve the existing distinction between challenge and login layouts.
+        settings.setUseWideViewPort(challengeOnlyWindow);
+        settings.setLoadWithOverviewMode(challengeOnlyWindow);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setTextZoom(challengeOnlyWindow ? 60 : 60);
+        web.setInitialScale(challengeOnlyWindow ? 25 : 0);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        cookieManager.setAcceptCookie(true);
+        CookieManager.setAcceptFileSchemeCookies(false);
+        cookieManager.setAcceptThirdPartyCookies(web, true);
+    }
+
     public CookieManager cookies() {
         return cookieManager;
     }

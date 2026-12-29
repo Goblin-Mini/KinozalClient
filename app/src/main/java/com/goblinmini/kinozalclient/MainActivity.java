@@ -8578,28 +8578,7 @@ public class MainActivity extends Activity {
         web.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
 
         final boolean challengeOnlyWindow = cloudflareWindowForChallenge;
-        WebSettings settings = web.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        settings.setSupportMultipleWindows(false);
-        settings.setLoadsImagesAutomatically(true);
-        // Apply the reduced desktop-page scale only to the automatic
-        // Cloudflare challenge window. Keep the normal authorization window
-        // at its original readable, device-width layout.
-        settings.setUseWideViewPort(challengeOnlyWindow);
-        settings.setLoadWithOverviewMode(challengeOnlyWindow);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        settings.setTextZoom(challengeOnlyWindow ? 60 : 60);
-        web.setInitialScale(challengeOnlyWindow ? 25 : 0);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-
-        CookieManager browserCookies = browserSessions.cookies();
-        browserCookies.setAcceptCookie(true);
-        CookieManager.setAcceptFileSchemeCookies(false);
-        browserCookies.setAcceptThirdPartyCookies(web, true);
+        browserSessions.configureInteractiveWebView(web, challengeOnlyWindow);
         final boolean[] textEntryOpen = {false};
         final String[] submittedLogin = {null};
         final String[] submittedPassword = {null};
