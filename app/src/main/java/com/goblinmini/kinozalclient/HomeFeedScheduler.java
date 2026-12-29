@@ -53,7 +53,29 @@ public final class HomeFeedScheduler {
         "Экранизации", "Побег из заключения", "Спорт", "Эротика"
     };
 
+    private static final long HOME_REFRESH_INTERVAL_MS = TimeUnit.HOURS.toMillis(2L);
+
     private HomeFeedScheduler() { }
+
+    /** A scheduled Home job must not fetch a feed refreshed within the last two hours. */
+    public static boolean isHomeFeedFresh(Context context, int index) {
+        if (index < 0 || index >= HOME_PATHS.length) return false;
+        long last = context.getSharedPreferences("kinozal_feed_schedule", Context.MODE_PRIVATE)
+                .getLong("home_feed_success_" + index, 0L);
+        return last > 0L && System.currentTimeMillis() - last < HOME_REFRESH_INTERVAL_MS;
+    }
+
+    /** Persist freshness per feed; the model file timestamp is not sufficient because
+     * independent workers update that file at different times. */
+    public static void markHomeFeedRefreshed(Context context, int index) {
+        if (index < 0 || index >= HOME_PATHS.length) return;
+        context.getSharedPreferences("kinozal_feed_schedule", Context.MODE_PRIVATE).edit()
+                .putLong("home_feed_success_" + index, System.currentTimeMillis()).apply();
+    }
+
+    public static void markAllHomeFeedsRefreshed(Context context) {
+        for (int i = 0; i < HOME_PATHS.length; i++) markHomeFeedRefreshed(context, i);
+    }
 
     /** Runs a silent authenticated browse.php request once per hour. */
     public static void ensureSessionKeepAliveScheduled(Context context) {
@@ -149,7 +171,7 @@ public final class HomeFeedScheduler {
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
         if (index < 0 || index >= paths.length) return;
-        enqueue(context, group, index, paths[index], titles[index], 0L, ExistingWorkPolicy.REPLACE, false, 1);
+        enqueue(context, group, index, paths[index], titles[index], 0L, ExistingWorkPolicy.REPLACE, true, 1);
     }
 
     static void scheduleNext(Context context, String group, int index, String path, String title) {
