@@ -77,6 +77,13 @@ public class MainActivity extends Activity {
     };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // External integrations must never queue behind catalog/cache work. TorrServer
+    // polling can take up to a minute; Jackett searches must remain responsive.
+    private final ExecutorService externalServicesIo = Executors.newFixedThreadPool(4, r -> {
+        Thread thread = new Thread(r, "KinozalExternalServices");
+        thread.setDaemon(true);
+        return thread;
+    });
     // Keep playback independent from long-running catalogue/feed tasks.
     private final ExecutorService seedpipeIo = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "KinozalSeedpipePlayback");
@@ -5507,7 +5514,7 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT);
         }
-        executeSafely(io, () -> {
+        executeSafely(externalServicesIo, () -> {
             String[] servers = !jackettCustom().isEmpty()
                     ? new String[]{jackettCustom()}
                     : new String[]{jackettPrimary(), jackettBackup()};
@@ -11317,7 +11324,7 @@ public class MainActivity extends Activity {
     }
 
     private void addMagnetToExternalTorrServer(String baseUrl, String magnet, TorrentDetails data) {
-        executeSafely(io, () -> {
+        executeSafely(externalServicesIo, () -> {
             try {
                 org.json.JSONObject addRequest = new org.json.JSONObject();
                 addRequest.put("action", "add");
