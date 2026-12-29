@@ -337,22 +337,8 @@ public class MainActivity extends Activity {
                 }
             };
 
-    // Parsed detail models are kept separately from HTML so reopening a release
-    // does not repeatedly parse a large document on the UI thread.
-    private final java.util.LinkedHashMap<String, TorrentDetails> detailDataCache =
-            new java.util.LinkedHashMap<String, TorrentDetails>(32, 0.75f, true) {
-                @Override protected boolean removeEldestEntry(
-                        java.util.Map.Entry<String, TorrentDetails> eldest) {
-                    return size() > 32;
-                }
-            };
-    private TorrentDetails getCachedDetailData(String key) {
-        synchronized (detailDataCache) { return detailDataCache.get(key); }
-    }
-    private void putCachedDetailData(String key, TorrentDetails data) {
-        if (key == null || data == null) return;
-        synchronized (detailDataCache) { detailDataCache.put(key, data); }
-    }
+    // Bounded LRU cache for parsed torrent detail models.
+    private final TorrentDetailsCache torrentDetailsCache = new TorrentDetailsCache();
 
     private static class Category { String title, href, method = "GET", body = ""; }
 
@@ -9621,7 +9607,7 @@ public class MainActivity extends Activity {
         // Render a previously validated detail page immediately. The network
         // refresh below updates ratings, peer counts and other changing fields.
         String cachedHtml = null;
-        TorrentDetails cachedDetails = getCachedDetailData(cacheKey);
+        TorrentDetails cachedDetails = torrentDetailsCache.get(cacheKey);
         if (cachedDetails == null) {
             synchronized (pageCache) { cachedHtml = pageCache.get(cacheKey); }
             if (cachedHtml == null) {
@@ -9638,7 +9624,7 @@ public class MainActivity extends Activity {
                                 && (diskDoc.selectFirst("#main .content") != null
                                 || diskDoc.selectFirst("a[href*=download.php]") != null);
                         if (!valid) return;
-                        putCachedDetailData(cacheKey, parsed);
+                        torrentDetailsCache.put(cacheKey, parsed);
                         synchronized (pageCache) { pageCache.put(cacheKey, diskHtml); }
                         runOnUiThread(() -> {
                             if (href.equals(activeTorrentDetailsHref)
@@ -9664,7 +9650,7 @@ public class MainActivity extends Activity {
                                 && (cachedDoc.selectFirst("#main .content") != null
                                 || cachedDoc.selectFirst("a[href*=download.php]") != null);
                         if (!valid) return;
-                        putCachedDetailData(cacheKey, parsed);
+                        torrentDetailsCache.put(cacheKey, parsed);
                         runOnUiThread(() -> {
                             if (href.equals(activeTorrentDetailsHref)
                                     && activeTorrentDetailsDialog == null) {
@@ -9742,7 +9728,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     synchronized (pageCache) { pageCache.put(cacheKey, html); }
-                    putCachedDetailData(cacheKey, details);
+                    torrentDetailsCache.put(cacheKey, details);
                     t.poster = details.poster;
                     // Do not wait for secondary screenshot/hash requests before
                     // presenting the already parsed release details.
