@@ -67,6 +67,20 @@ final class SeedpipeClient {
                 configuredToken(context), null);
     }
 
+    /** Starts Seedpipe's native approval flow without asking the user to copy a token. */
+    static JSONObject askForAccess(Context context) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("name", "Кинозал ТВ");
+        return request(configuredBaseUrl(context) + "/access/ask", "POST", "", body);
+    }
+
+    /** Polls the approval request; Seedpipe returns the management token after approval. */
+    static JSONObject claimAccess(Context context, String secret) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("secret", secret);
+        return request(configuredBaseUrl(context) + "/access/claim", "POST", "", body);
+    }
+
     private static JSONObject request(String url, String method, String token,
                                       JSONObject payload) throws Exception {
         HttpURLConnection connection = null;
