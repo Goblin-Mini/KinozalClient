@@ -11358,7 +11358,7 @@ public class MainActivity extends Activity {
                     String lower = filePath.toLowerCase(java.util.Locale.ROOT);
                     if (!(lower.matches(".*\\\\.(mkv|mp4|avi|mov|wmv|ts|m4v|mpg|mpeg|webm|flv)$"))) continue;
                     videoFiles.add(file);
-                    String label = filePath.replace('\\\\', '/');
+                    String label = filePath.replace('\\', '/');
                     int slash = label.lastIndexOf('/');
                     if (slash >= 0) label = label.substring(slash + 1);
                     fileLabels.add(label.isEmpty() ? "Серия " + (videoFiles.size()) : label);
