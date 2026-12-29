@@ -7860,13 +7860,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static class FilterOption {
-        final String label;
-        final String value;
-        FilterOption(String label, String value) { this.label = label; this.value = value; }
-        @Override public String toString() { return label; }
-    }
-
     private android.widget.Spinner addFilterSpinner(LinearLayout parent, String label,
             FilterOption[] options, int selectedIndex) {
         TextView caption = text(label, 13, GOLD, true);
