@@ -10892,24 +10892,19 @@ public class MainActivity extends Activity {
         styleSettingsEdit(url);
         panel.addView(url, new LinearLayout.LayoutParams(-1, dp(48)));
 
-        TextView tokenLabel = text("API-токен (если задан на сервере)", 13, Color.LTGRAY, false);
-        LinearLayout.LayoutParams tokenLabelParams = new LinearLayout.LayoutParams(-1, -2);
-        tokenLabelParams.topMargin = dp(10);
-        panel.addView(tokenLabel, tokenLabelParams);
-        EditText token = new EditText(this);
-        token.setSingleLine(true);
-        token.setHint("Необязательно для локального доступа");
-        token.setText(prefs.getString("seedpipe_token", ""));
-        token.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        styleSettingsEdit(token);
-        panel.addView(token, new LinearLayout.LayoutParams(-1, dp(48)));
+        TextView connectionState = text(
+                prefs.getString("seedpipe_token", "").isEmpty()
+                        ? "Seedpipe не подключён" : "Seedpipe подключён",
+                13, Color.LTGRAY, false);
+        LinearLayout.LayoutParams stateParams = new LinearLayout.LayoutParams(-1, -2);
+        stateParams.topMargin = dp(8);
+        panel.addView(connectionState, stateParams);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Seedpipe")
                 .setView(panel)
                 .setNegativeButton("Отмена", null)
-                .setNeutralButton("Проверить", null)
+                .setNeutralButton("Подключить", null)
                 .setPositiveButton("Сохранить", null)
                 .create();
         dialog.setOnShowListener(d -> {
@@ -10923,7 +10918,6 @@ public class MainActivity extends Activity {
                     return;
                 }
                 prefs.edit().putString("seedpipe_url", address)
-                        .putString("seedpipe_token", token.getText().toString().trim())
                         .putBoolean("seedpipe_preferred", prefer.isChecked()).apply();
                 dialog.dismiss();
                 showMessage("Настройки Seedpipe сохранены");
@@ -10931,18 +10925,73 @@ public class MainActivity extends Activity {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
                 String address = url.getText().toString().trim().replaceAll("/+$", "");
                 if (!(address.startsWith("http://") || address.startsWith("https://"))) {
-                    showMessage("Укажите полный адрес Seedpipe");
+                    showMessage("Укажите полный адрес Seedpipe, начиная с http:// или https://");
                     return;
                 }
                 prefs.edit().putString("seedpipe_url", address)
-                        .putString("seedpipe_token", token.getText().toString().trim()).apply();
+                        .putBoolean("seedpipe_preferred", prefer.isChecked()).apply();
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+                connectionState.setText("Подключаемся к Seedpipe…");
                 executeSafely(io, () -> {
                     try {
+                        try {
+                            org.json.JSONObject status = SeedpipeClient.status(this);
+                            String version = status.optString("version", "соединение установлено");
+                            runOnUiThread(() -> {
+                                connectionState.setText("Seedpipe подключён · " + version);
+                                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                                showMessage("Seedpipe уже доступен");
+                            });
+                            return;
+                        } catch (Exception statusError) {
+                            String message = safe(statusError.getMessage());
+                            if (!message.contains("HTTP 401")
+                                    && !message.contains("authentication-required")
+                                    && !message.contains("HTTP 403")) {
+                                throw statusError;
+                            }
+                        }
+
+                        org.json.JSONObject request = SeedpipeClient.askForAccess(this);
+                        String accessSecret = request.optString("secret", "");
+                        String code = request.optString("code", "");
+                        if (accessSecret.isEmpty() || code.isEmpty()) {
+                            throw new java.io.IOException("Seedpipe вернул неполные данные запроса доступа.");
+                        }
+                        runOnUiThread(() -> openSeedpipeApproval(code));
+
+                        String grantedToken = "";
+                        for (int attempt = 0; attempt < 150; attempt++) {
+                            org.json.JSONObject claim = SeedpipeClient.claimAccess(this, accessSecret);
+                            String state = claim.optString("status", "");
+                            if ("allowed".equals(state)) {
+                                grantedToken = claim.optString("token", "");
+                                break;
+                            }
+                            if ("denied".equals(state)) {
+                                throw new java.io.IOException("Запрос доступа отклонён в Seedpipe.");
+                            }
+                            Thread.sleep(2000L);
+                        }
+                        if (grantedToken.isEmpty()) {
+                            throw new java.io.IOException("Истекло ожидание подтверждения доступа в Seedpipe.");
+                        }
+
+                        prefs.edit().putString("seedpipe_token", grantedToken).apply();
                         org.json.JSONObject status = SeedpipeClient.status(this);
-                        runOnUiThread(() -> showMessage("Seedpipe доступен: "
-                                + status.optString("version", "соединение установлено")));
+                        String version = status.optString("version", "соединение установлено");
+                        runOnUiThread(() -> {
+                            connectionState.setText("Seedpipe подключён · " + version);
+                            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                            showMessage("Доступ к Seedpipe получен");
+                        });
                     } catch (Exception e) {
-                        runOnUiThread(() -> showMessage("Seedpipe недоступен: " + safe(e.getMessage())));
+                        String error = safe(e.getMessage());
+                        runOnUiThread(() -> {
+                            connectionState.setText("Не подключён: " + error);
+                            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                            showMessage("Не удалось подключить Seedpipe: " + error);
+                        });
                     }
                 });
             });
@@ -10953,6 +11002,23 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(Math.min(dp(520),
                     getResources().getDisplayMetrics().widthPixels - dp(40)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void openSeedpipeApproval(String code) {
+        try {
+            android.content.Intent connect = new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("seedpipe://connect"));
+            connect.setPackage("io.seedpipe.tv");
+            startActivity(connect);
+        } catch (Exception unavailable) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Разрешение доступа Seedpipe")
+                    .setMessage("Код подтверждения: " + code
+                            + "\\n\\nОткройте Seedpipe и разрешите запрос «Кинозал ТВ».")
+                    .setPositiveButton("Понятно", null)
+                    .show();
         }
     }
 
