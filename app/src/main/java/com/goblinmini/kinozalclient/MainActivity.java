@@ -5580,7 +5580,7 @@ public class MainActivity extends Activity {
                             Element enclosure = item.selectFirst("enclosure");
                             if (enclosure != null) size = enclosure.attr("length");
                         }
-                        size = formatJackettSize(size);
+                        size = JackettSizeFormatter.format(size);
                         String seeders = jackettAttribute(item, "seeders");
                         String peers = jackettAttribute(item, "peers");
                         String tracker = jackettAttribute(item, "jackettindexer");
@@ -5729,16 +5729,6 @@ public class MainActivity extends Activity {
             }
         }
         return "—";
-    }
-
-    private String formatJackettSize(String raw) {
-        if (raw == null || raw.trim().isEmpty() || "—".equals(raw)) return "—";
-        try {
-            long bytes = Long.parseLong(raw.replaceAll("[^0-9]", ""));
-            if (bytes <= 0) return "—";
-            double gib = bytes / (1024d * 1024d * 1024d);
-            return String.format(java.util.Locale.US, "%.2f ГБ", gib);
-        } catch (Exception ignored) { return raw; }
     }
 
     private void addMenu(String icon, String label, Runnable action) {
