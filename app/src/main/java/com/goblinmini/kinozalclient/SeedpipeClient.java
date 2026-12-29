@@ -75,6 +75,11 @@ final class SeedpipeClient {
         return new org.json.JSONArray(response);
     }
 
+    static JSONObject torrent(Context context, String infoHash) throws Exception {
+        return request(configuredBaseUrl(context) + "/torrents/" + infoHash,
+                "GET", configuredToken(context), null);
+    }
+
     static JSONObject startPrebuffer(Context context, String infoHash, int fileIndex) throws Exception {
         JSONObject body = new JSONObject();
         body.put("seconds", "auto");
