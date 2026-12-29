@@ -72,9 +72,13 @@ final class SeedpipeClient {
         body.put("wait_seconds", 120);
         JSONObject playback = request(configuredBaseUrl(context).replace("/api/v1", "")
                 + "/api/v1/play", "POST", configuredToken(context), body);
-        String path = playback.optString("url", "");
-        if (path.isEmpty()) throw new java.io.IOException(
-                "Seedpipe не вернул ссылку выбранного файла.");
+        // Use the torrent M3U playlist, not the single-file URL. Seedpipe's
+        // playlist lets compatible players advance through the remaining episodes.
+        String path = playback.optString("playlist", "");
+        if (path.isEmpty()) {
+            throw new java.io.IOException(
+                    "Seedpipe не вернул плейлист серий. Обновите Seedpipe до версии с поддержкой плейлистов.");
+        }
         return new URL(new URL(configuredBaseUrl(context).replace("/api/v1", "") + "/"),
                 path).toString();
     }
