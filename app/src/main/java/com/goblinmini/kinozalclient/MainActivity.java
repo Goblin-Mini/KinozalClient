@@ -1611,6 +1611,9 @@ public class MainActivity extends Activity {
                     boolean batchOk = false;
                     String failure = "parallel batch incomplete";
                     try {
+                        if (value == null || "null".equals(value) || "undefined".equals(value)) {
+                            throw new IllegalStateException("parallel batch returned no result");
+                        }
                         String json = new org.json.JSONArray("[" + value + "]").getString(0);
                         org.json.JSONArray results = new org.json.JSONArray(json);
                         batchOk = results.length() == batchEnd - feedIndex;
@@ -1703,9 +1706,7 @@ public class MainActivity extends Activity {
                 + "var requests=" + pathsJson + ";"
                 + "var currentHtml=" + currentHtmlJson + ",currentIndex=" + currentIndex + ";"
                 + "window.__kinozalParallelResult=null;"
-                + "var chain=Promise.resolve([]);"
-                + "requests.forEach(function(r){chain=chain.then(function(rows){"
-                + "if(rows.__cfStop)return rows;var url=new URL(r.path,location.href).href;"
+                + "var tasks=requests.map(function(r){var url=new URL(r.path,location.href).href;"
                 + "return fetch(url,{credentials:'include',cache:'no-store'}).then(function(resp){"
                 + "return resp.arrayBuffer().then(function(buf){"
                 + "var ct=resp.headers.get('content-type')||'',match=ct.match(/charset\\s*=\\s*['\\\"]?([^;\\s'\\\"]+)/i);"
@@ -1714,11 +1715,12 @@ public class MainActivity extends Activity {
                 + "||probe.match(/<meta[^>]+content=[^>]*charset=([^\\s'\\\";]+)/i);"
                 + "var enc=match?match[1].toLowerCase():(meta?meta[1].toLowerCase():'utf-8'),html;"
                 + "try{html=new TextDecoder(enc).decode(buf);}catch(decodeError){html=new TextDecoder('utf-8').decode(buf);}"
-                + "if(!resp.ok||/cf-chl-|challenge-platform|checking your browser|attention required/i.test(html)){"
-                + "rows.__cfStop=true;window.location.href=url;return rows;}"
+                + "if(!resp.ok||/cf-chl-|challenge-platform|checking your browser|attention required/i.test(html))"
+                + "return {ok:false,index:r.index,error:'HTTP '+resp.status+' or Cloudflare challenge'};"
                 + "var doc=new DOMParser().parseFromString(html,'text/html');"
-                + "rows.push({ok:true,index:r.index,html:html,items:extract(doc,url)});return rows;});});});});"
-                + "chain.then(function(rows){if(rows.__cfStop)return;rows.unshift({ok:true,index:currentIndex,html:currentHtml,"
+                + "return {ok:true,index:r.index,html:html,items:extract(doc,url)};});})"
+                + ".catch(function(e){return {ok:false,index:r.index,error:String(e)};});});"
+                + "Promise.all(tasks).then(function(rows){rows.unshift({ok:true,index:currentIndex,html:currentHtml,"
                 + "items:extract(document,document.baseURI)});window.__kinozalParallelResult=JSON.stringify(rows);})"
                 + ".catch(function(e){window.__kinozalParallelResult=JSON.stringify([{ok:true,index:currentIndex,html:currentHtml,"
                 + "items:extract(document,document.baseURI)},{ok:false,error:String(e)}]);});"
