@@ -136,48 +136,6 @@ public final class HomeFeedScheduler {
         prefs.edit().putLong(key, now).apply();
     }
 
-    /**
-     * Refresh only feeds missing from the durable model. This path is used for
-     * first-run/partial caches and never touches MainActivity's WebView queue.
-     */
-    public static void refreshMissingNow(Context context, String group) {
-        String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
-        String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
-        String fileName = "home".equals(group)
-                ? "kinozal_home_model_v2.json" : "kinozal_collections_model_v1.json";
-        int version = "home".equals(group) ? 2 : 3;
-        String mirror = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
-                .getString("mirror", KinozalHttpClient.DEFAULT_MIRROR);
-        java.util.Set<String> cached = new java.util.HashSet<>();
-        java.io.File model = new java.io.File(context.getFilesDir(), fileName);
-        if (model.isFile() && model.length() > 0 && model.length() < 8L * 1024L * 1024L) {
-            try {
-                org.json.JSONObject root = new org.json.JSONObject(new String(
-                        java.nio.file.Files.readAllBytes(model.toPath()),
-                        java.nio.charset.StandardCharsets.UTF_8));
-                if (root.optInt("version") == version && mirror.equals(root.optString("mirror"))) {
-                    org.json.JSONArray feeds = root.optJSONArray("feeds");
-                    if (feeds != null) for (int i = 0; i < feeds.length(); i++) {
-                        org.json.JSONObject feed = feeds.optJSONObject(i);
-                        if (feed == null) continue;
-                        org.json.JSONArray items = feed.optJSONArray("items");
-                        if (items != null && items.length() > 0) cached.add(feed.optString("path"));
-                    }
-                }
-            } catch (Exception ignored) { }
-        }
-        int queued = 0;
-        for (int i = 0; i < paths.length; i++) {
-            if (cached.contains(paths[i])) continue;
-            enqueue(context, group, i, paths[i], titles[i], 0L,
-                    ExistingWorkPolicy.REPLACE, false, paths.length);
-            queued++;
-        }
-        FeedDiagnostics.log(context, group, "MISSING_FEEDS_ENQUEUED",
-                "missing=" + queued + ", cached=" + cached.size()
-                + ", transport=WorkManager, activityWebView=unused");
-    }
-
     /** Queue every feed in order, with a five-minute gap between requests. */
     public static void refreshAll(Context context, String group) {
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
@@ -192,15 +150,6 @@ public final class HomeFeedScheduler {
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
         if (index < 0 || index >= paths.length) return;
         enqueue(context, group, index, paths[index], titles[index], 0L, ExistingWorkPolicy.REPLACE, false, 1);
-    }
-
-    /** Defer silent WebView work while the interactive app is visible. */
-    static void deferWhileAppVisible(Context context, String group, int index,
-            String path, String title, boolean bulk, int total) {
-        enqueue(context, group, index, path, title, 5L,
-                ExistingWorkPolicy.APPEND_OR_REPLACE, bulk, total);
-        FeedDiagnostics.log(context, group, "WORK_DEFERRED",
-                "reason=interactive_app_visible, retryMinutes=5, path=" + path);
     }
 
     static void scheduleNext(Context context, String group, int index, String path, String title) {
