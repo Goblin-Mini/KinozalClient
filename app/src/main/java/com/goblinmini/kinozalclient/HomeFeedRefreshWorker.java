@@ -41,6 +41,18 @@ public final class HomeFeedRefreshWorker extends Worker {
         if (group == null || path == null || title == null || index < 0) return Result.failure();
 
         Context context = getApplicationContext();
+        // Scheduled Home jobs are independently chained. A model-file timestamp
+        // cannot protect them because every worker writes the shared model; keep
+        // a durable success timestamp for each feed instead. Manual refreshes
+        // carry bulk=true and deliberately bypass this gate.
+        if ("home".equals(group) && !bulk
+                && HomeFeedScheduler.isHomeFeedFresh(context, index)) {
+            FeedDiagnostics.log(context, group, "WORKER_SKIP_FRESH",
+                    "feed=" + (index + 1) + ", reason=success_within_2h, networkRequest=false");
+            HomeFeedScheduler.scheduleNext(context, group, index, path, title);
+            sendRefreshState(context, group, index, path, title, bulk, total, "skipped", null);
+            return Result.success();
+        }
         String mirror = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
                 .getString("mirror", KinozalHttpClient.DEFAULT_MIRROR);
         Socks5ProxyBridge bridge = Socks5ProxyBridge.getInstance(context);
@@ -126,6 +138,7 @@ public final class HomeFeedRefreshWorker extends Worker {
             }
             FeedDiagnostics.log(context, group, "CACHE_WRITE", "updated feed=" + title
                     + ", cards=" + items.length() + ", model=committed");
+            if ("home".equals(group)) HomeFeedScheduler.markHomeFeedRefreshed(context, index);
             if ("home".equals(group)) {
                 // Refresh launcher rows in this WorkManager process even when the Activity is stopped.
                 TvHomeChannels.syncFromWorker(context,
