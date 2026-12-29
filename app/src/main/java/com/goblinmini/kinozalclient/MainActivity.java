@@ -10721,10 +10721,6 @@ public class MainActivity extends Activity {
 
     private void requestInfoHash(TorrentDetails data,
             java.util.function.Consumer<String> callback) {
-        if (activityBrowserSession.getWebView() == null) {
-            if (callback != null) callback.accept(null);
-            return;
-        }
         String releaseId = getReleaseId(data);
         if (releaseId == null) {
             if (callback != null) callback.accept(null);
@@ -10760,7 +10756,9 @@ public class MainActivity extends Activity {
         pendingInfoHashCallbacks.clear();
         if (callback != null) pendingInfoHashCallbacks.add(callback);
 
-        // Recover if a WebView navigation is interrupted and never calls back.
+        // Fetch the playback hash through the authenticated native HTTP client.
+        // This does not occupy the Activity WebView navigation lane, so feed refreshes
+        // cannot hold the Watch button behind catalogue requests.
         pendingInfoHashTimeout = () -> {
             if (requestId != pendingInfoHashRequestId
                     || !releaseId.equals(pendingInfoHashId)) return;
@@ -10773,30 +10771,39 @@ public class MainActivity extends Activity {
         };
         browserHandler.postDelayed(pendingInfoHashTimeout, 25000);
 
-        String endpoint = Uri.parse(data.sourcePage).buildUpon()
+        final String endpoint = Uri.parse(data.sourcePage).buildUpon()
                 .path("/get_srv_details.php")
                 .clearQuery()
                 .appendQueryParameter("id", releaseId)
                 .appendQueryParameter("action", "2")
                 .build().toString();
-
-        fetchBrowserPage(endpoint, null, response -> {
-            if (requestId != pendingInfoHashRequestId
-                    || !releaseId.equals(pendingInfoHashId)) return;
-            if (pendingInfoHashTimeout != null) {
-                browserHandler.removeCallbacks(pendingInfoHashTimeout);
-                pendingInfoHashTimeout = null;
+        final String referer = data.sourcePage;
+        executeSafely(externalServicesIo, () -> {
+            String hash = null;
+            try {
+                hash = parseInfoHash(client.fetchTextWithReferer(endpoint, referer));
+            } catch (Exception e) {
+                Log.w("KinozalPlayback", "Native infohash request failed: "
+                        + e.getClass().getSimpleName());
             }
-            String hash = parseInfoHash(response);
-            if (hash != null) {
-                synchronized (infoHashCache) { infoHashCache.put(releaseId, hash); }
-            }
-            List<java.util.function.Consumer<String>> waiters =
-                    new ArrayList<>(pendingInfoHashCallbacks);
-            pendingInfoHashCallbacks.clear();
-            pendingInfoHashId = null;
-            for (java.util.function.Consumer<String> waiter : waiters) waiter.accept(hash);
-        }, true);
+            final String result = hash;
+            browserHandler.post(() -> {
+                if (requestId != pendingInfoHashRequestId
+                        || !releaseId.equals(pendingInfoHashId)) return;
+                if (pendingInfoHashTimeout != null) {
+                    browserHandler.removeCallbacks(pendingInfoHashTimeout);
+                    pendingInfoHashTimeout = null;
+                }
+                if (result != null) {
+                    synchronized (infoHashCache) { infoHashCache.put(releaseId, result); }
+                }
+                List<java.util.function.Consumer<String>> waiters =
+                        new ArrayList<>(pendingInfoHashCallbacks);
+                pendingInfoHashCallbacks.clear();
+                pendingInfoHashId = null;
+                for (java.util.function.Consumer<String> waiter : waiters) waiter.accept(result);
+            });
+        });
     }
 
     private void playTorrent(TorrentDetails data, Button watchButton) {
