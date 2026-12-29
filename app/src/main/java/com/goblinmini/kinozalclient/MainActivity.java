@@ -1325,8 +1325,15 @@ public class MainActivity extends Activity {
                             + ", карточек=" + countHomeCards(loaded)
                             + ", processingMs=" + (android.os.SystemClock.elapsedRealtime() - parseStarted));
                     if (!loaded.isEmpty()) {
-                        if (paths == HOME_PATHS) saveHomeModel(loaded);
-                        else if (paths == COLLECTION_PATHS) saveCollectionsModel(loaded);
+                        if (paths == HOME_PATHS) {
+                            saveHomeModel(loaded);
+                            for (HomeSection section : loaded) {
+                                if (section != null) {
+                                    HomeFeedScheduler.markHomeFeedRefreshed(
+                                            getApplicationContext(), section.path);
+                                }
+                            }
+                        } else if (paths == COLLECTION_PATHS) saveCollectionsModel(loaded);
                     }
                     finishHomeBrowserLoad(paths, loaded);
                 });
