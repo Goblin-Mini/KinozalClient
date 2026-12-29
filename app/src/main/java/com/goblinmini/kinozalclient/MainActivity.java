@@ -4166,7 +4166,8 @@ public class MainActivity extends Activity {
         torrentEngineGroup.setOrientation(LinearLayout.VERTICAL);
         torrentEngineGroup.setPadding(dp(10), dp(2), 0, dp(4));
         torrentEngineGroup.setVisibility(View.GONE);
-        Button torrentEngineButton = addSettingsAction(right, "Торрент движок  ▸", () -> {
+        Button torrentEngineButton = addSettingsAction(right, "Торрент движок  ▸", () -> { });
+        torrentEngineButton.setOnClickListener(v -> {
             boolean expand = torrentEngineGroup.getVisibility() != View.VISIBLE;
             torrentEngineGroup.setVisibility(expand ? View.VISIBLE : View.GONE);
             torrentEngineButton.setText(expand ? "Торрент движок  ▾" : "Торрент движок  ▸");
