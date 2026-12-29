@@ -9584,7 +9584,7 @@ public class MainActivity extends Activity {
         else renderTorrents(filterLocalItems(saved));
     }
 
-    private static class TorrentDetails {
+    static class TorrentDetails {
         String title = "", poster = "", torrentLink = "", sourcePage = "";
         String imdbRating = "—", kinopoiskRating = "—", kinozalRating = "—", kinozalStars = "☆☆☆☆☆☆☆☆☆☆", kinozalVotes = "";
         final java.util.LinkedHashMap<String, String> fields = new java.util.LinkedHashMap<>();
@@ -9667,7 +9667,7 @@ public class MainActivity extends Activity {
                                 && (cachedDoc.selectFirst("#main .content") != null
                                 || cachedDoc.selectFirst("a[href*=download.php]") != null);
                         if (!valid) return;
-                        putCachedDetailData(cacheKey, parsed);
+                        detailDataCache.put(cacheKey, parsed);
                         runOnUiThread(() -> {
                             if (href.equals(activeTorrentDetailsHref)
                                     && activeTorrentDetailsDialog == null) {
@@ -9745,7 +9745,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     synchronized (pageCache) { pageCache.put(cacheKey, html); }
-                    putCachedDetailData(cacheKey, details);
+                    detailDataCache.put(cacheKey, details);
                     t.poster = details.poster;
                     // Do not wait for secondary screenshot/hash requests before
                     // presenting the already parsed release details.
@@ -10155,7 +10155,7 @@ public class MainActivity extends Activity {
                             || doc.selectFirst("a[href*=download.php]") != null);
                     if (!valid) return;
                     synchronized (pageCache) { pageCache.put(key, html); }
-                    putCachedDetailData(key, parsed);
+                    detailDataCache.put(key, parsed);
                     diskCache.put(key, html.getBytes(StandardCharsets.UTF_8));
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()
