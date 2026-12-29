@@ -6084,7 +6084,7 @@ public class MainActivity extends Activity {
                                 "path=" + path + ", htmlChars=" + retryHtml.length());
                     }
                     callback.accept(retryHtml);
-                }), 900L);
+                }, userPriority), 900L);
             }, userPriority);
         }, userPriority);
     }
