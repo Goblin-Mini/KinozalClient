@@ -11307,24 +11307,59 @@ public class MainActivity extends Activity {
                     throw new java.io.IOException("Seedpipe вернул пустой список файлов.");
                 }
 
-                runOnUiThread(() -> new AlertDialog.Builder(this)
-                        .setTitle("Выберите серию или файл · Seedpipe")
-                        .setItems(labels.toArray(new String[0]), (dialog, which) -> {
-                            if (which < 0 || which >= media.size()) return;
-                            int fileIndex = media.get(which).optInt("index", -1);
-                            if (fileIndex < 0) {
-                                showMessage("Seedpipe вернул некорректный индекс файла.");
-                                return;
-                            }
-                            startSeedpipePreload(magnet, data, hash, fileIndex, labels.get(which));
-                        })
-                        .setNegativeButton("Отмена", null)
-                        .show());
+                runOnUiThread(() -> {
+                    AlertDialog dialog = new AlertDialog.Builder(this)
+                            .setTitle("Выберите серию или файл · Seedpipe")
+                            .setView(createEpisodeListView(labels, (parent, view, which, id) -> {
+                                if (which < 0 || which >= media.size()) return;
+                                int fileIndex = media.get(which).optInt("index", -1);
+                                if (fileIndex < 0) {
+                                    showMessage("Seedpipe вернул некорректный индекс файла.");
+                                    return;
+                                }
+                                AlertDialog active = (AlertDialog) parent.getTag();
+                                if (active != null) active.dismiss();
+                                startSeedpipePreload(magnet, data, hash, fileIndex, labels.get(which));
+                            }))
+                            .create();
+                    dialog.show();
+                    dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
+                            Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
+                });
             } catch (Exception e) {
                 String error = safe(e.getMessage());
                 runOnUiThread(() -> showMessage("Не удалось подготовить раздачу в Seedpipe: " + error));
             }
         });
+    }
+
+
+    /** TV-friendly episode list: subtle separators and alternating row surfaces. */
+    private android.widget.ListView createEpisodeListView(List<String> labels,
+            android.widget.AdapterView.OnItemClickListener listener) {
+        android.widget.ListView rows = new android.widget.ListView(this);
+        rows.setChoiceMode(android.widget.ListView.CHOICE_MODE_NONE);
+        rows.setDivider(new android.graphics.drawable.ColorDrawable(0xFF555555));
+        rows.setDividerHeight(dp(1));
+        rows.setSelector(new android.graphics.drawable.ColorDrawable(0x223F8FCF));
+        rows.setVerticalScrollBarEnabled(true);
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                TextView row = (TextView) super.getView(position, convertView, parent);
+                row.setTextColor(Color.WHITE);
+                row.setTextSize(fontSize(16));
+                row.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(18), dp(13), dp(18), dp(13));
+                row.setMinHeight(dp(52));
+                row.setBackgroundColor(position % 2 == 0 ? 0xFF393939 : 0xFF424242);
+                return row;
+            }
+        };
+        rows.setAdapter(adapter);
+        rows.setOnItemClickListener(listener);
+        return rows;
     }
 
     private void startSeedpipePreload(String magnet, TorrentDetails data,
@@ -11488,12 +11523,23 @@ public class MainActivity extends Activity {
                             .appendQueryParameter("hash", hash)
                             .appendQueryParameter("fromlast", "true")
                             .build();
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Выберите серию")
-                            .setItems(fileLabels.toArray(new String[0]), (dialog, which) -> {
+                    LinearLayout selection = new LinearLayout(MainActivity.this);
+                    selection.setOrientation(LinearLayout.VERTICAL);
+                    selection.setPadding(dp(8), dp(4), dp(8), dp(4));
+                    LinearLayout actions = new LinearLayout(MainActivity.this);
+                    actions.setOrientation(LinearLayout.HORIZONTAL);
+                    actions.setGravity(Gravity.CENTER_VERTICAL);
+                    Button playAll = new Button(MainActivity.this);
+                    playAll.setText("▶ Играть всё");
+                    Button continuePlay = new Button(MainActivity.this);
+                    continuePlay.setText("▶ Продолжить");
+                    actions.addView(playAll, new LinearLayout.LayoutParams(0, -2, 1f));
+                    actions.addView(continuePlay, new LinearLayout.LayoutParams(0, -2, 1f));
+                    selection.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+                    android.widget.ListView episodeRows = createEpisodeListView(fileLabels,
+                            (parent, view, which, id) -> {
                                 if (which < 0 || which >= videoFiles.size()) return;
                                 org.json.JSONObject selected = videoFiles.get(which);
-                                // TorrServer file IDs are assigned by the server (1-based).
                                 int fileId = selected.optInt("id", 0);
                                 if (fileId <= 0) {
                                     showMessage("TorrServer не вернул корректный ID выбранного файла.");
@@ -11502,17 +11548,27 @@ public class MainActivity extends Activity {
                                 Uri playUri = Uri.parse(baseUrl + "/play/" + hash + "/" + fileId);
                                 startRemoteTorrServerPreload(baseUrl, hash, fileId, playUri,
                                         contentTitle, fileLabels.get(which), poster);
-                            })
-                            .setPositiveButton("▶ Играть всё", (dialog, which) ->
-                                    startRemoteTorrServerPreload(baseUrl, hash,
-                                            videoFiles.get(0).optInt("id", 0), allUri,
-                                            contentTitle, contentTitle, poster))
-                            .setNeutralButton("▶ Продолжить", (dialog, which) ->
-                                    startRemoteTorrServerPreload(baseUrl, hash,
-                                            videoFiles.get(0).optInt("id", 0), continueUri,
-                                            contentTitle, "Продолжить просмотр", poster))
-                            .setNegativeButton("Отмена", null)
-                            .show();
+                            });
+                    selection.addView(episodeRows, new LinearLayout.LayoutParams(-1, dp(480)));
+                    AlertDialog dialog = new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Выберите серию")
+                            .setView(selection)
+                            .create();
+                    playAll.setOnClickListener(v -> {
+                        dialog.dismiss();
+                        startRemoteTorrServerPreload(baseUrl, hash,
+                                videoFiles.get(0).optInt("id", 0), allUri,
+                                contentTitle, contentTitle, poster);
+                    });
+                    continuePlay.setOnClickListener(v -> {
+                        dialog.dismiss();
+                        startRemoteTorrServerPreload(baseUrl, hash,
+                                videoFiles.get(0).optInt("id", 0), continueUri,
+                                contentTitle, "Продолжить просмотр", poster);
+                    });
+                    dialog.show();
+                    dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
+                            Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
                 });
             } catch (Exception e) {
                 String error = safe(e.getMessage());
