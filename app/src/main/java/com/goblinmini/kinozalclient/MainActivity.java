@@ -11374,22 +11374,29 @@ public class MainActivity extends Activity {
                         launchRemoteTorrServerPlayback(allUri, contentTitle, poster);
                         return;
                     }
-                    String[] choices = new String[videoFiles.size() + 1];
-                    choices[0] = "▶ Играть всё";
-                    for (int i = 0; i < fileLabels.size(); i++) choices[i + 1] = fileLabels.get(i);
+                    Uri continueUri = Uri.parse(baseUrl + "/playlist")
+                            .buildUpon()
+                            .appendQueryParameter("hash", hash)
+                            .appendQueryParameter("fromlast", "true")
+                            .build();
                     new AlertDialog.Builder(MainActivity.this)
                             .setTitle("Выберите серию")
-                            .setItems(choices, (dialog, which) -> {
-                                if (which == 0) {
-                                    launchRemoteTorrServerPlayback(allUri, contentTitle, poster);
+                            .setItems(fileLabels.toArray(new String[0]), (dialog, which) -> {
+                                if (which < 0 || which >= videoFiles.size()) return;
+                                org.json.JSONObject selected = videoFiles.get(which);
+                                // TorrServer file IDs are assigned by the server (1-based).
+                                int fileId = selected.optInt("id", 0);
+                                if (fileId <= 0) {
+                                    showMessage("TorrServer не вернул корректный ID выбранного файла.");
                                     return;
                                 }
-                                org.json.JSONObject selected = videoFiles.get(which - 1);
-                                int fileIndex = selected.optInt("id", selected.optInt("index", which - 1));
-                                Uri streamUri = Uri.parse(baseUrl + "/stream/" + hash)
-                                        .buildUpon().appendQueryParameter("index", String.valueOf(fileIndex)).build();
-                                launchRemoteTorrServerPlayback(streamUri, fileLabels.get(which - 1), poster);
+                                Uri playUri = Uri.parse(baseUrl + "/play/" + hash + "/" + fileId);
+                                launchRemoteTorrServerPlayback(playUri, fileLabels.get(which), poster);
                             })
+                            .setPositiveButton("▶ Играть всё", (dialog, which) ->
+                                    launchRemoteTorrServerPlayback(allUri, contentTitle, poster))
+                            .setNeutralButton("▶ Продолжить", (dialog, which) ->
+                                    launchRemoteTorrServerPlayback(continueUri, contentTitle, poster))
                             .setNegativeButton("Отмена", null)
                             .show();
                 });
