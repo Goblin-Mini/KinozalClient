@@ -7001,21 +7001,17 @@ public class MainActivity extends Activity {
         // The hidden WebView is a single navigation lane. Never cancel an active
         // request just because another screen/feed asks for a page.
         if (browserRequestInFlight || pendingBrowserCallback != null) {
-            // A stalled site must not let background refreshes build an unlimited
-            // backlog behind the single WebView navigation lane. Keep a small,
-            // bounded queue; reject excess work explicitly so callers can stop
-            // their refresh sequence instead of replaying stale catalogue loads.
-            final int maxQueuedBrowserRequests = 6;
-            if (browserRequestQueue.size() >= maxQueuedBrowserRequests) {
+            // Keep the queue bounded and preserve user-request priority. The
+            // queue applies both decisions atomically; MainActivity retains all
+            // WebView, Cloudflare, and callback lifecycle ownership.
+            Runnable queuedRequest = () -> fetchBrowserPage(path, postBody, callback, userPriority);
+            if (!browserRequestQueue.offer(queuedRequest, userPriority, 6)) {
                 AuthDiagnostics.log(this, "WEB_REQUEST_REJECTED",
                         "path=" + path + ", reason=queue_limit, queuedRequests="
                                 + browserRequestQueue.size());
                 callback.accept(null);
                 return;
             }
-            Runnable queuedRequest = () -> fetchBrowserPage(path, postBody, callback, userPriority);
-            if (userPriority) browserRequestQueue.addFirst(queuedRequest);
-            else browserRequestQueue.addLast(queuedRequest);
             if (path != null && path.contains("browse.php?s=")) AuthDiagnostics.log(this,
                     "SEARCH_QUEUED", "priority=" + userPriority + ", queue=" + browserRequestQueue.size()
                     + ", activePath=" + activeBrowserRequestUrl

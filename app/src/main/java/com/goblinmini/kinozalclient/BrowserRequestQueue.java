@@ -13,12 +13,17 @@ import java.util.Deque;
 final class BrowserRequestQueue {
     private final Deque<Runnable> requests = new ArrayDeque<>();
 
-    synchronized void addFirst(Runnable request) {
-        if (request != null) requests.addFirst(request);
-    }
-
-    synchronized void addLast(Runnable request) {
-        if (request != null) requests.addLast(request);
+    /**
+     * Atomically applies the queue limit and priority policy.
+     *
+     * @return true when the request was accepted, false when it was null or
+     *         the queue had already reached its configured capacity.
+     */
+    synchronized boolean offer(Runnable request, boolean userPriority, int maxSize) {
+        if (request == null || maxSize <= 0 || requests.size() >= maxSize) return false;
+        if (userPriority) requests.addFirst(request);
+        else requests.addLast(request);
+        return true;
     }
 
     synchronized Runnable pollFirst() {
