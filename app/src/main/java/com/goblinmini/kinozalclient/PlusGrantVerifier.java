@@ -97,6 +97,12 @@ final class PlusGrantVerifier {
             verifiedFeatures.put("afisha");
             granted.add("afisha");
         }
+        // Seedpipe is a Plus-wide entitlement introduced after some active
+        // lifetime grants were issued. Preserve access for existing Plus users.
+        if (!granted.contains("seedpipe_streaming")) {
+            verifiedFeatures.put("seedpipe_streaming");
+            granted.add("seedpipe_streaming");
+        }
         if (verifiedFeatures.length() == 0) throw new SecurityException("empty_plus_features");
         claims.put("verified_features", verifiedFeatures);
         return claims;
