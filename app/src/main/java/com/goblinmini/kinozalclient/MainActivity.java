@@ -12042,8 +12042,41 @@ public class MainActivity extends Activity {
         super.onStop();
     }
 
+    /** Release the Activity-owned WebView without touching the process-wide cookies. */
+    private void releaseSessionWebView() {
+        WebView web = sessionWebView;
+        sessionWebView = null;
+        if (web == null) return;
+
+        try { web.stopLoading(); } catch (Exception ignored) { }
+        try {
+            web.setWebChromeClient(null);
+            web.setWebViewClient(null);
+        } catch (Exception ignored) { }
+        try {
+            if (web.getParent() instanceof ViewGroup) {
+                ((ViewGroup) web.getParent()).removeView(web);
+            }
+        } catch (Exception ignored) { }
+        try {
+            web.removeAllViews();
+            web.destroy();
+        } catch (Exception ignored) { }
+    }
+
     @Override protected void onDestroy() {
         RuntimeDiagnostics.lifecycle("onDestroy");
+        // The dialog may still contain the shared WebView. Disable its dismissal
+        // callback before closing it because the Activity is already being torn down.
+        AlertDialog browserDialog = cloudflareDialog;
+        cloudflareDialog = null;
+        if (browserDialog != null) {
+            try {
+                browserDialog.setOnDismissListener(null);
+                browserDialog.dismiss();
+            } catch (Exception ignored) { }
+        }
+        releaseSessionWebView();
         if (browserWatchdogFuture != null) browserWatchdogFuture.cancel(false);
         browserWatchdog.shutdownNow();
         io.shutdownNow();
