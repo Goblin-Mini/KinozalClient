@@ -867,8 +867,8 @@ public class MainActivity extends Activity {
             renderHome(collectionsSectionsMemory);
             HomeFeedScheduler.refreshCachedIfStale(getApplicationContext(), "collections");
             status.setText(allFeedsCached ? "Показано лент: " + collectionsSectionsMemory.size()
-                    : "Продолжаем загрузку подборок…");
-            if (!allFeedsCached) resumeMissingCollectionFeeds();
+                    : "Продолжаем загрузку подборок в фоне…");
+            if (!allFeedsCached) HomeFeedScheduler.refreshMissingNow(getApplicationContext(), "collections");
             return;
         }
         List<HomeSection> cached = readCollectionsModel();
@@ -883,28 +883,15 @@ public class MainActivity extends Activity {
                     + ", fileBytes=" + (cacheFile.isFile() ? cacheFile.length() : 0L)
                     + ", fileAgeMs=" + cacheAgeMs);
             renderHome(cached);
-            status.setText(allFeedsCached ? "Подборки из кэша" : "Продолжаем загрузку подборок…");
+            status.setText(allFeedsCached ? "Подборки из кэша" : "Продолжаем загрузку подборок в фоне…");
             HomeFeedScheduler.refreshCachedIfStale(getApplicationContext(), "collections");
-            if (!allFeedsCached) resumeMissingCollectionFeeds();
+            if (!allFeedsCached) HomeFeedScheduler.refreshMissingNow(getApplicationContext(), "collections");
             return;
         }
-        appendFeedDiagnostic("CACHE_MISS", "валидный дисковый кеш не найден; запускается WebView-загрузка");
-        if (browserFeedLoading) {
-            // The Home feed owns the single WebView lane. Do not drop the
-            // user's Collections navigation: resume it as soon as Home yields.
-            pendingBrowserNavigation = this::loadCollections;
-            status.setText("Подборки начнут загружаться после текущего обновления…");
-            appendFeedDiagnostic("COLLECTIONS_DEFERRED",
-                    "reason=home_or_tv_feed_busy; navigation queued for after current feed");
-            return;
-        }
-        if (collectionsLoadedOnce) return;
-        browserFeedLoading = true;
-        showPageLoading("Загрузка подборок через WebView…");
-        if (activityBrowserSession.getWebView() == null) restoreBrowserSession("");
-        browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
-                COLLECTION_PATHS, COLLECTION_TITLES, 0, new ArrayList<>(), 0),
-                activityBrowserSession.getWebView() == null ? 350 : 100);
+        appendFeedDiagnostic("CACHE_MISS", "кэш отсутствует; подборки переданы независимым WorkManager workers");
+        status.setText("Загрузка подборок в фоне…");
+        progress.setVisibility(View.VISIBLE);
+        HomeFeedScheduler.refreshMissingNow(getApplicationContext(), "collections");
     }
 
     private boolean hasAllCollectionFeeds(List<HomeSection> cached) {
@@ -1031,27 +1018,20 @@ public class MainActivity extends Activity {
 
     private void startInitialHomeBrowserLoad() {
         activateFeedScreen("home");
-        if (homeLoadedOnce || browserFeedLoading) return;
-        browserFeedLoading = true;
+        if (homeLoadedOnce) return;
         currentPath = "";
         currentTitle = "Главная";
         heading.setText("Главная");
         if (homeCacheDisplayed) {
-            // Keep cached rows visible while fresh feeds arrive one by one.
             progress.setVisibility(View.VISIBLE);
-            status.setText("Обновляем главную…");
+            status.setText("Обновляем главную в фоне…");
         } else {
-            showPageLoading("Загрузка главной через WebView…");
+            showPageLoading("Загрузка главной в фоне…");
         }
-
-        // Keep the authenticated browser session as the source of fresh feeds.
-        // The local snapshot only improves first paint; it does not replace auth.
-        if (activityBrowserSession.getWebView() == null) {
-            restoreBrowserSession("");
-        }
-        browserHandler.postDelayed(() -> loadHomeSectionsInBrowser(
-                HOME_PATHS, HOME_TITLES, 0, new ArrayList<>(), 0),
-                activityBrowserSession.getWebView() == null ? 350 : 100);
+        // Home feeds are refreshed by WorkManager, not by the Activity-owned
+        // catalogue WebView. Category/search requests therefore never wait for
+        // a sequential home-feed navigation chain.
+        HomeFeedScheduler.refreshMissingNow(getApplicationContext(), "home");
     }
 
     private java.io.File homeModelFile() {
