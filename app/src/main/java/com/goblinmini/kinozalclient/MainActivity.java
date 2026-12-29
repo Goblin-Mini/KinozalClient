@@ -6035,7 +6035,7 @@ public class MainActivity extends Activity {
      * original catalogue navigation once if the authenticated marker is present.
      */
     private void fetchCatalogPageWithRecovery(String path, String postBody, int retry,
-            java.util.function.Consumer<String> callback) {
+            java.util.function.Consumer<String> callback, boolean userPriority) {
         fetchBrowserPage(path, postBody, html -> {
             if (html != null && !html.trim().isEmpty()) {
                 callback.accept(html);
@@ -6085,8 +6085,8 @@ public class MainActivity extends Activity {
                     }
                     callback.accept(retryHtml);
                 }), 900L);
-            });
-        }, true);
+            }, userPriority);
+        }, userPriority);
     }
 
     private void load(String path, String title, String postBody) {
@@ -6150,7 +6150,7 @@ public class MainActivity extends Activity {
                     status.setText("Нет соединения");
                     addEmpty("Не удалось загрузить каталог через браузерную сессию.");
                 }
-            });
+            }, true);
         } else {
             executeSafely(io, () -> {
                 try {
@@ -6929,6 +6929,23 @@ public class MainActivity extends Activity {
         }
         // The hidden WebView is a single navigation lane. Never cancel an active
         // request just because another screen/feed asks for a page.
+        // Once a foreground request is queued, never let a background feed
+        // callback immediately start its next page ahead of that request. This
+        // closes the hand-off race when stopLoading() completes a feed request.
+        if (!userPriority && !browserRequestQueue.isEmpty()
+                && !browserRequestInFlight && pendingBrowserCallback == null) {
+            Runnable queuedBackground = () -> fetchBrowserPage(path, postBody, callback, false);
+            if (!browserRequestQueue.offer(queuedBackground, false)) {
+                AuthDiagnostics.log(this, "WEB_BACKGROUND_REQUEST_SKIPPED",
+                        "path=" + path + ", reason=foreground_waiting_queue_full");
+                callback.accept(null);
+            } else {
+                AuthDiagnostics.log(this, "WEB_BACKGROUND_YIELDED_TO_FOREGROUND",
+                        "path=" + path + ", queuedRequests=" + browserRequestQueue.size());
+                runNextBrowserRequest();
+            }
+            return;
+        }
         if (browserRequestInFlight || pendingBrowserCallback != null) {
             // Keep the queue bounded and preserve user-request priority. The
             // queue applies both decisions atomically; MainActivity retains all
