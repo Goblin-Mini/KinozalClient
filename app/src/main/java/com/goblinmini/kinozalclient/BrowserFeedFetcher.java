@@ -42,15 +42,27 @@ final class BrowserFeedFetcher {
     // ProxyController is process-wide, so only proxy-enabled fetches need a shared
     // critical section. Without an app proxy, independent feed WebViews can navigate
     // concurrently instead of being serialized behind one slow feed.
-    private static final Object PROXY_OVERRIDE_LOCK = new Object();
+    private static final java.util.concurrent.locks.ReentrantReadWriteLock PROXY_OVERRIDE_LOCK =
+            new java.util.concurrent.locks.ReentrantReadWriteLock();
 
     static Result fetch(Context context, String url, String userAgent, Integer localProxyPort,
             long timeoutMs) throws Exception {
         if (localProxyPort == null) {
-            return fetchInternal(context, url, userAgent, null, timeoutMs);
+            // Direct requests share the read lock and may run concurrently. They
+            // cannot overlap a proxy override, which changes WebView process-wide.
+            PROXY_OVERRIDE_LOCK.readLock().lock();
+            try {
+                return fetchInternal(context, url, userAgent, null, timeoutMs);
+            } finally {
+                PROXY_OVERRIDE_LOCK.readLock().unlock();
+            }
         }
-        synchronized (PROXY_OVERRIDE_LOCK) {
+        // A proxy-enabled fetch owns the process-wide override exclusively.
+        PROXY_OVERRIDE_LOCK.writeLock().lock();
+        try {
             return fetchInternal(context, url, userAgent, localProxyPort, timeoutMs);
+        } finally {
+            PROXY_OVERRIDE_LOCK.writeLock().unlock();
         }
     }
 
