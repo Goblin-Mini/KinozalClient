@@ -564,13 +564,10 @@ final class AfishaPanel extends LinearLayout {
      */
     private String buildKinozalSearchQuery(AfishaExternalSources.Item item) {
         String title = item == null || item.title == null ? "" : item.title.trim();
-        // For series, everything after the first slash is episode metadata:
-        // it may be "Серия 18" OR an actual episode title ("Достать Янси").
-        // Searching that suffix on its own returns no matching Kinozal torrents.
-        if (item != null && item.series) {
-            int slash = title.indexOf('/');
-            if (slash > 0) title = title.substring(0, slash).trim();
-        }
+        // Afisha appends episode/season or release subtitles after "/".
+        // Search only the main title for both films and series.
+        int slash = title.indexOf('/');
+        if (slash > 0) title = title.substring(0, slash).trim();
         title = title.replaceAll("(?iu)\\s*\\((?:\\d{4}[-–]?\\d{0,4}|\\d+\\s*сезон[^)]*|сезон[^)]*|\\d+\\s*серии?[^)]*)\\)", "");
         title = title.replaceAll("(?iu)\\s*[-–:]\\s*(?:\\d+\\s*сезон|сезон\\s*\\d+|\\d+\\s*серии?).*$", "");
         title = title.replaceAll("(?iu)\\s+серия\\s*\\d+.*$", "");
