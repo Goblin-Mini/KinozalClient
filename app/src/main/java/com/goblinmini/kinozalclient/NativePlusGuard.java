@@ -17,6 +17,11 @@ final class NativePlusGuard {
     private NativePlusGuard() { }
 
     static boolean verify(Context context, String compactGrant) {
+        return DynamicPlusClassLoader.verify(context, compactGrant);
+    }
+
+    /** Called only by the freshly materialized runtime class. */
+    static boolean verifyNativeSession(Context context, String compactGrant) {
         if (!LOADED || context == null || compactGrant == null || compactGrant.isEmpty()) return false;
         synchronized (LOCK) {
             try {
@@ -25,8 +30,6 @@ final class NativePlusGuard {
                         .digest(compactGrant.getBytes(StandardCharsets.UTF_8)));
                 byte[] handle = beginSession(app, digest);
                 if (handle == null || handle.length != 16) return false;
-                // Native code chooses a fresh per-session permutation. Java only follows
-                // the opaque route returned by the native state machine.
                 for (int i = 0; i < 3; i++) {
                     int route = nextRoute(handle);
                     if (route < 0 || route > 2 || !verifyRoute(app, handle, route)) return false;
