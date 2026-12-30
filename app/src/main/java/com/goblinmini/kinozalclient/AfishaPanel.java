@@ -170,16 +170,6 @@ final class AfishaPanel extends LinearLayout {
         decorOverlay.addView(remoteHint, lp);
     }
 
-    void dispose() {
-        generation++;
-        worker.shutdownNow();
-        images.shutdownNow();
-        if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
-        if (decorOverlay != null && remoteHint != null) decorOverlay.removeView(remoteHint);
-        remoteHint = null;
-        decorOverlay = null;
-    }
-
     private int dp(float v) {
         return (int) (v * getResources().getDisplayMetrics().density + .5f);
     }
@@ -651,5 +641,9 @@ final class AfishaPanel extends LinearLayout {
         generation++;
         worker.shutdownNow();
         images.shutdownNow();
+        if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
+        if (decorOverlay != null && remoteHint != null) decorOverlay.removeView(remoteHint);
+        remoteHint = null;
+        decorOverlay = null;
     }
 }
