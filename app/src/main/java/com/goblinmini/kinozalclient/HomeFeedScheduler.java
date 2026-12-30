@@ -173,7 +173,7 @@ public final class HomeFeedScheduler {
         String[] paths = "home".equals(group) ? HOME_PATHS : COLLECTION_PATHS;
         String[] titles = "home".equals(group) ? HOME_TITLES : COLLECTION_TITLES;
         for (int i = 0; i < paths.length; i++) {
-            enqueue(context, group, i, paths[i], titles[i], i * 5L, ExistingWorkPolicy.REPLACE, true, paths.length);
+            enqueue(context, group, i, paths[i], titles[i], 0L, ExistingWorkPolicy.REPLACE, true, paths.length);
         }
     }
 
