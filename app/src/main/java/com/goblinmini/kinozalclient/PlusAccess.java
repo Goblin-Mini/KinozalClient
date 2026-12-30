@@ -116,7 +116,8 @@ final class PlusAccess {
             } catch (SecurityException invalidGrant) {
                 String reason = invalidGrant.getMessage();
                 PlusDiagnostics.recordRefresh(app, "verification_failed_" +
-                        (reason == null ? "unknown" : reason));
+                        (reason == null ? "unknown" : reason)
+                        + "_detail_" + PlusDiagnostics.lastFailure(app));
                 PlusDiagnostics.record(app, "grant", reason);
                 // A local native/runtime verification failure is diagnostic, not
                 // proof that the server-issued signed grant is invalid. Preserve
