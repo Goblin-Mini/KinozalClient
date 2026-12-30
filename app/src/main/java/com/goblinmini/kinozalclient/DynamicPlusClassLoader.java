@@ -29,8 +29,8 @@ final class DynamicPlusClassLoader {
         File generated = null;
         try {
             Context app = context.getApplicationContext();
-            byte[] dex = readBaseDex(app);
             byte[] marker = TEMPLATE.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            byte[] dex = readTemplateDex(app, marker);
             String suffix = randomSuffix();
             byte[] replacement = (PREFIX + suffix).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
             if (replacement.length != marker.length) return false;
@@ -81,20 +81,42 @@ final class DynamicPlusClassLoader {
         }
     }
 
-    private static byte[] readBaseDex(Context context) throws Exception {
+    private static byte[] readTemplateDex(Context context, byte[] marker) throws Exception {
         try (ZipFile apk = new ZipFile(context.getApplicationInfo().sourceDir)) {
-            ZipEntry entry = apk.getEntry("classes.dex");
-            if (entry == null || entry.getSize() <= 0 || entry.getSize() > 64L * 1024L * 1024L) {
-                throw new IllegalStateException("base_dex_unavailable");
-            }
-            try (InputStream in = apk.getInputStream(entry);
-                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream((int) entry.getSize())) {
-                byte[] buffer = new byte[32768];
-                int count;
-                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-                return out.toByteArray();
+            // R8/D8 may place the template in classes2.dex or later when the
+            // application crosses the primary DEX method/reference limits.
+            for (int index = 1; index <= 32; index++) {
+                String entryName = index == 1 ? "classes.dex" : "classes" + index + ".dex";
+                ZipEntry entry = apk.getEntry(entryName);
+                if (entry == null) {
+                    if (index > 1) break;
+                    continue;
+                }
+                if (entry.getSize() <= 0 || entry.getSize() > 64L * 1024L * 1024L) continue;
+                byte[] dex;
+                try (InputStream in = apk.getInputStream(entry);
+                     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream((int) entry.getSize())) {
+                    byte[] buffer = new byte[32768];
+                    int count;
+                    while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                    dex = out.toByteArray();
+                }
+                if (countOccurrences(dex, marker) >= 2) return dex;
             }
         }
+        throw new IllegalStateException("plus_template_dex_not_found");
+    }
+
+    private static int countOccurrences(byte[] data, byte[] pattern) {
+        int count = 0;
+        for (int i = 0; i <= data.length - pattern.length; i++) {
+            boolean match = true;
+            for (int j = 0; j < pattern.length; j++) {
+                if (data[i + j] != pattern[j]) { match = false; break; }
+            }
+            if (match) { count++; i += pattern.length - 1; }
+        }
+        return count;
     }
 
     private static int replaceAll(byte[] data, byte[] pattern, byte[] replacement) {
