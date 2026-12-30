@@ -387,7 +387,7 @@ final class AfishaPanel extends LinearLayout {
         metadata.setPadding(dp(3), dp(3), dp(3), 0);
         card.addView(metadata, new LayoutParams(-1, dp(58)));
 
-        if (filter == 0 || filter == 1) {
+        if (filter == 1 || filter == 2) {
             String episodeInfo = item.episodeInfo == null ? "" : item.episodeInfo.trim();
             if (episodeInfo.isEmpty()) {
                 String fallback = item.description == null ? "" : item.description.trim();
