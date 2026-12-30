@@ -193,14 +193,11 @@ final class AfishaExternalSources {
             item.uid = item.url;
             Element image = card.selectFirst(".movieItem_poster img");
             if (image != null) item.poster = bestImage(image);
-            Element subtitle = card.selectFirst(".movieItem_subtitle");
-            Element genres = card.selectFirst(".movieItem_genres");
             Element yearCountry = card.selectFirst(".movieItem_year");
-            if (subtitle != null) item.description = clean(subtitle.text());
-            if (genres != null) item.description = append(item.description, clean(genres.text()));
             if (yearCountry != null) {
                 String value = clean(yearCountry.text());
-                item.description = append(item.description, value);
+                // Keep only release year and country; synopsis and genres are omitted.
+                item.description = value;
                 item.country = value.replaceFirst("^\\d{4},?\\s*", "");
             }
             if (!item.title.isEmpty()) out.add(item);
