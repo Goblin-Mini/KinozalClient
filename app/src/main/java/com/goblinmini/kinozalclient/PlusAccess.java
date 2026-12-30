@@ -70,9 +70,11 @@ final class PlusAccess {
         if (context == null) return;
         final Context app = context.getApplicationContext();
         if (!CloudSyncManager.isActivated(app)) {
-            PlusDiagnostics.record(app, "activation", "device_token_missing_grant_preserved");
-            // Missing activation credentials must not erase an independently
-            // stored signed license grant. The user can restore activation later.
+            // A Plus grant is bound to this activated device. Once its device
+            // credential is removed, revoke the local entitlement immediately;
+            // do not keep serving a previously cached signed grant.
+            clearEntitlement(app);
+            PlusDiagnostics.record(app, "activation", "device_token_missing_plus_grant_cleared");
             postCompletion(onComplete);
             return;
         }
