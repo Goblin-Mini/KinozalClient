@@ -445,28 +445,29 @@ final class AfishaPanel extends LinearLayout {
 
     private void revealDayRow(LinearLayout rowToReveal) {
         if (rowToReveal == null || !isAttachedToWindow()) return;
-        ViewParent parent = getParent();
-        while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
-        if (parent instanceof ScrollView) {
-            ScrollView scroller = (ScrollView) parent;
-            scroller.post(() -> {
-                if (!isAttachedToWindow()) return;
-                android.graphics.Rect rect = new android.graphics.Rect(
-                        0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
-                scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
-                int desiredY = Math.max(0, rect.top - dp(8));
-                scroller.smoothScrollTo(0, desiredY);
-            });
-        }
-        if (rowToReveal.getChildCount() > 1
-                && rowToReveal.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
-            android.widget.HorizontalScrollView cardsScroll =
-                    (android.widget.HorizontalScrollView) rowToReveal.getChildAt(1);
-            if (cardsScroll.getChildAt(0) instanceof LinearLayout) {
-                LinearLayout strip = (LinearLayout) cardsScroll.getChildAt(0);
-                if (strip.getChildCount() > 0) strip.getChildAt(0).requestFocus();
+        // requestRectangleOnScreen delegates scrolling to the actual containing
+        // ScrollView and accounts for the toolbar/other ancestors. Direct
+        // scrollTo coordinates were unreliable with the nested browse layout.
+        rowToReveal.postDelayed(() -> {
+            if (!isAttachedToWindow() || !rowToReveal.isAttachedToWindow()) return;
+            android.graphics.Rect visible = new android.graphics.Rect(
+                    0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
+            rowToReveal.requestRectangleOnScreen(visible, true);
+            if (rowToReveal.getChildCount() > 1
+                    && rowToReveal.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
+                android.widget.HorizontalScrollView cardsScroll =
+                        (android.widget.HorizontalScrollView) rowToReveal.getChildAt(1);
+                if (cardsScroll.getChildAt(0) instanceof LinearLayout) {
+                    LinearLayout strip = (LinearLayout) cardsScroll.getChildAt(0);
+                    if (strip.getChildCount() > 0) {
+                        View firstCard = strip.getChildAt(0);
+                        firstCard.requestFocus();
+                        firstCard.requestRectangleOnScreen(new android.graphics.Rect(
+                                0, 0, firstCard.getWidth(), firstCard.getHeight()), true);
+                    }
+                }
             }
-        }
+        }, 180L);
     }
 
     private LinearLayout addDay(String iso, List<AfishaExternalSources.Item> dayItems) {
@@ -563,10 +564,14 @@ final class AfishaPanel extends LinearLayout {
      */
     private String buildKinozalSearchQuery(AfishaExternalSources.Item item) {
         String title = item == null || item.title == null ? "" : item.title.trim();
-        // Episode calendar titles often append "/ Серия 18" or
-        // "/ Сезон 4 / Серия 18". Strip the whole metadata tail.
+        // For series, everything after the first slash is episode metadata:
+        // it may be "Серия 18" OR an actual episode title ("Достать Янси").
+        // Searching that suffix on its own returns no matching Kinozal torrents.
+        if (item != null && item.series) {
+            int slash = title.indexOf('/');
+            if (slash > 0) title = title.substring(0, slash).trim();
+        }
         title = title.replaceAll("(?iu)\\s*\\((?:\\d{4}[-–]?\\d{0,4}|\\d+\\s*сезон[^)]*|сезон[^)]*|\\d+\\s*серии?[^)]*)\\)", "");
-        title = title.replaceAll("(?iu)\\s*[/|]\\s*(?:сезон\\s*\\d+|\\d+\\s*сезон|серия\\s*\\d+|\\d+\\s*серии?).*$", "");
         title = title.replaceAll("(?iu)\\s*[-–:]\\s*(?:\\d+\\s*сезон|сезон\\s*\\d+|\\d+\\s*серии?).*$", "");
         title = title.replaceAll("(?iu)\\s+серия\\s*\\d+.*$", "");
         title = title.replaceAll("\\s+", " ").trim();
