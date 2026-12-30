@@ -35,6 +35,14 @@ final class PlusDiagnostics {
         android.util.Log.w("KinozalPlus", "refresh:" + safe);
     }
 
+    static String lastFailure(Context context) {
+        if (context == null) return "no_context";
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return clean(prefs.getString("stage", "none")) + "_" +
+                clean(prefs.getString("code", "none"));
+    }
+
     static String describe(Context context) {
         SharedPreferences prefs = context.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
