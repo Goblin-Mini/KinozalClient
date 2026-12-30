@@ -69,6 +69,12 @@ final class PlusGrantVerifier {
             throw new SecurityException("expired_or_invalid_plus_grant");
         }
 
+        // Keep the existing Java APK-file and signer checks above. The new native
+        // challenge is an additional per-verification layer, not a replacement.
+        if (!NativePlusGuard.verify(context.getApplicationContext(), compactGrant)) {
+            throw new SecurityException("native_plus_runtime_check_failed");
+        }
+
         String localInstallationId = CloudSyncManager.installationId(context);
         String expectedBinding = sha256(localInstallationId);
         if (!constantTimeEquals(expectedBinding, claims.optString("iid", ""))) {
