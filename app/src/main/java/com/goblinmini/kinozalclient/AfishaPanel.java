@@ -8,6 +8,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.FrameLayout;
 import android.view.ViewParent;
 import android.view.View;
 import android.widget.AdapterView;
@@ -62,6 +65,12 @@ final class AfishaPanel extends LinearLayout {
     private int selectedYear, selectedMonth, filter = 2;
     private int generation;
     private TextView[] filterButtons = new TextView[3];
+    private final Handler remoteHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingLongPress;
+    private int pressedDirection = -1;
+    private boolean longPressHandled;
+    private TextView remoteHint;
+    private FrameLayout decorOverlay;
 
     AfishaPanel(Activity activity) { this(activity, null); }
 
@@ -86,29 +95,88 @@ final class AfishaPanel extends LinearLayout {
     }
 
     /**
-     * TV remote shortcut: MENU opens the Afisha filters from anywhere in
-     * the long calendar. The parent browse ScrollView is moved to this panel
-     * and focus is returned to the month selector.
+     * Long DPAD_UP jumps to the filters; long DPAD_DOWN returns to the
+     * previously selected calendar position. Short presses remain untouched.
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN
-                && (event.getKeyCode() == KeyEvent.KEYCODE_MENU
-                    || event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS)) {
-            ViewParent parent = getParent();
-            while (parent != null && !(parent instanceof ScrollView)) {
-                parent = parent.getParent();
+        int code = event.getKeyCode();
+        if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN) {
+            return super.dispatchKeyEvent(event);
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getRepeatCount() == 0) {
+                pressedDirection = code;
+                longPressHandled = false;
+                if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
+                pendingLongPress = () -> {
+                    if (pressedDirection != code) return;
+                    longPressHandled = true;
+                    if (code == KeyEvent.KEYCODE_DPAD_UP) jumpToFilters();
+                    else jumpToCalendarPosition();
+                };
+                remoteHandler.postDelayed(pendingLongPress, 550L);
             }
-            if (parent instanceof ScrollView) {
-                ScrollView scroll = (ScrollView) parent;
-                scroll.smoothScrollTo(0, Math.max(0, getTop()));
+            if (longPressHandled) return true;
+            return super.dispatchKeyEvent(event);
+        }
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
+            pendingLongPress = null;
+            pressedDirection = -1;
+            if (longPressHandled) {
+                longPressHandled = false;
+                return true;
             }
-            if (monthSpinner != null) {
-                monthSpinner.post(() -> monthSpinner.requestFocus());
-            }
-            return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private void jumpToFilters() {
+        ViewParent parent = getParent();
+        while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+        if (parent instanceof ScrollView) ((ScrollView) parent).smoothScrollTo(0, Math.max(0, getTop()));
+        if (monthSpinner != null) monthSpinner.post(() -> monthSpinner.requestFocus());
+    }
+
+    private void jumpToCalendarPosition() {
+        ViewParent parent = getParent();
+        while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+        if (parent instanceof ScrollView) {
+            ScrollView scroll = (ScrollView) parent;
+            scroll.smoothScrollTo(0, Math.max(0, getTop() + dp(130)));
+        }
+        if (content != null && content.getChildCount() > 1) {
+            content.getChildAt(1).post(() -> content.getChildAt(1).requestFocus());
+        }
+    }
+
+    private void installRemoteHint() {
+        if (remoteHint != null) return;
+        View decor = activity.getWindow().getDecorView();
+        if (!(decor instanceof FrameLayout)) return;
+        decorOverlay = (FrameLayout) decor;
+        remoteHint = text("Удерживайте ▲ — фильтры   •   Удерживайте ▼ — к календарю",
+                12, Color.WHITE, true);
+        remoteHint.setGravity(Gravity.CENTER);
+        remoteHint.setPadding(dp(14), dp(8), dp(14), dp(8));
+        remoteHint.setBackground(shape(Color.rgb(35, 42, 48), accent));
+        remoteHint.setFocusable(false);
+        remoteHint.setClickable(false);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                -2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = dp(12);
+        decorOverlay.addView(remoteHint, lp);
+    }
+
+    void dispose() {
+        generation++;
+        worker.shutdownNow();
+        images.shutdownNow();
+        if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
+        if (decorOverlay != null && remoteHint != null) decorOverlay.removeView(remoteHint);
+        remoteHint = null;
+        decorOverlay = null;
     }
 
     private int dp(float v) {
