@@ -86,7 +86,7 @@ bool has_expected_signer(JNIEnv* env, jobject context) {
     } else {
         jfieldID field = env->GetFieldID(info_cls, "signatures",
                 "[Landroid/content/pm/Signature;");
-        if (clear_exception(env) || !field) return false;
+        if (clear_exception(env) || !field) { fail(11); return false; }
         signatures = static_cast<jobjectArray>(env->GetObjectField(info, field));
         if (clear_exception(env)) { fail(31); return false; }
     }
@@ -116,7 +116,7 @@ bool has_expected_signer(JNIEnv* env, jobject context) {
     if (clear_exception(env) || env->GetArrayLength(hash) != 32) { fail(30); return false; }
     jbyte raw[32];
     env->GetByteArrayRegion(hash, 0, 32, raw);
-    if (clear_exception(env)) return false;
+    if (clear_exception(env)) { fail(31); return false; }
     constexpr char hex[] = "0123456789ABCDEF";
     constexpr char expected[] = "C3CEC28612A951F18A0016CD193B5CAD5404905712EE0A4BFC593FDFE0E83281";
     char actual[65];
@@ -152,6 +152,11 @@ bool same_handle(JNIEnv* env, jbyteArray value) {
             static_cast<unsigned char>(raw[i]) ^ session.handle[static_cast<size_t>(i)];
     return diff == 0;
 }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_goblinmini_kinozalclient_NativePlusGuard_lastFailureCode(JNIEnv*, jclass) {
+    return static_cast<jint>(native_failure);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
