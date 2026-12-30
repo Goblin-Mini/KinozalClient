@@ -11528,8 +11528,12 @@ public class MainActivity extends Activity {
                             .create();
                     activeDialog[0] = dialog;
                     dialog.show();
-                    dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
-                            Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
+                    if (dialog.getWindow() != null) {
+                        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+                        dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
+                                Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
+                    }
+                    episodeRows.post(() -> { episodeRows.requestFocus(); episodeRows.setSelection(0); });
                 });
             } catch (Exception e) {
                 String error = safe(e.getMessage());
@@ -11543,11 +11547,29 @@ public class MainActivity extends Activity {
     private android.widget.ListView createEpisodeListView(List<String> labels,
             android.widget.AdapterView.OnItemClickListener listener) {
         android.widget.ListView rows = new android.widget.ListView(this);
-        rows.setChoiceMode(android.widget.ListView.CHOICE_MODE_NONE);
-        rows.setDivider(new android.graphics.drawable.ColorDrawable(0xFF555555));
+        rows.setChoiceMode(android.widget.ListView.CHOICE_MODE_SINGLE);
+        rows.setItemsCanFocus(false);
+        rows.setFocusable(true);
+        rows.setDivider(new android.graphics.drawable.ColorDrawable(0xFF596168));
         rows.setDividerHeight(dp(1));
-        rows.setSelector(new android.graphics.drawable.ColorDrawable(0x223F8FCF));
+        android.graphics.drawable.StateListDrawable selector =
+                new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable focused = new android.graphics.drawable.GradientDrawable();
+        focused.setColor(0xFF35464E);
+        focused.setCornerRadius(dp(5));
+        focused.setStroke(dp(3), GOLD);
+        selector.addState(new int[]{android.R.attr.state_focused}, focused);
+        android.graphics.drawable.GradientDrawable activated = new android.graphics.drawable.GradientDrawable();
+        activated.setColor(0xFF303D43);
+        activated.setCornerRadius(dp(5));
+        activated.setStroke(dp(2), GOLD);
+        selector.addState(new int[]{android.R.attr.state_activated}, activated);
+        selector.addState(new int[]{android.R.attr.state_pressed}, focused);
+        selector.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(0xFF393D41));
+        rows.setSelector(selector);
+        rows.setDrawSelectorOnTop(true);
         rows.setVerticalScrollBarEnabled(true);
+        rows.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
                 android.R.layout.simple_list_item_1, labels) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
@@ -11557,13 +11579,15 @@ public class MainActivity extends Activity {
                 row.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(18), dp(13), dp(18), dp(13));
-                row.setMinHeight(dp(52));
-                row.setBackgroundColor(position % 2 == 0 ? 0xFF393939 : 0xFF424242);
+                row.setMinHeight(dp(58));
+                row.setBackgroundColor(Color.TRANSPARENT);
+                row.setFocusable(false);
                 return row;
             }
         };
         rows.setAdapter(adapter);
         rows.setOnItemClickListener(listener);
+        rows.setSelection(0);
         return rows;
     }
 
@@ -11772,8 +11796,16 @@ public class MainActivity extends Activity {
                                 contentTitle, "Продолжить просмотр", poster);
                     });
                     dialog.show();
-                    dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
-                            Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
+                    if (dialog.getWindow() != null) {
+                        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+                        dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
+                                Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
+                    }
+                    playAll.setTextColor(Color.WHITE);
+                    continuePlay.setTextColor(Color.WHITE);
+                    playAll.setBackground(shape(PANEL, GOLD));
+                    continuePlay.setBackground(shape(PANEL, GOLD));
+                    episodeRows.post(() -> { playAll.requestFocus(); episodeRows.setSelection(0); });
                 });
             } catch (Exception e) {
                 String error = safe(e.getMessage());
