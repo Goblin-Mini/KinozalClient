@@ -146,7 +146,7 @@ final class PlusAccess {
 
     private static String diagnosticGrantTimes(String compactGrant) {
         try {
-            String[] parts = compactGrant.split("\\\\.", -1);
+            String[] parts = compactGrant.split("\\.", -1);
             if (parts.length != 3) return "malformed";
             byte[] payload = android.util.Base64.decode(parts[1],
                     android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING
