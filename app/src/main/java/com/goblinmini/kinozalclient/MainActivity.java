@@ -739,7 +739,13 @@ public class MainActivity extends Activity {
 
     private void markStartupCatalogReady() {
         startupCatalogReady = true;
+        updateSidebarLoginUnknown();
         startInitialCatalogWhenReady();
+        // Validate the actual Kinozal profile session once the shared browser
+        // is ready. Cookie presence alone must never be shown as a successful login.
+        browserHandler.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) validateSessionAfterResume();
+        }, 1800L);
     }
 
     private void startInitialCatalogWhenReady() {
@@ -2220,9 +2226,18 @@ public class MainActivity extends Activity {
 
     private void updateSidebarLoginStatus(boolean loggedIn) {
         if (sidebarLoginInfo == null) return;
-        sidebarLoginInfo.setText(loggedIn ? "Вход: выполнен" : "Вход: не выполнен");
-        sidebarLoginInfo.setTextColor(loggedIn ? Color.rgb(115, 190, 135) : Color.rgb(230, 105, 90));
+        sidebarLoginInfo.setText(loggedIn ? "Kinozal: вход выполнен" : "Kinozal: вход не выполнен");
+        sidebarLoginInfo.setTextColor(loggedIn ? Color.rgb(115, 205, 135) : Color.rgb(235, 105, 90));
+        sidebarLoginInfo.setCompoundDrawablePadding(dp(6));
+        sidebarLoginInfo.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0);
         if (sidebarLogoutButton != null) sidebarLogoutButton.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateSidebarLoginUnknown() {
+        if (sidebarLoginInfo == null) return;
+        sidebarLoginInfo.setText("Kinozal: проверяем вход…");
+        sidebarLoginInfo.setTextColor(Color.rgb(255, 196, 86));
+        if (sidebarLogoutButton != null) sidebarLogoutButton.setVisibility(View.GONE);
     }
 
     private String getAppVersionName() {
@@ -3489,7 +3504,7 @@ public class MainActivity extends Activity {
         sidebarConnectionInfo = null;
         sidebarCategoryInfo = null;
         sidebarCountryInfo = text("Страна подключения: определяется…", 10, TEAL, false);
-        sidebarLoginInfo = text("Вход: не проверен", 11, TEAL, true);
+        sidebarLoginInfo = text("Kinozal: проверяем вход…", 11, Color.rgb(255, 196, 86), true);
         sidebarVersionInfo = text("Версия: " + getAppVersionName(), 10, GOLD, false);
         TextView[] diagnosticLines = {sidebarCountryInfo, sidebarLoginInfo, sidebarVersionInfo};
         for (TextView line : diagnosticLines) {
