@@ -11537,14 +11537,17 @@ public class MainActivity extends Activity {
                     selection.setOrientation(LinearLayout.VERTICAL);
                     selection.setPadding(dp(10), dp(8), dp(10), dp(8));
                     Button playAll = new Button(MainActivity.this);
-                    playAll.setText("▶ СМОТРЕТЬ ВСЁ");
+                    // A film is a valid one-file torrent. Keep the same Seedpipe
+                    // chooser and playback path; only the action label changes.
+                    playAll.setText(media.size() == 1 ? "▶ СМОТРЕТЬ ФИЛЬМ" : "▶ СМОТРЕТЬ ВСЁ");
                     styleEpisodeActionButton(playAll);
                     LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(-1, dp(48));
                     allParams.bottomMargin = dp(8);
                     selection.addView(playAll, allParams);
                     selection.addView(episodeRows, new LinearLayout.LayoutParams(-1, dp(500)));
                     AlertDialog dialog = new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Выберите серию или файл · Seedpipe")
+                            .setTitle(media.size() == 1 ? "Файл фильма · Seedpipe"
+                                    : "Выберите серию или файл · Seedpipe")
                             .setView(selection)
                             .create();
                     playAll.setOnClickListener(v -> {
