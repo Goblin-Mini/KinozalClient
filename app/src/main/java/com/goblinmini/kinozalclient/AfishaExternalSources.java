@@ -59,6 +59,7 @@ final class AfishaExternalSources {
         String sourceUrl = "";
         String uid = "";
         String country = "";
+        String genre = "";
         boolean series;
         int season;
         int episode;
@@ -91,7 +92,7 @@ final class AfishaExternalSources {
                     "/releases/world/" + year + "/";
         }
         final String sourceName = "Киноафиша";
-        final String parsedKey = "parsed:kinoafisha:v2:" + sourceKind + ":" + year + ":" + month;
+        final String parsedKey = "parsed:kinoafisha:v3:" + sourceKind + ":" + year + ":" + month;
 
         if (!forceRefresh) {
             Result cached = readParsedCache(context, parsedKey);
@@ -196,10 +197,11 @@ final class AfishaExternalSources {
             Element yearCountry = card.selectFirst(".movieItem_year");
             if (yearCountry != null) {
                 String value = clean(yearCountry.text());
-                // Keep only release year and country; synopsis and genres are omitted.
-                item.description = value;
+                item.description = value.replaceFirst(",?\\s*[^,]+$", "").trim();
                 item.country = value.replaceFirst("^\\d{4},?\\s*", "");
             }
+            Element genre = card.selectFirst(".movieItem_genres");
+            if (genre != null) item.genre = clean(genre.text());
             if (!item.title.isEmpty()) out.add(item);
         }
         return out;
@@ -225,6 +227,7 @@ final class AfishaExternalSources {
                 item.sourceUrl = o.optString("sourceUrl", "");
                 item.uid = o.optString("uid", "");
                 item.country = o.optString("country", "");
+                item.genre = o.optString("genre", "");
                 item.series = o.optBoolean("series", false);
                 item.season = o.optInt("season", 0);
                 item.episode = o.optInt("episode", 0);
@@ -251,6 +254,7 @@ final class AfishaExternalSources {
                 o.put("sourceUrl", item.sourceUrl);
                 o.put("uid", item.uid);
                 o.put("country", item.country);
+                o.put("genre", item.genre);
                 o.put("series", item.series);
                 o.put("season", item.season);
                 o.put("episode", item.episode);
