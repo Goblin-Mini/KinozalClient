@@ -233,6 +233,7 @@ final class AfishaPanel extends LinearLayout {
         dateControls.addView(yearSpinner, new LayoutParams(dp(116), dp(44)));
         addAction(dateControls, "Показать", accent, BG, this::applyDate);
         addAction(dateControls, "Сегодня", PANEL, accent, this::jumpToToday);
+        // Keep the current-day shortcut available independently of the selected calendar month.
         addAction(dateControls, "Обновить", PANEL, accent, () -> load(true));
         addView(dateControls, new LayoutParams(-1, dp(52)));
 
