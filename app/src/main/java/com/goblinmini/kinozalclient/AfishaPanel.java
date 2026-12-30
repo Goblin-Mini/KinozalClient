@@ -163,10 +163,31 @@ final class AfishaPanel extends LinearLayout {
         while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
         if (parent instanceof ScrollView) {
             ScrollView scroll = (ScrollView) parent;
-            scroll.smoothScrollTo(0, Math.max(0, getTop() + dp(130)));
+            // Return to the end of the calendar, not the first day row.
+            scroll.post(() -> scroll.smoothScrollTo(0,
+                    Math.max(0, getBottom() - scroll.getHeight())));
         }
         if (content != null && content.getChildCount() > 1) {
-            content.getChildAt(1).post(() -> content.getChildAt(1).requestFocus());
+            content.post(() -> {
+                int last = content.getChildCount() - 1;
+                View lastRow = last >= 0 ? content.getChildAt(last) : null;
+                if (lastRow instanceof LinearLayout && ((LinearLayout) lastRow).getChildCount() > 1) {
+                    View stripView = ((LinearLayout) lastRow).getChildAt(1);
+                    if (stripView instanceof android.widget.HorizontalScrollView) {
+                        android.widget.HorizontalScrollView strip =
+                                (android.widget.HorizontalScrollView) stripView;
+                        View cards = strip.getChildAt(0);
+                        if (cards instanceof LinearLayout && ((LinearLayout) cards).getChildCount() > 0) {
+                            View lastCard = ((LinearLayout) cards).getChildAt(
+                                    ((LinearLayout) cards).getChildCount() - 1);
+                            lastCard.requestFocus();
+                            lastCard.post(() -> strip.fullScroll(View.FOCUS_RIGHT));
+                            return;
+                        }
+                    }
+                }
+                if (lastRow != null) lastRow.requestFocus();
+            });
         }
     }
 
