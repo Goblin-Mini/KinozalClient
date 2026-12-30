@@ -4098,6 +4098,9 @@ public class MainActivity extends Activity {
     }
 
     private void openAfisha() {
+        // Re-evaluate the sidebar entitlement immediately before opening. This
+        // also repairs a stale dimmed state after asynchronous Plus activation.
+        refreshPlusFeatureControls();
         if (!requirePlusFeature("afisha")) return;
         activateBrowseScreen();
         heading.setText("Афиша");
