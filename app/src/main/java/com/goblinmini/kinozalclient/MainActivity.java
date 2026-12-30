@@ -4142,6 +4142,7 @@ public class MainActivity extends Activity {
         registerPlusFeatureControl(backupAction, "backup");
         addSettingsAction(right, "Обновления", () -> showUpdateSettings());
         addSettingsAction(right, "Диагностика", () -> showCrashDiagnostics());
+        addSettingsAction(right, "Диагностика Plus", () -> showPlusDiagnostics());
 
         LinearLayout bottomRow = new LinearLayout(this);
         bottomRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -4506,6 +4507,27 @@ public class MainActivity extends Activity {
             plusSettingsRefreshPending = dialog.isShowing();
             onPlusEntitlementsUpdated();
         });
+    }
+
+    private void showPlusDiagnostics() {
+        PlusAccess.refresh(this, () -> new AlertDialog.Builder(this)
+                .setTitle("Диагностика Plus")
+                .setMessage(PlusDiagnostics.describe(this))
+                .setPositiveButton("Повторить проверку", (dialog, which) ->
+                        PlusAccess.refresh(this, () -> {
+                            refreshPlusFeatureControls();
+                            showPlusDiagnosticsResult();
+                        }))
+                .setNegativeButton("Закрыть", null)
+                .show());
+    }
+
+    private void showPlusDiagnosticsResult() {
+        new AlertDialog.Builder(this)
+                .setTitle("Диагностика Plus")
+                .setMessage(PlusDiagnostics.describe(this))
+                .setPositiveButton("Закрыть", null)
+                .show();
     }
 
     private void scheduleCloudSync() {
