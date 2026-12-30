@@ -11027,10 +11027,15 @@ public class MainActivity extends Activity {
                     + "&dn=" + Uri.encode(data.title == null ? "" : data.title);
             android.content.SharedPreferences playbackPrefs =
                     getSharedPreferences(PREFS, MODE_PRIVATE);
-            if (playbackPrefs.getBoolean("seedpipe_preferred", false)) {
-                if (!requirePlusFeature("seedpipe_streaming")) return;
+            if (playbackPrefs.getBoolean("seedpipe_preferred", false)
+                    && PlusAccess.hasFeature(this, "seedpipe_streaming")) {
                 playWithSeedpipe(magnet, data);
                 return;
+            }
+            // A stale preference can remain after Plus expires or is removed.
+            // In that case silently fall back to TorrServe instead of blocking playback.
+            if (playbackPrefs.getBoolean("seedpipe_preferred", false)) {
+                playbackPrefs.edit().putBoolean("seedpipe_preferred", false).apply();
             }
             String remote = getSharedPreferences(PREFS, MODE_PRIVATE)
                     .getString("torrserve_url", "http://localhost:8090").trim().replaceAll("/+$", "");
@@ -12203,14 +12208,16 @@ public class MainActivity extends Activity {
 
     private void deliverMagnetFromTorrentBytes(TorrentDetails data, byte[] bytes) throws Exception {
         String magnet = TorrentMagnetBuilder.build(bytes, data.title);
-        if (getSharedPreferences(PREFS, MODE_PRIVATE)
-                .getBoolean("seedpipe_preferred", false)) {
-            if (!PlusAccess.hasFeature(this, "seedpipe_streaming")) {
-                runOnUiThread(() -> requirePlusFeature("seedpipe_streaming"));
-                return;
-            }
+        android.content.SharedPreferences playbackPrefs =
+                getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (playbackPrefs.getBoolean("seedpipe_preferred", false)
+                && PlusAccess.hasFeature(this, "seedpipe_streaming")) {
             playWithSeedpipe(magnet, data);
             return;
+        }
+        // Keep playback available when a saved Seedpipe preference outlives Plus.
+        if (playbackPrefs.getBoolean("seedpipe_preferred", false)) {
+            playbackPrefs.edit().putBoolean("seedpipe_preferred", false).apply();
         }
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(magnet));
         intent.setPackage("ru.yourok.torrserve");
