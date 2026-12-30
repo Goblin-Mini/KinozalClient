@@ -89,8 +89,17 @@ final class PlaybackPreloadDialog {
         root.addView(progressView, progressParams);
 
         dialog.setContentView(root);
-        dialog.setCancelable(false);
-        dialog.setOnKeyListener((d, keyCode, event) -> false);
+        // BACK cancels the active prebuffer operation.
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK
+                    && event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                dialog.cancel();
+                return true;
+            }
+            return keyCode == android.view.KeyEvent.KEYCODE_BACK;
+        });
         Window w = dialog.getWindow();
         if (w != null) {
             w.setBackgroundDrawableResource(android.R.color.transparent);
