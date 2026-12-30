@@ -63,6 +63,7 @@ bool has_expected_signer(JNIEnv* env, jobject context) {
     if (sdk >= 28) {
         jfieldID field = env->GetFieldID(info_cls, "signingInfo",
                 "Landroid/content/pm/SigningInfo;");
+        if (clear_exception(env) || !field) return false;
         jobject signing = env->GetObjectField(info, field);
         if (clear_exception(env) || !signing) return false;
         jclass signing_cls = env->GetObjectClass(signing);
