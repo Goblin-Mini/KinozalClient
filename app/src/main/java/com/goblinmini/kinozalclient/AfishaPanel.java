@@ -561,8 +561,12 @@ final class AfishaPanel extends LinearLayout {
      */
     private String buildKinozalSearchQuery(AfishaExternalSources.Item item) {
         String title = item == null || item.title == null ? "" : item.title.trim();
+        // Episode calendar titles often append "/ Серия 18" or
+        // "/ Сезон 4 / Серия 18". Strip the whole metadata tail.
         title = title.replaceAll("(?iu)\\s*\\((?:\\d{4}[-–]?\\d{0,4}|\\d+\\s*сезон[^)]*|сезон[^)]*|\\d+\\s*серии?[^)]*)\\)", "");
+        title = title.replaceAll("(?iu)\\s*[/|]\\s*(?:сезон\\s*\\d+|\\d+\\s*сезон|серия\\s*\\d+|\\d+\\s*серии?).*$", "");
         title = title.replaceAll("(?iu)\\s*[-–:]\\s*(?:\\d+\\s*сезон|сезон\\s*\\d+|\\d+\\s*серии?).*$", "");
+        title = title.replaceAll("(?iu)\\s+серия\\s*\\d+.*$", "");
         title = title.replaceAll("\\s+", " ").trim();
         return title.isEmpty() && item != null && item.title != null ? item.title.trim() : title;
     }
