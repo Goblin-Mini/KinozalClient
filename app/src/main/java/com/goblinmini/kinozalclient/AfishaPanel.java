@@ -408,14 +408,20 @@ final class AfishaPanel extends LinearLayout {
                 metadata.addView(newSeason, new LayoutParams(-1, dp(22)));
             }
         } else {
-            // Movie premieres: only release year and country, no synopsis or genres.
-            String yearCountry = item.description == null ? "" : item.description.trim();
-            TextView details = text(yearCountry, 12, MUTED, true);
-            details.setMaxLines(2);
-            details.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            details.setGravity(Gravity.TOP);
-            details.setIncludeFontPadding(false);
-            metadata.addView(details, new LayoutParams(-1, dp(48)));
+            // Movie premieres use four fixed metadata rows: year, country,
+            // genre and a reserved empty row. No synopsis or long description.
+            String year = item.description == null ? "" : item.description.trim();
+            String country = item.country == null ? "" : item.country.trim();
+            String genre = item.genre == null ? "" : item.genre.trim();
+            String[] lines = { year, country, genre, "" };
+            for (String value : lines) {
+                TextView detail = text(value, 11, MUTED, true);
+                detail.setSingleLine(true);
+                detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                detail.setGravity(Gravity.TOP);
+                detail.setIncludeFontPadding(false);
+                metadata.addView(detail, new LayoutParams(-1, dp(14)));
+            }
         }
 
     }
