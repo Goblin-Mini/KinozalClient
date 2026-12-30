@@ -41,9 +41,30 @@ final class SeedpipeClient {
         if (title != null && !title.trim().isEmpty()) body.put("title", title.trim());
         if (isHttpUrl(posterUrl)) body.put("poster_url", posterUrl);
         if (isHttpUrl(descriptionUrl)) body.put("description_url", descriptionUrl);
-        // Keep the synchronous add short: reverse proxies commonly time out before\n        // a 120-second metadata wait. The caller can then retry/join the background add.\n        body.put("wait_seconds", 20);
-        return request(configuredBaseUrl(context) + "/torrents", "POST",
-                configuredToken(context), body);
+        // Seedpipe keeps a 503 magnet add running in the background. Re-submit
+        // the same magnet to join that job until metadata is ready.
+        body.put("wait_seconds", 18);
+        String endpoint = configuredBaseUrl(context) + "/torrents";
+        String token = configuredToken(context);
+        Exception last = null;
+        for (int attempt = 0; attempt < 7; attempt++) {
+            try {
+                return request(endpoint, "POST", token, body);
+            } catch (Exception error) {
+                last = error;
+                String message = error.getMessage() == null ? "" : error.getMessage();
+                if (!message.contains("Seedpipe HTTP 503")) throw error;
+                if (attempt < 6) {
+                    try { Thread.sleep(2500L); }
+                    catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new java.io.IOException("Ожидание Seedpipe прервано.", interrupted);
+                    }
+                }
+            }
+        }
+        throw new java.io.IOException("Seedpipe ещё получает метаданные раздачи. "
+                + "Повторите запуск через несколько секунд.", last);
     }
 
     static void updateTorrent(Context context, String infoHash, String title,
