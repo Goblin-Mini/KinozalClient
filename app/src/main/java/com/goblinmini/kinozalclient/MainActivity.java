@@ -4141,8 +4141,7 @@ public class MainActivity extends Activity {
         });
         registerPlusFeatureControl(backupAction, "backup");
         addSettingsAction(right, "Обновления", () -> showUpdateSettings());
-        addSettingsAction(right, "Диагностика", () -> showCrashDiagnostics());
-        addSettingsAction(right, "Диагностика Plus", () -> showPlusDiagnostics());
+        addSettingsAction(right, "Диагностика", () -> showRuntimeDiagnostics());
 
         LinearLayout bottomRow = new LinearLayout(this);
         bottomRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -4507,27 +4506,6 @@ public class MainActivity extends Activity {
             plusSettingsRefreshPending = dialog.isShowing();
             onPlusEntitlementsUpdated();
         });
-    }
-
-    private void showPlusDiagnostics() {
-        PlusAccess.refresh(this, () -> new AlertDialog.Builder(this)
-                .setTitle("Диагностика Plus")
-                .setMessage(PlusDiagnostics.describe(this))
-                .setPositiveButton("Повторить проверку", (dialog, which) ->
-                        PlusAccess.refresh(this, () -> {
-                            refreshPlusFeatureControls();
-                            showPlusDiagnosticsResult();
-                        }))
-                .setNegativeButton("Закрыть", null)
-                .show());
-    }
-
-    private void showPlusDiagnosticsResult() {
-        new AlertDialog.Builder(this)
-                .setTitle("Диагностика Plus")
-                .setMessage(PlusDiagnostics.describe(this))
-                .setPositiveButton("Закрыть", null)
-                .show();
     }
 
     private void scheduleCloudSync() {
@@ -4910,75 +4888,6 @@ public class MainActivity extends Activity {
                         ? "Автоматическая проверка обновлений включена"
                         : "Автоматическая проверка обновлений отключена");
             });
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
-        });
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
-            dialog.getWindow().setLayout(Math.min(dp(520),
-                    getResources().getDisplayMetrics().widthPixels - dp(48)),
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
-    private void showCrashDiagnostics() {
-        String report = CrashDiagnostics.read(this);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(18), dp(14), dp(18), dp(10));
-        panel.setBackgroundColor(BG);
-        TextView info = text(report.isEmpty()
-                ? "Сбоев приложения не зафиксировано."
-                : "Последний сбой приложения сохранён. Отчёт не содержит пароли или cookies.",
-                14, Color.WHITE, false);
-        info.setLineSpacing(dp(4), 1f);
-        panel.addView(info);
-
-        Button runtimeDiagButton = settingsPillButton("Диагностика зависаний");
-        Button feedsButton = settingsPillButton("Диагностика лент");
-        Button authDiagButton = settingsPillButton("Диагностика авторизации");
-        Button channelsDiagButton = settingsPillButton("Диагностика каналов Android TV");
-        LinearLayout.LayoutParams runtimeDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
-        runtimeDiagParams.topMargin = dp(8);
-        panel.addView(runtimeDiagButton, runtimeDiagParams);
-        LinearLayout.LayoutParams authDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
-        authDiagParams.topMargin = dp(8);
-        panel.addView(authDiagButton, authDiagParams);
-        LinearLayout.LayoutParams channelsDiagParams = new LinearLayout.LayoutParams(-1, dp(46));
-        channelsDiagParams.topMargin = dp(8);
-        panel.addView(channelsDiagButton, channelsDiagParams);
-        LinearLayout.LayoutParams feedsParams = new LinearLayout.LayoutParams(-1, dp(46));
-        feedsParams.topMargin = dp(10);
-        panel.addView(feedsButton, feedsParams);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Диагностика")
-                .setView(panel)
-                .setPositiveButton("Закрыть", null)
-                .setNeutralButton("Сохранить", null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            runtimeDiagButton.setOnClickListener(v -> {
-                dialog.dismiss();
-                showRuntimeDiagnostics();
-            });
-            authDiagButton.setOnClickListener(v -> {
-                dialog.dismiss();
-                showAuthDiagnostics();
-            });
-            channelsDiagButton.setOnClickListener(v -> {
-                dialog.dismiss();
-                showTvChannelDiagnostics();
-            });
-            feedsButton.setOnClickListener(v -> {
-                dialog.dismiss();
-                showFeedDiagnostics();
-            });
-            Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-            save.setEnabled(!report.isEmpty());
-            save.setTextColor(GOLD);
-            save.setOnClickListener(v -> saveDiagnosticFile(
-                    "kinozal_crash_diagnostics.txt", report));
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
         });
         dialog.show();
