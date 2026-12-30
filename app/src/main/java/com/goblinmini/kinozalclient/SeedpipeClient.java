@@ -41,7 +41,7 @@ final class SeedpipeClient {
         if (title != null && !title.trim().isEmpty()) body.put("title", title.trim());
         if (isHttpUrl(posterUrl)) body.put("poster_url", posterUrl);
         if (isHttpUrl(descriptionUrl)) body.put("description_url", descriptionUrl);
-        body.put("wait_seconds", 120);
+        // Keep the synchronous add short: reverse proxies commonly time out before\n        // a 120-second metadata wait. The caller can then retry/join the background add.\n        body.put("wait_seconds", 20);
         return request(configuredBaseUrl(context) + "/torrents", "POST",
                 configuredToken(context), body);
     }
