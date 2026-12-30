@@ -380,43 +380,43 @@ final class AfishaPanel extends LinearLayout {
         // Two complete title lines need their own vertical space before episode metadata.
         card.addView(name, new LayoutParams(-1, dp(48)));
 
-        // Episode-only metadata belongs only to the episode calendar.
-        if (filter == 2) {
+        // All Afisha cards share one fixed geometry and one metadata slot.
+        // Content differs by category, but rows remain perfectly aligned.
+        LinearLayout metadata = new LinearLayout(activity);
+        metadata.setOrientation(VERTICAL);
+        metadata.setPadding(dp(3), dp(3), dp(3), 0);
+        card.addView(metadata, new LayoutParams(-1, dp(58)));
+
+        if (filter == 0 || filter == 1) {
             String episodeInfo = item.episodeInfo == null ? "" : item.episodeInfo.trim();
-            String[] episodeParts = episodeInfo.split("\\s+[—–-]\\s+", 2);
-            String seasonEpisode = episodeParts.length > 0 ? episodeParts[0].trim() : "";
-            String episodeTitle = episodeParts.length > 1 ? episodeParts[1].trim() : "";
-
-            // Keep season and episode information readable on separate lines
-            // instead of cutting the episode range off at the card edge.
-            seasonEpisode = seasonEpisode.replaceAll("(?i)\\s*[·•]\\s*(?=сер)", "\n");
-
-            TextView episode = text(seasonEpisode, 13, accent, true);
+            if (episodeInfo.isEmpty()) {
+                String fallback = item.description == null ? "" : item.description.trim();
+                episodeInfo = fallback;
+            }
+            TextView episode = text(episodeInfo, 12, accent, true);
             episode.setMaxLines(2);
             episode.setEllipsize(android.text.TextUtils.TruncateAt.END);
             episode.setGravity(Gravity.TOP);
             episode.setIncludeFontPadding(false);
-            episode.setPadding(dp(3), dp(2), dp(3), 0);
-            card.addView(episode, new LayoutParams(-1, dp(38)));
+            metadata.addView(episode, new LayoutParams(-1, dp(filter == 1 ? 34 : 58)));
 
-            TextView episodeName = text(episodeTitle, 13, TEAL, true);
-            episodeName.setMaxLines(2);
-            episodeName.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            episodeName.setGravity(Gravity.TOP);
-            episodeName.setPadding(dp(3), dp(1), dp(3), 0);
-            card.addView(episodeName, new LayoutParams(-1, dp(36)));
+            if (filter == 1) {
+                TextView newSeason = text("Новый сезон", 12, MUTED, true);
+                newSeason.setMaxLines(1);
+                newSeason.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                newSeason.setIncludeFontPadding(false);
+                metadata.addView(newSeason, new LayoutParams(-1, dp(22)));
+            }
+        } else {
+            // Movie premieres: only release year and country, no synopsis or genres.
+            String yearCountry = item.description == null ? "" : item.description.trim();
+            TextView details = text(yearCountry, 12, MUTED, true);
+            details.setMaxLines(2);
+            details.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.setGravity(Gravity.TOP);
+            details.setIncludeFontPadding(false);
+            metadata.addView(details, new LayoutParams(-1, dp(48)));
         }
-
-        // Premiere cards have no season/episode rows: show country, genre and
-        // other source metadata immediately below the title in a larger bold font.
-        TextView details = text(item.description == null ? "" : item.description,
-                12, MUTED, true);
-        details.setMaxLines(filter == 2 ? 3 : 4);
-        details.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        details.setGravity(Gravity.TOP);
-        details.setIncludeFontPadding(false);
-        details.setPadding(dp(3), dp(3), dp(3), 0);
-        card.addView(details, new LayoutParams(-1, dp(filter == 2 ? 58 : 58)));
 
     }
 
