@@ -161,6 +161,12 @@ final class PlusAccess {
         }
     }
 
+    static void revokeLocal(Context context) {
+        if (context == null) return;
+        clearEntitlement(context.getApplicationContext());
+        PlusDiagnostics.record(context, "activation", "local_plus_entitlement_revoked");
+    }
+
     private static void clearEntitlement(Context context) {
         SecureCredentialStore.remove(context, KEY_SIGNED_GRANT);
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
