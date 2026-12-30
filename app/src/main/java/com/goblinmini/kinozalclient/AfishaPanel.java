@@ -91,6 +91,7 @@ final class AfishaPanel extends LinearLayout {
         selectedYear = now.get(Calendar.YEAR);
         selectedMonth = now.get(Calendar.MONTH) + 1;
         build();
+        installRemoteHint();
         load(false);
     }
 
