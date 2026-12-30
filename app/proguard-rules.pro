@@ -26,3 +26,8 @@
 
 # Preserve JNI entrypoints for the additional libmrv Plus guard.
 -keep class com.goblinmini.kinozalclient.NativePlusGuard { *; }
+
+# Runtime DEX template must retain its exact descriptor for per-launch renaming.
+-keep class com.goblinmini.kinozalclient.DynamicGateTemplate0000000000000000 { *; }
+-keep interface com.goblinmini.kinozalclient.PlusRuntimeGate { *; }
+-keep class com.goblinmini.kinozalclient.DynamicPlusClassLoader { *; }
