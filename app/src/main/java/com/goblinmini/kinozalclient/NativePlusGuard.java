@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /** Runtime-routed native Plus verification; supplements the existing APK signer guards. */
-final class NativePlusGuard {
+public final class NativePlusGuard {
     private static final boolean LOADED;
     private static final Object LOCK = new Object();
     static {
@@ -21,7 +21,7 @@ final class NativePlusGuard {
     }
 
     /** Called only by the freshly materialized runtime class. */
-    static boolean verifyNativeSession(Context context, String compactGrant) {
+    public static boolean verifyNativeSession(Context context, String compactGrant) {
         if (!LOADED) { PlusDiagnostics.record(context, "native", "library_load_failed"); return false; }
         if (context == null) return false;
         if (compactGrant == null || compactGrant.isEmpty()) { PlusDiagnostics.record(context, "native", "grant_empty"); return false; }
