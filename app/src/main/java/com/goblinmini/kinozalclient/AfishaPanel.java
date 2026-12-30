@@ -183,9 +183,19 @@ final class AfishaPanel extends LinearLayout {
         remoteHint.setFocusable(false);
         remoteHint.setClickable(false);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                -2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                -2, -2, Gravity.BOTTOM | Gravity.LEFT);
         lp.bottomMargin = dp(12);
         decorOverlay.addView(remoteHint, lp);
+        remoteHint.post(() -> {
+            int[] decor = new int[2];
+            int[] panel = new int[2];
+            decorOverlay.getLocationOnScreen(decor);
+            AfishaPanel.this.getLocationOnScreen(panel);
+            FrameLayout.LayoutParams centered = (FrameLayout.LayoutParams) remoteHint.getLayoutParams();
+            centered.leftMargin = panel[0] - decor[0]
+                    + Math.max(0, (AfishaPanel.this.getWidth() - remoteHint.getWidth()) / 2);
+            remoteHint.setLayoutParams(centered);
+        });
         remoteHint.setElevation(dp(24));
         remoteHint.bringToFront();
         remoteHint.setVisibility(View.VISIBLE);
@@ -464,6 +474,38 @@ final class AfishaPanel extends LinearLayout {
         return m[Math.max(0, Math.min(11, month))];
     }
 
+    private boolean focusAdjacentDayCard(View currentCard, int direction) {
+        ViewParent parent = currentCard.getParent();
+        while (parent != null && !(parent instanceof LinearLayout)) parent = parent.getParent();
+        if (!(parent instanceof LinearLayout)) return false;
+        LinearLayout strip = (LinearLayout) parent;
+        int cardIndex = strip.indexOfChild(currentCard);
+        ViewParent rowParent = strip.getParent();
+        while (rowParent != null && !(rowParent instanceof LinearLayout)) rowParent = rowParent.getParent();
+        if (!(rowParent instanceof LinearLayout)) return false;
+        LinearLayout dayRow = (LinearLayout) rowParent;
+        int rowIndex = content.indexOfChild(dayRow);
+        for (int i = rowIndex + direction; i >= 0 && i < content.getChildCount(); i += direction) {
+            View candidate = content.getChildAt(i);
+            if (!(candidate instanceof LinearLayout) || !(candidate.getTag() instanceof String)) continue;
+            LinearLayout nextRow = (LinearLayout) candidate;
+            if (nextRow.getChildCount() < 2 || !(nextRow.getChildAt(1) instanceof android.widget.HorizontalScrollView)) continue;
+            android.widget.HorizontalScrollView scroll = (android.widget.HorizontalScrollView) nextRow.getChildAt(1);
+            if (!(scroll.getChildAt(0) instanceof LinearLayout)) continue;
+            LinearLayout nextStrip = (LinearLayout) scroll.getChildAt(0);
+            if (nextStrip.getChildCount() == 0) return false;
+            int target = Math.min(cardIndex, nextStrip.getChildCount() - 1);
+            View targetCard = nextStrip.getChildAt(target);
+            targetCard.requestFocus();
+            targetCard.post(() -> {
+                int left = targetCard.getLeft();
+                scroll.smoothScrollTo(Math.max(0, left - dp(8)), 0);
+            });
+            return true;
+        }
+        return false;
+    }
+
     private void addCard(LinearLayout strip, AfishaExternalSources.Item item, int widthPx) {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(VERTICAL);
@@ -478,6 +520,12 @@ final class AfishaPanel extends LinearLayout {
         });
         card.setOnFocusChangeListener((v, focused) ->
                 v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD, accent)));
+        card.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return focusAdjacentDayCard(card, 1);
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return focusAdjacentDayCard(card, -1);
+            return false;
+        });
         int posterHeight = dp(178);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(widthPx, -2);
         cp.setMargins(dp(3), dp(2), dp(7), dp(6));
