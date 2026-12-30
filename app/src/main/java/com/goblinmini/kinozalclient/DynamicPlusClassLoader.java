@@ -31,13 +31,12 @@ final class DynamicPlusClassLoader {
             Context app = context.getApplicationContext();
             byte[] dex = readBaseDex(app);
             byte[] marker = TEMPLATE.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-            int at = indexOf(dex, marker);
-            if (at < 0) return false;
-
             String suffix = randomSuffix();
             byte[] replacement = (PREFIX + suffix).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
             if (replacement.length != marker.length) return false;
-            System.arraycopy(replacement, 0, dex, at, replacement.length);
+            // Rewrite both the DEX class descriptor and TEMPLATE string constant.
+            int replacements = replaceAll(dex, marker, replacement);
+            if (replacements < 2) return false;
             repairDexHeader(dex);
 
             File dir = new File(app.getCodeCacheDir(), "plus_runtime");
@@ -98,12 +97,20 @@ final class DynamicPlusClassLoader {
         }
     }
 
-    private static int indexOf(byte[] data, byte[] pattern) {
-        outer: for (int i = 0; i <= data.length - pattern.length; i++) {
-            for (int j = 0; j < pattern.length; j++) if (data[i + j] != pattern[j]) continue outer;
-            return i;
+    private static int replaceAll(byte[] data, byte[] pattern, byte[] replacement) {
+        int count = 0;
+        for (int i = 0; i <= data.length - pattern.length; i++) {
+            boolean match = true;
+            for (int j = 0; j < pattern.length; j++) {
+                if (data[i + j] != pattern[j]) { match = false; break; }
+            }
+            if (match) {
+                System.arraycopy(replacement, 0, data, i, replacement.length);
+                count++;
+                i += pattern.length - 1;
+            }
         }
-        return -1;
+        return count;
     }
 
     private static String randomSuffix() {
