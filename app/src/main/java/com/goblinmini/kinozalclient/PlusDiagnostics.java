@@ -26,6 +26,15 @@ final class PlusDiagnostics {
         android.util.Log.w("KinozalPlus", safeStage + ":" + safeCode);
     }
 
+    static void recordRefresh(Context context, String result) {
+        if (context == null) return;
+        String safe = clean(result);
+        context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString("refresh_result", safe)
+                .putLong("refresh_time", System.currentTimeMillis()).apply();
+        android.util.Log.w("KinozalPlus", "refresh:" + safe);
+    }
+
     static String describe(Context context) {
         SharedPreferences prefs = context.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -35,7 +44,14 @@ final class PlusDiagnostics {
         String formatted = time == 0L ? "—"
                 : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                         .format(new Date(time));
-        return "Этап: " + stage + "\nПричина: " + code + "\nВремя: " + formatted;
+        String refresh = prefs.getString("refresh_result", "ещё не выполнялась");
+        long refreshTime = prefs.getLong("refresh_time", 0L);
+        String refreshFormatted = refreshTime == 0L ? "—"
+                : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                        .format(new Date(refreshTime));
+        return "Этап: " + stage + "\nПричина: " + code + "\nВремя: " + formatted
+                + "\n\nПоследнее обновление grant: " + refresh
+                + "\nВремя обновления: " + refreshFormatted;
     }
 
     private static String clean(String value) {
