@@ -27,7 +27,7 @@ final class PlusAccess {
             String compactGrant = SecureCredentialStore.get(context, KEY_SIGNED_GRANT);
             boolean legacyGrant = compactGrant.isEmpty();
             if (legacyGrant) compactGrant = prefs.getString(KEY_SIGNED_GRANT, "");
-            if (compactGrant == null || compactGrant.isEmpty()) return false;
+            if (compactGrant == null || compactGrant.isEmpty()) { PlusDiagnostics.record(context, "grant", "missing_signed_grant"); return false; }
 
             // Never trust editable booleans or feature arrays from preferences.
             // Every access decision is derived from a freshly verified RS256 grant.
@@ -35,18 +35,19 @@ final class PlusAccess {
                     context.getApplicationContext(), compactGrant);
             long expiresAt = verifiedGrant.optLong("exp", 0L);
             long now = System.currentTimeMillis() / 1000L;
-            if (expiresAt <= now) return false;
+            if (expiresAt <= now) { PlusDiagnostics.record(context, "grant", "grant_expired"); return false; }
             if (legacyGrant) {
                 SecureCredentialStore.put(context, KEY_SIGNED_GRANT, compactGrant);
                 prefs.edit().remove(KEY_SIGNED_GRANT).apply();
             }
 
             JSONArray features = verifiedGrant.optJSONArray("verified_features");
-            if (features == null) return false;
+            if (features == null) { PlusDiagnostics.record(context, "features", "verified_features_missing"); return false; }
             for (int i = 0; i < features.length(); i++) {
-                if (feature.equals(features.optString(i))) return true;
+                if (feature.equals(features.optString(i))) { PlusDiagnostics.record(context, "complete", "ok"); return true; }
             }
         } catch (Exception invalidOrUnavailableGrant) {
+            PlusDiagnostics.record(context, "verification", invalidOrUnavailableGrant.getMessage() == null ? invalidOrUnavailableGrant.getClass().getSimpleName() : invalidOrUnavailableGrant.getMessage());
             // Fail closed: an unreadable, altered, expired or incorrectly bound
             // grant must never enable a Plus feature.
         }
@@ -57,14 +58,17 @@ final class PlusAccess {
         if (context == null) return;
         final Context app = context.getApplicationContext();
         if (!CloudSyncManager.isActivated(app)) {
+            PlusDiagnostics.record(app, "activation", "device_token_missing");
             clearEntitlement(app);
             postCompletion(onComplete);
             return;
         }
         EXECUTOR.execute(() -> {
             try {
+                PlusDiagnostics.record(app, "server", "requesting_license");
                 JSONObject info = CloudSyncManager.licenseInfo(app);
                 String compactGrant = info.optString("grant", "");
+                if (compactGrant.isEmpty()) throw new SecurityException("server_grant_missing");
                 JSONObject verifiedGrant = PlusGrantVerifier.verify(app, compactGrant);
                 JSONArray verifiedFeatures = verifiedGrant.optJSONArray("verified_features");
                 long expiresAt = verifiedGrant.optLong("exp", 0L) * 1000L;
@@ -75,6 +79,7 @@ final class PlusAccess {
 
                 // Store the original signed token, not locally editable entitlement claims.
                 SecureCredentialStore.put(app, KEY_SIGNED_GRANT, compactGrant);
+                PlusDiagnostics.record(app, "complete", "grant_verified_and_saved");
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                         .remove(KEY_SIGNED_GRANT)
                         .remove("plus_entitlement_active")
@@ -83,8 +88,10 @@ final class PlusAccess {
                         .remove("plus_entitlement_expires_at")
                         .apply();
             } catch (SecurityException invalidGrant) {
+                PlusDiagnostics.record(app, "grant", invalidGrant.getMessage());
                 clearEntitlement(app);
             } catch (Exception error) {
+                PlusDiagnostics.record(app, "server", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
                 // Preserve a previously verified, unexpired signed grant during
                 // temporary transport/server failures. Its signed exp remains authoritative.
                 String message = error.getMessage();
