@@ -11544,7 +11544,10 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(-1, dp(48));
                     allParams.bottomMargin = dp(8);
                     selection.addView(playAll, allParams);
-                    selection.addView(episodeRows, new LinearLayout.LayoutParams(-1, dp(500)));
+                    // Leave room for the dialog title, action button and system insets.
+                    // A 500dp list made the final row sit underneath the dialog's
+                    // bottom edge on common Android TV screen sizes.
+                    selection.addView(episodeRows, new LinearLayout.LayoutParams(-1, dp(420)));
                     AlertDialog dialog = new AlertDialog.Builder(MainActivity.this)
                             .setTitle(media.size() == 1 ? "Файл фильма · Seedpipe"
                                     : "Выберите серию или файл · Seedpipe")
