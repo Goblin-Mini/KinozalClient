@@ -554,6 +554,19 @@ final class AfishaPanel extends LinearLayout {
         return false;
     }
 
+    /**
+     * External Afisha titles often contain season/episode and release metadata
+     * which are absent from Kinozal release titles. Search first by the clean
+     * work title rather than the complete calendar label.
+     */
+    private String buildKinozalSearchQuery(AfishaExternalSources.Item item) {
+        String title = item == null || item.title == null ? "" : item.title.trim();
+        title = title.replaceAll("(?iu)\\s*\\((?:\\d{4}[-–]?\\d{0,4}|\\d+\\s*сезон[^)]*|сезон[^)]*|\\d+\\s*серии?[^)]*)\\)", "");
+        title = title.replaceAll("(?iu)\\s*[-–:]\\s*(?:\\d+\\s*сезон|сезон\\s*\\d+|\\d+\\s*серии?).*$", "");
+        title = title.replaceAll("\\s+", " ").trim();
+        return title.isEmpty() && item != null && item.title != null ? item.title.trim() : title;
+    }
+
     private void addCard(LinearLayout strip, AfishaExternalSources.Item item, int widthPx) {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(VERTICAL);
@@ -564,7 +577,7 @@ final class AfishaPanel extends LinearLayout {
         card.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
         card.setClickable(searchListener != null);
         card.setOnClickListener(v -> {
-            String query = item.title == null ? "" : item.title.trim();
+            String query = buildKinozalSearchQuery(item);
             if (searchListener != null && !query.isEmpty()) searchListener.search(query);
         });
         card.setOnFocusChangeListener((v, focused) ->
