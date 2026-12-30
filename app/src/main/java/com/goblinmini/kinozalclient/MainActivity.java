@@ -2648,6 +2648,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean bulkFeedRefreshInProgress = false;
+    private final Map<String, java.util.Set<String>> bulkRefreshFinishedPaths = new HashMap<>();
 
     /**
      * Refresh the first page in the authenticated WebView, then fetch every
@@ -2666,6 +2667,7 @@ public class MainActivity extends Activity {
         }
         String[] paths = feedPaths(group);
         bulkFeedRefreshInProgress = true;
+        bulkRefreshFinishedPaths.put(group, new java.util.HashSet<>());
         showFeedRefreshQueued(group, "Все ленты", paths.length, true);
         TextView label = feedRefreshStatusViews.get(group);
         ProgressBar bar = feedRefreshProgressViews.get(group);
@@ -2833,6 +2835,26 @@ public class MainActivity extends Activity {
         int index = intent.getIntExtra("feed_index", 0);
         int total = Math.max(1, intent.getIntExtra("feed_total", 1));
         boolean bulk = intent.getBooleanExtra("feed_bulk", false);
+        if (bulk && ("success".equals(state) || "failure".equals(state))) {
+            java.util.Set<String> finished = bulkRefreshFinishedPaths.get(group);
+            if (finished == null) {
+                finished = new java.util.HashSet<>();
+                bulkRefreshFinishedPaths.put(group, finished);
+            }
+            finished.add(path);
+            if (finished.size() >= total) {
+                bulkFeedRefreshInProgress = false;
+                if (label != null) {
+                    label.setVisibility(View.VISIBLE);
+                    label.setText("Обновление завершено: " + finished.size()
+                            + " из " + total + " лент");
+                }
+            } else if (label != null && visibleGroup) {
+                label.setVisibility(View.VISIBLE);
+                label.setText("Обновление в фоне: " + finished.size()
+                        + " из " + total + " лент");
+            }
+        }
         LinearLayout panel = feedRefreshPanels.get(group);
         TextView label = feedRefreshStatusViews.get(group);
         ProgressBar bar = feedRefreshProgressViews.get(group);
