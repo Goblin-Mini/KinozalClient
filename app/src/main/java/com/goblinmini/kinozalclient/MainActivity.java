@@ -4948,12 +4948,17 @@ public class MainActivity extends Activity {
                 .setMessage("Отчёт объединяет зависания, авторизацию, Cloudflare, загрузку каталога и ошибки приложения. Он сохраняется локально; перед отправкой проверьте содержимое.")
                 .setView(scroll)
                 .setPositiveButton("Закрыть", null)
-                .setNeutralButton("Сохранить отчёт", null)
+                .setNeutralButton("Сохранить", null)
+                .setNegativeButton("Поделиться", null)
                 .create();
         dialog.setOnShowListener(d -> {
             Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
             save.setTextColor(GOLD);
             save.setOnClickListener(v -> saveDiagnosticFile(
+                    "kinozal_full_diagnostics.txt", report));
+            Button share = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            share.setTextColor(GOLD);
+            share.setOnClickListener(v -> shareDiagnosticFile(
                     "kinozal_full_diagnostics.txt", report));
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
         });
@@ -5060,7 +5065,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void saveDiagnosticFile(String fileName, String content) {
+    private Uri saveDiagnosticFile(String fileName, String content) {
         try {
             android.content.ContentValues values = new android.content.ContentValues();
             values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName);
@@ -5080,8 +5085,26 @@ public class MainActivity extends Activity {
             ready.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
             getContentResolver().update(uri, ready, null, null);
             showMessage("Сохранено: Загрузки/KTV/" + fileName);
+            return uri;
         } catch (Exception e) {
             showMessage("Не удалось сохранить диагностику: " + safe(e.getMessage()));
+            return null;
+        }
+    }
+
+    private void shareDiagnosticFile(String fileName, String content) {
+        Uri uri = saveDiagnosticFile(fileName, content);
+        if (uri == null) return;
+        try {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_STREAM, uri);
+            share.putExtra(Intent.EXTRA_SUBJECT, "Kinozal ТВ — общая диагностика");
+            share.putExtra(Intent.EXTRA_TEXT, "Диагностический отчёт Kinozal ТВ во вложении.");
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share, "Отправить диагностический отчёт"));
+        } catch (Exception e) {
+            showMessage("Файл сохранён в Загрузки/KTV, но меню отправки открыть не удалось.");
         }
     }
 
