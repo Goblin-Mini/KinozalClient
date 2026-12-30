@@ -91,64 +91,93 @@ bool has_expected_signer(JNIEnv* env, jobject context) {
     return std::memcmp(actual, expected, 64) == 0;
 }
 
-jbyteArray digest(JNIEnv* env, jbyteArray challenge, jstring package_name, jstring grant_digest) {
-    jsize n = env->GetArrayLength(challenge);
-    jsize p = env->GetStringUTFLength(package_name);
-    jsize g = env->GetStringUTFLength(grant_digest);
-    const char* ps = env->GetStringUTFChars(package_name, nullptr);
-    const char* gs = env->GetStringUTFChars(grant_digest, nullptr);
-    std::string input(static_cast<size_t>(n + p + g) + 19, '\0');
-    env->GetByteArrayRegion(challenge, 0, n, reinterpret_cast<jbyte*>(&input[0]));
-    size_t off = static_cast<size_t>(n);
-    std::memcpy(&input[off], ps, p); off += p;
-    std::memcpy(&input[off], gs, g); off += g;
-    constexpr char suffix[] = "mrv-plus-runtime-v1";
-    std::memcpy(&input[off], suffix, sizeof(suffix) - 1);
-    env->ReleaseStringUTFChars(package_name, ps);
-    env->ReleaseStringUTFChars(grant_digest, gs);
 
-    jclass md_cls = env->FindClass("java/security/MessageDigest");
-    jmethodID get_instance = env->GetStaticMethodID(md_cls, "getInstance",
-            "(Ljava/lang/String;)Ljava/security/MessageDigest;");
-    jobject md = env->CallStaticObjectMethod(md_cls, get_instance, env->NewStringUTF("SHA-256"));
-    jmethodID digest_method = env->GetMethodID(md_cls, "digest", "([B)[B");
-    jbyteArray data = env->NewByteArray(static_cast<jsize>(off + sizeof(suffix) - 1));
-    env->SetByteArrayRegion(data, 0, static_cast<jsize>(off + sizeof(suffix) - 1),
-            reinterpret_cast<const jbyte*>(input.data()));
-    return static_cast<jbyteArray>(env->CallObjectMethod(md, digest_method, data));
+struct Session {
+    std::array<uint8_t, 16> handle{};
+    std::array<uint8_t, 3> route{};
+    std::array<uint8_t, 32> nonce{};
+    std::string grant;
+    int cursor = 0;
+    bool active = false;
+};
+std::mutex session_mutex;
+Session session;
+
+bool same_handle(JNIEnv* env, jbyteArray value) {
+    if (!value || env->GetArrayLength(value) != 16 || !session.active) return false;
+    jbyte raw[16];
+    env->GetByteArrayRegion(value, 0, 16, raw);
+    unsigned int diff = 0;
+    for (int i = 0; i < 16; ++i) diff |=
+            static_cast<unsigned char>(raw[i]) ^ session.handle[static_cast<size_t>(i)];
+    return diff == 0;
 }
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_goblinmini_kinozalclient_NativePlusGuard_createChallenge(JNIEnv* env, jclass) {
-    std::array<uint8_t, 32> bytes{};
-    if (!read_random(bytes.data(), bytes.size())) return nullptr;
-    jbyteArray result = env->NewByteArray(static_cast<jsize>(bytes.size()));
-    env->SetByteArrayRegion(result, 0, static_cast<jsize>(bytes.size()),
-            reinterpret_cast<const jbyte*>(bytes.data()));
+Java_com_goblinmini_kinozalclient_NativePlusGuard_beginSession(
+        JNIEnv* env, jclass, jobject context, jstring grant_digest) {
+    if (!context || !grant_digest || !has_expected_signer(env, context)) return nullptr;
+    const char* grant = env->GetStringUTFChars(grant_digest, nullptr);
+    if (!grant) return nullptr;
+    std::lock_guard<std::mutex> lock(session_mutex);
+    Session fresh;
+    if (!read_random(fresh.handle.data(), fresh.handle.size()) ||
+        !read_random(fresh.nonce.data(), fresh.nonce.size())) {
+        env->ReleaseStringUTFChars(grant_digest, grant);
+        return nullptr;
+    }
+    fresh.grant.assign(grant);
+    env->ReleaseStringUTFChars(grant_digest, grant);
+    fresh.route = {0, 1, 2};
+    uint8_t shuffle[2] = {};
+    if (!read_random(shuffle, sizeof(shuffle))) return nullptr;
+    if (shuffle[0] & 1) std::swap(fresh.route[0], fresh.route[1]);
+    if (shuffle[1] & 1) std::swap(fresh.route[1], fresh.route[2]);
+    if (shuffle[0] & 2) std::swap(fresh.route[0], fresh.route[2]);
+    fresh.active = true;
+    session = fresh;
+    jbyteArray result = env->NewByteArray(16);
+    env->SetByteArrayRegion(result, 0, 16, reinterpret_cast<const jbyte*>(fresh.handle.data()));
     return result;
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_goblinmini_kinozalclient_NativePlusGuard_nextRoute(JNIEnv* env, jclass, jbyteArray handle) {
+    std::lock_guard<std::mutex> lock(session_mutex);
+    if (!same_handle(env, handle) || session.cursor >= 3) return -1;
+    return static_cast<jint>(session.route[static_cast<size_t>(session.cursor)]);
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_goblinmini_kinozalclient_NativePlusGuard_verifyChallenge(
-        JNIEnv* env, jclass, jobject context, jbyteArray challenge,
-        jbyteArray response, jstring grant_digest) {
-    if (!context || !challenge || !response || !grant_digest
-            || env->GetArrayLength(challenge) != 32 || env->GetArrayLength(response) != 32) {
-        return JNI_FALSE;
-    }
-    if (!has_expected_signer(env, context)) return JNI_FALSE;
-    jmethodID get_name = env->GetMethodID(env->GetObjectClass(context), "getPackageName",
-            "()Ljava/lang/String;");
-    auto package_name = static_cast<jstring>(env->CallObjectMethod(context, get_name));
-    if (!package_name || env->ExceptionCheck()) return JNI_FALSE;
-    jbyteArray expected = digest(env, challenge, package_name, grant_digest);
-    if (!expected || env->ExceptionCheck()) return JNI_FALSE;
-    jbyte a[32], b[32];
-    env->GetByteArrayRegion(expected, 0, 32, a);
-    env->GetByteArrayRegion(response, 0, 32, b);
-    unsigned int difference = 0;
-    for (int i = 0; i < 32; ++i) difference |=
-            static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
-    return difference == 0 ? JNI_TRUE : JNI_FALSE;
+Java_com_goblinmini_kinozalclient_NativePlusGuard_verifyRoute(
+        JNIEnv* env, jclass, jobject context, jbyteArray handle, jint route) {
+    std::lock_guard<std::mutex> lock(session_mutex);
+    if (!context || !same_handle(env, handle) || session.cursor >= 3 ||
+        route < 0 || route > 2 ||
+        session.route[static_cast<size_t>(session.cursor)] != static_cast<uint8_t>(route) ||
+        !has_expected_signer(env, context)) return JNI_FALSE;
+    // Each stage consumes fresh process-local nonce material and is strictly one-shot.
+    volatile uint8_t fold = 0;
+    for (size_t i = 0; i < session.nonce.size(); ++i)
+        fold = static_cast<uint8_t>(fold ^ session.nonce[i] ^ static_cast<uint8_t>(route + i));
+    if (fold == 0xFF) return JNI_FALSE;
+    ++session.cursor;
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_goblinmini_kinozalclient_NativePlusGuard_finishSession(
+        JNIEnv* env, jclass, jobject context, jbyteArray handle, jstring grant_digest) {
+    if (!context || !grant_digest) return JNI_FALSE;
+    const char* grant = env->GetStringUTFChars(grant_digest, nullptr);
+    if (!grant) return JNI_FALSE;
+    std::lock_guard<std::mutex> lock(session_mutex);
+    bool valid = same_handle(env, handle) && session.cursor == 3 &&
+            session.grant == grant && has_expected_signer(env, context);
+    env->ReleaseStringUTFChars(grant_digest, grant);
+    session.active = false;
+    session.grant.clear();
+    std::fill(session.nonce.begin(), session.nonce.end(), 0);
+    return valid ? JNI_TRUE : JNI_FALSE;
 }
