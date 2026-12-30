@@ -12493,6 +12493,8 @@ public class MainActivity extends Activity {
         }
         releaseSessionWebView();
         browserRequestWatchdog.shutdown();
+        catalogueForegroundIo.shutdownNow();
+        catalogueBackgroundIo.shutdownNow();
         io.shutdownNow();
         seedpipeIo.shutdownNow();
         imageIo.shutdownNow();
