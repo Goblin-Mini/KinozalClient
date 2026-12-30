@@ -11567,7 +11567,7 @@ public class MainActivity extends Activity {
         selector.addState(new int[]{android.R.attr.state_pressed}, focused);
         selector.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(0xFF393D41));
         rows.setSelector(selector);
-        rows.setDrawSelectorOnTop(true);
+        rows.setDrawSelectorOnTop(false);
         rows.setVerticalScrollBarEnabled(true);
         rows.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
@@ -11580,7 +11580,7 @@ public class MainActivity extends Activity {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(18), dp(13), dp(18), dp(13));
                 row.setMinHeight(dp(58));
-                row.setBackgroundColor(Color.TRANSPARENT);
+                row.setBackground(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
                 row.setFocusable(false);
                 return row;
             }
