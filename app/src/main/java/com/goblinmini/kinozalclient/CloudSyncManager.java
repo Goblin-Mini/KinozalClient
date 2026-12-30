@@ -99,8 +99,13 @@ public final class CloudSyncManager {
         SharedPreferences p = prefs(context);
         token = p.getString("cloud_sync_token", "");
         if (token != null && !token.isEmpty()) {
-            SecureCredentialStore.put(context, "cloud_sync_token", token);
-            p.edit().remove("cloud_sync_token").apply();
+            try {
+                SecureCredentialStore.put(context, "cloud_sync_token", token);
+                p.edit().remove("cloud_sync_token").apply();
+            } catch (Exception migrationError) {
+                // Keep using the legacy token if Keystore migration is temporarily unavailable.
+                android.util.Log.w("CloudSyncManager", "Secure token migration failed", migrationError);
+            }
             return token;
         }
         return "";
