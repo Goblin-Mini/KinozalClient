@@ -568,7 +568,9 @@ final class AfishaPanel extends LinearLayout {
         int colon = title.indexOf(':');
         int cut = slash < 0 ? colon : (colon < 0 ? slash : Math.min(slash, colon));
         if (cut > 0) title = title.substring(0, cut).trim();
-        title = title.replaceAll("(?iu)\\s*\\((?:\\d{4}[-–]?\\d{0,4}|\\d+\\s*сезон[^)]*|сезон[^)]*|\\d+\\s*серии?[^)]*)\\)", "");
+        // Drop trailing calendar qualifiers such as "(сериал)", "(2026)"
+        // and "(1-2 серии)" as they are not part of the Kinozal release title.
+        title = title.replaceAll("(?iu)\\s*\\([^)]*\\)\\s*$", "").trim();
         title = title.replaceAll("(?iu)\\s*[-–:]\\s*(?:\\d+\\s*сезон|сезон\\s*\\d+|\\d+\\s*серии?).*$", "");
         title = title.replaceAll("(?iu)\\s+серия\\s*\\d+.*$", "");
         title = title.replaceAll("\\s+", " ").trim();
