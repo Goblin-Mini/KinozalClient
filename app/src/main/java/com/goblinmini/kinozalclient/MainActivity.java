@@ -4937,41 +4937,80 @@ public class MainActivity extends Activity {
 
     private void showUnifiedDiagnostics() {
         String report = buildUnifiedDiagnosticsReport();
+
+        // Use the same full-panel dialog layout as the Cloudflare window.
+        // Actions live outside the report ScrollView and therefore never scroll away.
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(14), dp(18), dp(14));
+        panel.setBackground(new android.graphics.drawable.ColorDrawable(BG));
+
+        TextView title = text("Общая диагностика", 20, Color.WHITE, true);
+        title.setPadding(dp(2), dp(2), dp(2), dp(8));
+        panel.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView description = text(
+                "Отчёт объединяет зависания, авторизацию, Cloudflare, загрузку каталога и ошибки приложения. Перед отправкой проверьте содержимое.",
+                14, Color.LTGRAY, false);
+        description.setPadding(dp(2), 0, dp(2), dp(10));
+        panel.addView(description, new LinearLayout.LayoutParams(-1, -2));
+
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
         TextView content = text(report, 11, Color.WHITE, false);
         content.setTextIsSelectable(true);
         content.setTypeface(Typeface.MONOSPACE);
         content.setPadding(dp(12), dp(10), dp(12), dp(10));
-        scroll.addView(content);
-        // Bound the report viewport so long stack traces cannot push the
-        // AlertDialog action buttons below the visible window.
-        scroll.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Общая диагностика")
-                .setMessage("Отчёт объединяет зависания, авторизацию, Cloudflare, загрузку каталога и ошибки приложения. Он сохраняется локально; перед отправкой проверьте содержимое.")
-                .setView(scroll)
-                .setPositiveButton("Закрыть", null)
-                .setNeutralButton("Сохранить", null)
-                .setNegativeButton("Поделиться", null)
-                .create();
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams scrollParams =
+                new LinearLayout.LayoutParams(-1, 0, 1f);
+        panel.addView(scroll, scrollParams);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        actions.setPadding(0, dp(12), 0, 0);
+        Button save = button("Сохранить");
+        Button share = button("Поделиться");
+        Button close = button("Закрыть");
+        LinearLayout.LayoutParams actionParams =
+                new LinearLayout.LayoutParams(0, dp(46), 1f);
+        actions.addView(save, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        LinearLayout.LayoutParams shareParams =
+                new LinearLayout.LayoutParams(0, dp(46), 1f);
+        shareParams.leftMargin = dp(8);
+        actions.addView(share, shareParams);
+        LinearLayout.LayoutParams closeParams =
+                new LinearLayout.LayoutParams(0, dp(46), 1f);
+        closeParams.leftMargin = dp(8);
+        actions.addView(close, closeParams);
+        panel.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
+        save.setOnClickListener(v ->
+                saveDiagnosticFile("kinozal_full_diagnostics.txt", report));
+        share.setOnClickListener(v ->
+                shareDiagnosticFile("kinozal_full_diagnostics.txt", report));
+        close.setOnClickListener(v -> dialog.dismiss());
+
         dialog.setOnShowListener(d -> {
-            Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-            save.setTextColor(GOLD);
-            save.setOnClickListener(v -> saveDiagnosticFile(
-                    "kinozal_full_diagnostics.txt", report));
-            Button share = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-            share.setTextColor(GOLD);
-            share.setOnClickListener(v -> shareDiagnosticFile(
-                    "kinozal_full_diagnostics.txt", report));
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(
+                        new android.graphics.drawable.ColorDrawable(BG));
+                int width = Math.min(dp(980),
+                        getResources().getDisplayMetrics().widthPixels - dp(32));
+                int height = Math.min(dp(700),
+                        getResources().getDisplayMetrics().heightPixels - dp(48));
+                dialog.getWindow().setLayout(width, height);
+            }
         });
         dialog.show();
         if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
-            dialog.getWindow().setLayout(Math.min(dp(900),
-                    getResources().getDisplayMetrics().widthPixels - dp(48)),
-                    Math.min(dp(680), getResources().getDisplayMetrics().heightPixels - dp(100)));
+            dialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(
+                    Math.min(dp(980), getResources().getDisplayMetrics().widthPixels - dp(32)),
+                    Math.min(dp(700), getResources().getDisplayMetrics().heightPixels - dp(48)));
         }
     }
 
