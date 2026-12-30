@@ -55,15 +55,22 @@ public final class CloudSyncManager {
     public static JSONObject licenseInfo(Context context) throws Exception {
         SharedPreferences p = prefs(context);
         String base = endpoint(context);
-        String token = p.getString("cloud_sync_token", "");
+        String token = SecureCredentialStore.get(context, "cloud_sync_token");
+        boolean legacy = token.isEmpty();
+        if (legacy) token = p.getString("cloud_sync_token", "");
         if (base.isEmpty() || token.isEmpty()) throw new IllegalStateException("Устройство не активировано");
-        return request(base + "/v1/license", "GET", token, null);
+        JSONObject result = request(base + "/v1/license", "GET", token, null);
+        if (legacy) {
+            SecureCredentialStore.put(context, "cloud_sync_token", token);
+            p.edit().remove("cloud_sync_token").apply();
+        }
+        return result;
     }
 
     public static JSONArray devices(Context context) throws Exception {
         SharedPreferences p = prefs(context);
         String base = endpoint(context);
-        String token = p.getString("cloud_sync_token", "");
+        String token = SecureCredentialStore.get(context, "cloud_sync_token");
         if (base.isEmpty() || token.isEmpty()) throw new IllegalStateException("Устройство не активировано");
         return request(base + "/v1/devices", "GET", token, null).optJSONArray("devices");
     }
@@ -88,7 +95,8 @@ public final class CloudSyncManager {
     }
 
     public static boolean isActivated(Context context) {
-        return !prefs(context).getString("cloud_sync_token", "").isEmpty();
+        return !SecureCredentialStore.get(context, "cloud_sync_token").isEmpty()
+                || !prefs(context).getString("cloud_sync_token", "").isEmpty();
     }
 
     public static String status(Context context) {
@@ -117,7 +125,8 @@ public final class CloudSyncManager {
         JSONObject result = request(base + "/v1/devices/claim", "POST", null, request);
         String token = result.optString("device_token", "");
         if (token.isEmpty()) throw new IllegalStateException("Сервер не выдал токен устройства");
-        p.edit().putString("cloud_sync_token", token)
+        SecureCredentialStore.put(context, "cloud_sync_token", token);
+        p.edit().remove("cloud_sync_token")
                 .putString("cloud_sync_status", "Устройство активировано")
                 .putLong("cloud_sync_last_success", System.currentTimeMillis()).apply();
     }
