@@ -391,51 +391,49 @@ final class AfishaPanel extends LinearLayout {
         content.addView(monthTitle);
         String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
                 .format(Calendar.getInstance().getTime());
-        List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> dayEntries =
-                new ArrayList<>(dates.entrySet());
-        // Build only a few day lanes per UI frame. A month with many premieres
-        // must not monopolize the main thread and freeze the rest of the client.
-        renderDayChunk(dayEntries, 0, todayIso, null);
-    }
-
-    private void renderDayChunk(
-            List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> entries,
-            int start, String todayIso, LinearLayout targetDayRow) {
-        if (!isAttachedToWindow() || activity.isFinishing()) return;
-        LinearLayout target = targetDayRow;
-        int end = Math.min(entries.size(), start + 3);
-        for (int i = start; i < end; i++) {
-            java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry = entries.get(i);
-            LinearLayout row = addDay(entry.getKey(), entry.getValue());
-            if (target == null && entry.getKey().compareTo(todayIso) >= 0) target = row;
+        LinearLayout targetDayRow = null;
+        String targetDate = null;
+        // Prefer the first event date on/after today. If the selected month has
+        // no upcoming events, reveal its latest available date instead.
+        for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet()) {
+            LinearLayout dayRow = addDay(entry.getKey(), entry.getValue());
+            if (entry.getKey().compareTo(todayIso) >= 0 && targetDayRow == null) {
+                targetDayRow = dayRow;
+                targetDate = entry.getKey();
+            }
         }
-        if (end < entries.size()) {
-            final LinearLayout nextTarget = target;
-            post(() -> renderDayChunk(entries, end, todayIso, nextTarget));
-            return;
-        }
-        // Position only after the complete cached month has been attached and
-        // measured. Otherwise ScrollView has no scroll range yet and ignores
-        // the initial jump on TV devices.
-        if (target == null && !entries.isEmpty()) {
-            for (int i = content.getChildCount() - 1; i >= 1; i--) {
-                View child = content.getChildAt(i);
-                if (child instanceof LinearLayout && child.getTag() instanceof String) {
-                    target = (LinearLayout) child;
-                    break;
+        if (targetDayRow == null && !dates.isEmpty()) {
+            String lastDate = null;
+            for (String date : dates.keySet()) lastDate = date;
+            if (lastDate != null) {
+                // Rows are already rendered; locate the last available date row.
+                for (int i = 0; i < content.getChildCount(); i++) {
+                    Object tag = content.getChildAt(i).getTag();
+                    if (lastDate.equals(tag)) { targetDayRow = (LinearLayout) content.getChildAt(i); break; }
                 }
             }
         }
-        if (target != null) {
-            final LinearLayout initialTarget = target;
-            content.post(() -> content.post(() -> revealDayRow(initialTarget)));
+        if (targetDayRow != null) {
+            final LinearLayout rowToReveal = targetDayRow;
+            rowToReveal.post(() -> {
+                android.view.ViewParent parent = getParent();
+                while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+                if (parent instanceof ScrollView) {
+                    ScrollView scroller = (ScrollView) parent;
+                    android.graphics.Rect rect = new android.graphics.Rect(
+                            0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
+                    // Convert from the Afisha content's coordinates into the
+                    // outer browse ScrollView's coordinates before scrolling.
+                    scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
+                    scroller.smoothScrollTo(0, Math.max(0, rect.top - dp(8)));
+                }
+            });
         }
-        if (entries.isEmpty()) {
+        if (dates.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
             content.addView(empty);
         }
-        installLongPressHandlers(this);
     }
 
     private String monthName(int month) {
@@ -564,10 +562,12 @@ final class AfishaPanel extends LinearLayout {
      */
     private String buildKinozalSearchQuery(AfishaExternalSources.Item item) {
         String title = item == null || item.title == null ? "" : item.title.trim();
-        // Afisha appends episode/season or release subtitles after "/".
-        // Search only the main title for both films and series.
+        // Search by the main work title only. Calendar labels may append
+        // episode names, season/episode numbers or release notes after / or :.
         int slash = title.indexOf('/');
-        if (slash > 0) title = title.substring(0, slash).trim();
+        int colon = title.indexOf(':');
+        int cut = slash < 0 ? colon : (colon < 0 ? slash : Math.min(slash, colon));
+        if (cut > 0) title = title.substring(0, cut).trim();
         title = title.replaceAll("(?iu)\\s*\\((?:\\d{4}[-–]?\\d{0,4}|\\d+\\s*сезон[^)]*|сезон[^)]*|\\d+\\s*серии?[^)]*)\\)", "");
         title = title.replaceAll("(?iu)\\s*[-–:]\\s*(?:\\d+\\s*сезон|сезон\\s*\\d+|\\d+\\s*серии?).*$", "");
         title = title.replaceAll("(?iu)\\s+серия\\s*\\d+.*$", "");
