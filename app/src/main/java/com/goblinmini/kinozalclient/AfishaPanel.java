@@ -91,8 +91,22 @@ final class AfishaPanel extends LinearLayout {
         selectedYear = now.get(Calendar.YEAR);
         selectedMonth = now.get(Calendar.MONTH) + 1;
         build();
-        installRemoteHint();
         load(false);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        post(this::installRemoteHint);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
+        if (decorOverlay != null && remoteHint != null) decorOverlay.removeView(remoteHint);
+        remoteHint = null;
+        decorOverlay = null;
+        super.onDetachedFromWindow();
     }
 
     /**
@@ -168,6 +182,9 @@ final class AfishaPanel extends LinearLayout {
                 -2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin = dp(12);
         decorOverlay.addView(remoteHint, lp);
+        remoteHint.setElevation(dp(24));
+        remoteHint.bringToFront();
+        remoteHint.setVisibility(View.VISIBLE);
     }
 
     private int dp(float v) {
