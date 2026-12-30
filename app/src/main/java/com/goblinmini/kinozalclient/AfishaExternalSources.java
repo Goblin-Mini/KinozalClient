@@ -81,15 +81,17 @@ final class AfishaExternalSources {
         final int sourceKind = kind < 0 || kind > 2 ? 0 : kind;
         final String host = "www.kinoafisha.info";
         final String path;
-        if (sourceKind == 2) path = "/series/calendar/";
-        else if (sourceKind == 1) path = "/series/calendar/premiere/";
+        if (sourceKind == 2) path = "/series/calendar/" + year + "/"
+                + String.format(Locale.ROOT, "%02d", month) + "/";
+        else if (sourceKind == 1) path = "/series/calendar/premiere/" + year + "/"
+                + String.format(Locale.ROOT, "%02d", month) + "/";
         else {
             int currentYear = Calendar.getInstance().get(Calendar.YEAR);
             path = year < currentYear ? "/releases/archive/" + year + "/" :
                     "/releases/world/" + year + "/";
         }
         final String sourceName = "Киноафиша";
-        final String parsedKey = "parsed:kinoafisha:v1:" + sourceKind + ":" + year + ":" + month;
+        final String parsedKey = "parsed:kinoafisha:v2:" + sourceKind + ":" + year + ":" + month;
 
         if (!forceRefresh) {
             Result cached = readParsedCache(context, parsedKey);
