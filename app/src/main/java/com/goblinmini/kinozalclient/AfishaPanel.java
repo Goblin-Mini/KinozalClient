@@ -115,36 +115,40 @@ final class AfishaPanel extends LinearLayout {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        int code = event.getKeyCode();
-        if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN) {
-            return super.dispatchKeyEvent(event);
-        }
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            if (event.getRepeatCount() == 0) {
-                pressedDirection = code;
-                longPressHandled = false;
-                if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
-                pendingLongPress = () -> {
-                    if (pressedDirection != code) return;
-                    longPressHandled = true;
-                    if (code == KeyEvent.KEYCODE_DPAD_UP) jumpToFilters();
-                    else jumpToCalendarPosition();
-                };
-                remoteHandler.postDelayed(pendingLongPress, 550L);
+        if (handleLongPress(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void installLongPressHandlers(View view) {
+        if (view == null) return;
+        view.setOnKeyListener((v, keyCode, event) -> handleLongPress(event));
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                installLongPressHandlers(group.getChildAt(i));
             }
-            if (longPressHandled) return true;
-            return super.dispatchKeyEvent(event);
         }
-        if (event.getAction() == KeyEvent.ACTION_UP) {
-            if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
-            pendingLongPress = null;
-            pressedDirection = -1;
-            if (longPressHandled) {
-                longPressHandled = false;
+    }
+
+    private boolean handleLongPress(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN) return false;
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (longPressHandled) return true;
+            if (event.getRepeatCount() > 0
+                    && event.getEventTime() - event.getDownTime() >= 600L) {
+                longPressHandled = true;
+                if (code == KeyEvent.KEYCODE_DPAD_UP) jumpToFilters();
+                else jumpToCalendarPosition();
                 return true;
             }
+            return false;
         }
-        return super.dispatchKeyEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_UP && longPressHandled) {
+            longPressHandled = false;
+            return true;
+        }
+        return false;
     }
 
     private void jumpToFilters() {
@@ -228,6 +232,7 @@ final class AfishaPanel extends LinearLayout {
         dateControls.addView(monthSpinner, new LayoutParams(dp(164), dp(44)));
         dateControls.addView(yearSpinner, new LayoutParams(dp(116), dp(44)));
         addAction(dateControls, "Показать", accent, BG, this::applyDate);
+        addAction(dateControls, "Сегодня", PANEL, accent, this::jumpToToday);
         addAction(dateControls, "Обновить", PANEL, accent, () -> load(true));
         addView(dateControls, new LayoutParams(-1, dp(52)));
 
@@ -301,6 +306,20 @@ final class AfishaPanel extends LinearLayout {
     private void applyDate() {
         selectedMonth = monthSpinner.getSelectedItemPosition() + 1;
         selectedYear = Integer.parseInt(yearSpinner.getSelectedItem().toString());
+        load(false);
+    }
+
+    private void jumpToToday() {
+        Calendar now = Calendar.getInstance();
+        selectedYear = now.get(Calendar.YEAR);
+        selectedMonth = now.get(Calendar.MONTH) + 1;
+        monthSpinner.setSelection(selectedMonth - 1);
+        for (int i = 0; i < yearSpinner.getCount(); i++) {
+            if (String.valueOf(selectedYear).equals(yearSpinner.getItemAtPosition(i).toString())) {
+                yearSpinner.setSelection(i);
+                break;
+            }
+        }
         load(false);
     }
 
@@ -382,6 +401,7 @@ final class AfishaPanel extends LinearLayout {
             empty.setPadding(dp(8), dp(18), 0, dp(18));
             content.addView(empty);
         }
+        installLongPressHandlers(this);
     }
 
     private String monthName(int month) {
