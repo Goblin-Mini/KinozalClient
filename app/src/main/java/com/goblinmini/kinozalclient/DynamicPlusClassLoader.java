@@ -36,7 +36,7 @@ final class DynamicPlusClassLoader {
             if (replacement.length != marker.length) return false;
             // Rewrite both the DEX class descriptor and TEMPLATE string constant.
             int replacements = replaceAll(dex, marker, replacement);
-            if (replacements < 2) return false;
+            if (replacements < 2) { PlusDiagnostics.record(app, "dynamic_dex", "template_occurrences_" + replacements); return false; }
             repairDexHeader(dex);
 
             File dir = new File(app.getCodeCacheDir(), "plus_runtime");
@@ -58,8 +58,11 @@ final class DynamicPlusClassLoader {
             constructor.setAccessible(true);
             Object instance = constructor.newInstance();
             if (!(instance instanceof PlusRuntimeGate)) return false;
-            return ((PlusRuntimeGate) instance).verify(app, compactGrant);
-        } catch (Throwable ignored) {
+            boolean verified = ((PlusRuntimeGate) instance).verify(app, compactGrant);
+            if (!verified) PlusDiagnostics.record(app, "native_route", "native_session_rejected");
+            return verified;
+        } catch (Throwable failure) {
+            PlusDiagnostics.record(context, "dynamic_dex", failure.getClass().getSimpleName());
             return false;
         } finally {
             if (generated != null && generated.exists()) {
