@@ -4943,6 +4943,10 @@ public class MainActivity extends Activity {
         content.setTypeface(Typeface.MONOSPACE);
         content.setPadding(dp(12), dp(10), dp(12), dp(10));
         scroll.addView(content);
+        // Bound the report viewport so long stack traces cannot push the
+        // AlertDialog action buttons below the visible window.
+        scroll.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Общая диагностика")
                 .setMessage("Отчёт объединяет зависания, авторизацию, Cloudflare, загрузку каталога и ошибки приложения. Он сохраняется локально; перед отправкой проверьте содержимое.")
