@@ -409,6 +409,9 @@ final class AfishaPanel extends LinearLayout {
             LinearLayout row = addDay(entry.getKey(), entry.getValue());
             if (target == null && entry.getKey().compareTo(todayIso) >= 0) target = row;
         }
+        // Reveal today's lane as soon as it has been built; do not wait for
+        // every remaining day/card to finish rendering.
+        if (target != null && targetDayRow == null) revealDayRow(target);
         if (end < entries.size()) {
             final LinearLayout nextTarget = target;
             post(() -> renderDayChunk(entries, end, todayIso, nextTarget));
@@ -426,29 +429,6 @@ final class AfishaPanel extends LinearLayout {
                 }
             }
         }
-        if (target != null) {
-            final LinearLayout rowToReveal = target;
-            rowToReveal.post(() -> {
-                android.view.ViewParent parent = getParent();
-                while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
-                if (parent instanceof ScrollView) {
-                    ScrollView scroller = (ScrollView) parent;
-                    android.graphics.Rect rect = new android.graphics.Rect(
-                            0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
-                    scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
-                    scroller.scrollTo(0, Math.max(0, rect.top - dp(8)));
-                }
-                if (rowToReveal.getChildCount() > 1
-                        && rowToReveal.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
-                    android.widget.HorizontalScrollView cardsScroll =
-                            (android.widget.HorizontalScrollView) rowToReveal.getChildAt(1);
-                    if (cardsScroll.getChildAt(0) instanceof LinearLayout) {
-                        LinearLayout strip = (LinearLayout) cardsScroll.getChildAt(0);
-                        if (strip.getChildCount() > 0) strip.getChildAt(0).requestFocus();
-                    }
-                }
-            });
-        }
         if (entries.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
@@ -460,6 +440,31 @@ final class AfishaPanel extends LinearLayout {
     private String monthName(int month) {
         String[] m = {"Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"};
         return m[Math.max(0, Math.min(11, month - 1))];
+    }
+
+    private void revealDayRow(LinearLayout rowToReveal) {
+        if (rowToReveal == null) return;
+        rowToReveal.post(() -> {
+            if (!isAttachedToWindow()) return;
+            ViewParent parent = getParent();
+            while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+            if (parent instanceof ScrollView) {
+                ScrollView scroller = (ScrollView) parent;
+                android.graphics.Rect rect = new android.graphics.Rect(
+                        0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
+                scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
+                scroller.scrollTo(0, Math.max(0, rect.top - dp(8)));
+            }
+            if (rowToReveal.getChildCount() > 1
+                    && rowToReveal.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
+                android.widget.HorizontalScrollView cardsScroll =
+                        (android.widget.HorizontalScrollView) rowToReveal.getChildAt(1);
+                if (cardsScroll.getChildAt(0) instanceof LinearLayout) {
+                    LinearLayout strip = (LinearLayout) cardsScroll.getChildAt(0);
+                    if (strip.getChildCount() > 0) strip.getChildAt(0).requestFocus();
+                }
+            }
+        });
     }
 
     private LinearLayout addDay(String iso, List<AfishaExternalSources.Item> dayItems) {
