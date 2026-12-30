@@ -62,11 +62,20 @@ final class PlusGrantVerifier {
         long issuedAt = claims.optLong("iat", 0L);
         long expiresAt = claims.optLong("exp", 0L);
         long now = System.currentTimeMillis() / 1000L;
-        if (issuedAt <= 0L || expiresAt <= issuedAt ||
-                issuedAt > now + CLOCK_SKEW_SECONDS ||
-                expiresAt <= now ||
-                expiresAt - issuedAt > MAX_GRANT_LIFETIME_SECONDS) {
-            throw new SecurityException("expired_or_invalid_plus_grant");
+        if (issuedAt <= 0L) {
+            throw new SecurityException("plus_grant_invalid_iat_" + issuedAt + "_now_" + now);
+        }
+        if (expiresAt <= issuedAt) {
+            throw new SecurityException("plus_grant_invalid_exp_" + expiresAt + "_iat_" + issuedAt);
+        }
+        if (issuedAt > now + CLOCK_SKEW_SECONDS) {
+            throw new SecurityException("plus_grant_issued_in_future_iat_" + issuedAt + "_now_" + now);
+        }
+        if (expiresAt <= now) {
+            throw new SecurityException("plus_grant_expired_exp_" + expiresAt + "_now_" + now);
+        }
+        if (expiresAt - issuedAt > MAX_GRANT_LIFETIME_SECONDS) {
+            throw new SecurityException("plus_grant_lifetime_too_long_seconds_" + (expiresAt - issuedAt));
         }
 
         // Keep the existing Java APK-file and signer checks above. The new native
