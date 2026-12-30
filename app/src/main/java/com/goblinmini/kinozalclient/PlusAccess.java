@@ -81,7 +81,13 @@ final class PlusAccess {
                 PlusDiagnostics.record(app, "server", "requesting_license");
                 JSONObject info = CloudSyncManager.licenseInfo(app);
                 String compactGrant = info.optString("grant", "");
-                if (compactGrant.isEmpty()) throw new SecurityException("server_grant_missing");
+                if (compactGrant.isEmpty()) {
+                    String status = info.optString("status", "missing");
+                    String plan = info.optString("plan", "missing");
+                    String licenseId = info.has("license_id") ? "present" : "absent";
+                    throw new SecurityException("server_grant_missing_status_" + status
+                            + "_plan_" + plan + "_license_id_" + licenseId);
+                }
                 JSONObject verifiedGrant = PlusGrantVerifier.verify(app, compactGrant);
                 JSONArray verifiedFeatures = verifiedGrant.optJSONArray("verified_features");
                 long expiresAt = verifiedGrant.optLong("exp", 0L) * 1000L;
