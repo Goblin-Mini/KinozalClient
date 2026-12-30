@@ -2835,6 +2835,9 @@ public class MainActivity extends Activity {
         int index = intent.getIntExtra("feed_index", 0);
         int total = Math.max(1, intent.getIntExtra("feed_total", 1));
         boolean bulk = intent.getBooleanExtra("feed_bulk", false);
+        LinearLayout panel = feedRefreshPanels.get(group);
+        TextView label = feedRefreshStatusViews.get(group);
+        ProgressBar bar = feedRefreshProgressViews.get(group);
         if (bulk && ("success".equals(state) || "failure".equals(state))) {
             java.util.Set<String> finished = bulkRefreshFinishedPaths.get(group);
             if (finished == null) {
@@ -2855,9 +2858,6 @@ public class MainActivity extends Activity {
                         + " из " + total + " лент");
             }
         }
-        LinearLayout panel = feedRefreshPanels.get(group);
-        TextView label = feedRefreshStatusViews.get(group);
-        ProgressBar bar = feedRefreshProgressViews.get(group);
         if ("running".equals(state)) {
             if (visibleGroup && panel != null && label != null && bar != null) {
                 panel.setVisibility(View.VISIBLE);
