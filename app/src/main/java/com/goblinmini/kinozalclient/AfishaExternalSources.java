@@ -28,7 +28,13 @@ import java.util.regex.Pattern;
  */
 final class AfishaExternalSources {
     private static final String PREFS = "afisha_external_html_cache";
-    private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
+    // Snapshot is valid for the whole calendar month. The next refresh
+    // becomes eligible automatically on the first day of the next month.
+    private static String cachePeriod() {
+        Calendar now = Calendar.getInstance();
+        return String.format(Locale.ROOT, "%04d-%02d",
+                now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1);
+    }
 
     private static final String KINONEWS_HOST = "www.kinonews.ru";
     private static final String KOGDASERII_HOST = "kogdaserii.pro";
@@ -212,6 +218,7 @@ final class AfishaExternalSources {
             SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             String json = prefs.getString(key, null);
             if (json == null || json.isEmpty()) return null;
+            if (!cachePeriod().equals(prefs.getString(key + ":period", ""))) return null;
             JSONArray array = new JSONArray(json);
             Result result = new Result();
             for (int i = 0; i < array.length(); i++) {
@@ -262,7 +269,8 @@ final class AfishaExternalSources {
                 array.put(o);
             }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().putString(key, array.toString()).apply();
+                    .edit().putString(key, array.toString())
+                    .putString(key + ":period", cachePeriod()).apply();
         } catch (Exception ignored) { }
     }
 
@@ -273,9 +281,9 @@ final class AfishaExternalSources {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String key = "html:" + host + ":" + path;
         String cached = prefs.getString(key, null);
-        long savedAt = prefs.getLong(key + ":time", 0L);
+        String savedPeriod = prefs.getString(key + ":period", "");
         if (!forceRefresh && cached != null && !cached.isEmpty()
-                && System.currentTimeMillis() - savedAt < CACHE_TTL_MS) return cached;
+                && cachePeriod().equals(savedPeriod)) return cached;
 
         String fresh = loader.load();
         if (fresh == null || fresh.trim().isEmpty()) {
@@ -283,7 +291,7 @@ final class AfishaExternalSources {
             throw new java.io.IOException("пустой HTML-ответ");
         }
         prefs.edit().putString(key, fresh)
-                .putLong(key + ":time", System.currentTimeMillis()).apply();
+                .putString(key + ":period", cachePeriod()).apply();
         return fresh;
     }
 
