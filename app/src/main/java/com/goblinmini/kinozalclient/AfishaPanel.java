@@ -290,9 +290,7 @@ final class AfishaPanel extends LinearLayout {
     private void load(boolean forceRefresh) {
         final int request = ++generation;
         final int year = selectedYear, month = selectedMonth, kind = filter;
-        String provider = kind == 0 ? "KinoNews — премьеры фильмов"
-                : kind == 1 ? "KinoNews — премьеры сериалов" : "Когда серии — даты серий";
-        status.setText((forceRefresh ? "Обновление с " : "Загрузка с ") + provider + "…");
+        status.setText("Загрузка расписания…");
         content.removeAllViews();
         worker.execute(() -> {
             AfishaExternalSources.Result result =
