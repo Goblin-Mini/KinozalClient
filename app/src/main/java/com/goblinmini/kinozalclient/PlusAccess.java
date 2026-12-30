@@ -27,7 +27,13 @@ final class PlusAccess {
             String compactGrant = SecureCredentialStore.get(context, KEY_SIGNED_GRANT);
             boolean legacyGrant = compactGrant.isEmpty();
             if (legacyGrant) compactGrant = prefs.getString(KEY_SIGNED_GRANT, "");
-            if (compactGrant == null || compactGrant.isEmpty()) { PlusDiagnostics.record(context, "grant", "missing_signed_grant"); return false; }
+            if (compactGrant == null || compactGrant.isEmpty()) {
+                boolean activated = CloudSyncManager.isActivated(context);
+                PlusDiagnostics.record(context, "grant",
+                        activated ? "missing_signed_grant_device_activated"
+                                : "missing_signed_grant_device_not_activated");
+                return false;
+            }
 
             // Never trust editable booleans or feature arrays from preferences.
             // Every access decision is derived from a freshly verified RS256 grant.
@@ -64,8 +70,9 @@ final class PlusAccess {
         if (context == null) return;
         final Context app = context.getApplicationContext();
         if (!CloudSyncManager.isActivated(app)) {
-            PlusDiagnostics.record(app, "activation", "device_token_missing");
-            clearEntitlement(app);
+            PlusDiagnostics.record(app, "activation", "device_token_missing_grant_preserved");
+            // Missing activation credentials must not erase an independently
+            // stored signed license grant. The user can restore activation later.
             postCompletion(onComplete);
             return;
         }
