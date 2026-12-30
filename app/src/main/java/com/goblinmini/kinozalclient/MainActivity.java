@@ -4901,20 +4901,20 @@ public class MainActivity extends Activity {
 
     private String buildUnifiedDiagnosticsReport() {
         StringBuilder report = new StringBuilder(32768);
-        report.append("Kinozal ТВ — общий диагностический отчёт\\n")
+        report.append("Kinozal ТВ — общий диагностический отчёт\n")
                 .append("Дата: ").append(new java.text.SimpleDateFormat(
                         "yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)
-                        .format(new java.util.Date())).append('\\n')
-                .append("Версия: ").append(BuildConfig.VERSION_NAME).append('\\n')
+                        .format(new java.util.Date())).append('\n')
+                .append("Версия: ").append(BuildConfig.VERSION_NAME).append('\n')
                 .append("Android: ").append(android.os.Build.VERSION.RELEASE)
-                .append(" (SDK ").append(android.os.Build.VERSION.SDK_INT).append(")\\n")
+                .append(" (SDK ").append(android.os.Build.VERSION.SDK_INT).append(")\n")
                 .append("Устройство: ").append(android.os.Build.MANUFACTURER).append(' ')
-                .append(android.os.Build.MODEL).append('\\n')
+                .append(android.os.Build.MODEL).append('\n')
                 .append("ABI: ").append(java.util.Arrays.toString(android.os.Build.SUPPORTED_ABIS))
-                .append("\\nПамять heap: ")
+                .append("\nПамять heap: ")
                 .append((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1048576L)
                 .append(" / ").append(Runtime.getRuntime().maxMemory() / 1048576L)
-                .append(" MB\\n\\n");
+                .append(" MB\n\n");
         appendDiagnosticSection(report, "ЗАВИСАНИЯ И ПРОИЗВОДИТЕЛЬНОСТЬ",
                 RuntimeDiagnostics.read(this));
         appendDiagnosticSection(report, "АВТОРИЗАЦИЯ И CLOUDFLARE",
@@ -4925,14 +4925,14 @@ public class MainActivity extends Activity {
                 CrashDiagnostics.read(this));
         appendDiagnosticSection(report, "PLUS / СИНХРОНИЗАЦИЯ (ТЕХНИЧЕСКИЕ СОБЫТИЯ)",
                 PlusDiagnostics.describe(this));
-        report.append("\\nКонец отчёта. Пароли, cookies и токены авторизации не должны включаться.");
+        report.append("\nКонец отчёта. Пароли, cookies и токены авторизации не должны включаться.");
         return report.toString();
     }
 
     private void appendDiagnosticSection(StringBuilder report, String title, String content) {
-        report.append("\\n\\n========== ").append(title).append(" ==========\\n");
-        if (content == null || content.trim().isEmpty()) report.append("Нет записей.\\n");
-        else report.append(content.trim()).append('\\n');
+        report.append("\n\n========== ").append(title).append(" ==========\n");
+        if (content == null || content.trim().isEmpty()) report.append("Нет записей.\n");
+        else report.append(content.trim()).append('\n');
     }
 
     private void showUnifiedDiagnostics() {
