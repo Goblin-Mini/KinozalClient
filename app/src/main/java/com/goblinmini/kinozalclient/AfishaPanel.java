@@ -187,12 +187,12 @@ final class AfishaPanel extends LinearLayout {
         lp.bottomMargin = dp(12);
         decorOverlay.addView(remoteHint, lp);
         remoteHint.post(() -> {
-            int[] decor = new int[2];
-            int[] panel = new int[2];
-            decorOverlay.getLocationOnScreen(decor);
-            AfishaPanel.this.getLocationOnScreen(panel);
+            int[] decorLocation = new int[2];
+            int[] panelLocation = new int[2];
+            decorOverlay.getLocationOnScreen(decorLocation);
+            AfishaPanel.this.getLocationOnScreen(panelLocation);
             FrameLayout.LayoutParams centered = (FrameLayout.LayoutParams) remoteHint.getLayoutParams();
-            centered.leftMargin = panel[0] - decor[0]
+            centered.leftMargin = panelLocation[0] - decorLocation[0]
                     + Math.max(0, (AfishaPanel.this.getWidth() - remoteHint.getWidth()) / 2);
             remoteHint.setLayoutParams(centered);
         });
