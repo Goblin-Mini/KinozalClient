@@ -1,71 +1,50 @@
 package com.goblinmini.kinozalclient;
 
 import android.content.Context;
-import android.util.Base64;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 
-/**
- * Additional native Plus runtime challenge. This supplements, and never
- * replaces, AppSignatureGuard and NativeSignatureGuard.
- */
+/** Runtime-routed native Plus verification; supplements the existing APK signer guards. */
 final class NativePlusGuard {
     private static final boolean LOADED;
-
+    private static final Object LOCK = new Object();
     static {
         boolean loaded;
-        try {
-            System.loadLibrary("mrv");
-            loaded = true;
-        } catch (Throwable ignored) {
-            loaded = false;
-        }
+        try { System.loadLibrary("mrv"); loaded = true; }
+        catch (Throwable ignored) { loaded = false; }
         LOADED = loaded;
     }
-
     private NativePlusGuard() { }
 
     static boolean verify(Context context, String compactGrant) {
-        if (!LOADED || context == null || compactGrant == null || compactGrant.isEmpty()) {
-            return false;
+        if (!LOADED || context == null || compactGrant == null || compactGrant.isEmpty()) return false;
+        synchronized (LOCK) {
+            try {
+                Context app = context.getApplicationContext();
+                String digest = hex(MessageDigest.getInstance("SHA-256")
+                        .digest(compactGrant.getBytes(StandardCharsets.UTF_8)));
+                byte[] handle = beginSession(app, digest);
+                if (handle == null || handle.length != 16) return false;
+                // Native code chooses a fresh per-session permutation. Java only follows
+                // the opaque route returned by the native state machine.
+                for (int i = 0; i < 3; i++) {
+                    int route = nextRoute(handle);
+                    if (route < 0 || route > 2 || !verifyRoute(app, handle, route)) return false;
+                }
+                return finishSession(app, handle, digest);
+            } catch (Throwable ignored) {
+                return false;
+            }
         }
-        try {
-            byte[] challenge = createChallenge();
-            if (challenge == null || challenge.length != 32) return false;
-            String grantDigest = hex(MessageDigest.getInstance("SHA-256")
-                    .digest(compactGrant.getBytes(StandardCharsets.UTF_8)));
-            String packageName = context.getPackageName();
-            byte[] response = MessageDigest.getInstance("SHA-256").digest(
-                    concat(challenge, packageName.getBytes(StandardCharsets.UTF_8),
-                            grantDigest.getBytes(StandardCharsets.US_ASCII),
-                            "mrv-plus-runtime-v1".getBytes(StandardCharsets.US_ASCII)));
-            return verifyChallenge(context.getApplicationContext(), challenge, response, grantDigest);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static byte[] concat(byte[]... parts) {
-        int length = 0;
-        for (byte[] part : parts) length += part.length;
-        byte[] result = new byte[length];
-        int offset = 0;
-        for (byte[] part : parts) {
-            System.arraycopy(part, 0, result, offset, part.length);
-            offset += part.length;
-        }
-        return result;
     }
 
     private static String hex(byte[] bytes) {
         StringBuilder out = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) out.append(String.format(java.util.Locale.US, "%02x", value & 255));
+        for (byte b : bytes) out.append(String.format(java.util.Locale.US, "%02x", b & 255));
         return out.toString();
     }
-
-    private static native byte[] createChallenge();
-    private static native boolean verifyChallenge(Context context, byte[] challenge,
-                                                   byte[] response, String grantDigest);
+    private static native byte[] beginSession(Context context, String grantDigest);
+    private static native int nextRoute(byte[] handle);
+    private static native boolean verifyRoute(Context context, byte[] handle, int route);
+    private static native boolean finishSession(Context context, byte[] handle, String grantDigest);
 }
