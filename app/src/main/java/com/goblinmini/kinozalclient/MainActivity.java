@@ -4141,7 +4141,7 @@ public class MainActivity extends Activity {
         });
         registerPlusFeatureControl(backupAction, "backup");
         addSettingsAction(right, "Обновления", () -> showUpdateSettings());
-        addSettingsAction(right, "Диагностика", () -> showRuntimeDiagnostics());
+        addSettingsAction(right, "Диагностика", () -> showUnifiedDiagnostics());
 
         LinearLayout bottomRow = new LinearLayout(this);
         bottomRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -4896,6 +4896,73 @@ public class MainActivity extends Activity {
             dialog.getWindow().setLayout(Math.min(dp(520),
                     getResources().getDisplayMetrics().widthPixels - dp(48)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private String buildUnifiedDiagnosticsReport() {
+        StringBuilder report = new StringBuilder(32768);
+        report.append("Kinozal ТВ — общий диагностический отчёт\\n")
+                .append("Дата: ").append(new java.text.SimpleDateFormat(
+                        "yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)
+                        .format(new java.util.Date())).append('\\n')
+                .append("Версия: ").append(BuildConfig.VERSION_NAME).append('\\n')
+                .append("Android: ").append(android.os.Build.VERSION.RELEASE)
+                .append(" (SDK ").append(android.os.Build.VERSION.SDK_INT).append(")\\n")
+                .append("Устройство: ").append(android.os.Build.MANUFACTURER).append(' ')
+                .append(android.os.Build.MODEL).append('\\n')
+                .append("ABI: ").append(java.util.Arrays.toString(android.os.Build.SUPPORTED_ABIS))
+                .append("\\nПамять heap: ")
+                .append((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1048576L)
+                .append(" / ").append(Runtime.getRuntime().maxMemory() / 1048576L)
+                .append(" MB\\n\\n");
+        appendDiagnosticSection(report, "ЗАВИСАНИЯ И ПРОИЗВОДИТЕЛЬНОСТЬ",
+                RuntimeDiagnostics.read(this));
+        appendDiagnosticSection(report, "АВТОРИЗАЦИЯ И CLOUDFLARE",
+                AuthDiagnostics.read(this));
+        appendDiagnosticSection(report, "ЗАГРУЗКА КАТАЛОГА И ЛЕНТ",
+                FeedDiagnostics.read(this));
+        appendDiagnosticSection(report, "ПОСЛЕДНИЙ СБОЙ ПРИЛОЖЕНИЯ",
+                CrashDiagnostics.read(this));
+        appendDiagnosticSection(report, "PLUS / СИНХРОНИЗАЦИЯ (ТЕХНИЧЕСКИЕ СОБЫТИЯ)",
+                PlusDiagnostics.describe(this));
+        report.append("\\nКонец отчёта. Пароли, cookies и токены авторизации не должны включаться.");
+        return report.toString();
+    }
+
+    private void appendDiagnosticSection(StringBuilder report, String title, String content) {
+        report.append("\\n\\n========== ").append(title).append(" ==========\\n");
+        if (content == null || content.trim().isEmpty()) report.append("Нет записей.\\n");
+        else report.append(content.trim()).append('\\n');
+    }
+
+    private void showUnifiedDiagnostics() {
+        String report = buildUnifiedDiagnosticsReport();
+        ScrollView scroll = new ScrollView(this);
+        TextView content = text(report, 11, Color.WHITE, false);
+        content.setTextIsSelectable(true);
+        content.setTypeface(Typeface.MONOSPACE);
+        content.setPadding(dp(12), dp(10), dp(12), dp(10));
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Общая диагностика")
+                .setMessage("Отчёт объединяет зависания, авторизацию, Cloudflare, загрузку каталога и ошибки приложения. Он сохраняется локально; перед отправкой проверьте содержимое.")
+                .setView(scroll)
+                .setPositiveButton("Закрыть", null)
+                .setNeutralButton("Сохранить отчёт", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button save = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            save.setTextColor(GOLD);
+            save.setOnClickListener(v -> saveDiagnosticFile(
+                    "kinozal_full_diagnostics.txt", report));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(GOLD);
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
+            dialog.getWindow().setLayout(Math.min(dp(900),
+                    getResources().getDisplayMetrics().widthPixels - dp(48)),
+                    Math.min(dp(680), getResources().getDisplayMetrics().heightPixels - dp(100)));
         }
     }
 
