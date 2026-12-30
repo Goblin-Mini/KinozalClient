@@ -337,8 +337,9 @@ final class AfishaPanel extends LinearLayout {
     private void load(boolean forceRefresh) {
         final int request = ++generation;
         final int year = selectedYear, month = selectedMonth, kind = filter;
-        status.setText("Загрузка расписания…");
-        content.removeAllViews();
+        // Keep the already rendered calendar interactive while a first-time
+        // month snapshot is being prepared. Network and parsing stay off the UI thread.
+        if (items.isEmpty()) status.setText("Загрузка расписания…");
         worker.execute(() -> {
             AfishaExternalSources.Result result =
                     AfishaExternalSources.loadMonth(activity, year, month, kind, forceRefresh);
@@ -514,6 +515,7 @@ final class AfishaPanel extends LinearLayout {
         card.setBackground(shape(CARD, accent));
         card.setFocusable(true);
         card.setFocusableInTouchMode(false);
+        card.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
         card.setClickable(searchListener != null);
         card.setOnClickListener(v -> {
             String query = item.title == null ? "" : item.title.trim();
@@ -523,8 +525,12 @@ final class AfishaPanel extends LinearLayout {
                 v.setBackground(shape(focused ? Color.rgb(48, 57, 65) : CARD, accent)));
         card.setOnKeyListener((v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return focusAdjacentDayCard(card, 1);
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return focusAdjacentDayCard(card, -1);
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                return focusAdjacentDayCard(card, 1);
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                return focusAdjacentDayCard(card, -1);
+            }
             return false;
         });
         int posterHeight = dp(178);
