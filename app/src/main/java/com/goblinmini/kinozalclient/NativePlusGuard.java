@@ -22,20 +22,26 @@ final class NativePlusGuard {
 
     /** Called only by the freshly materialized runtime class. */
     static boolean verifyNativeSession(Context context, String compactGrant) {
-        if (!LOADED || context == null || compactGrant == null || compactGrant.isEmpty()) return false;
+        if (!LOADED) { PlusDiagnostics.record(context, "native", "library_load_failed"); return false; }
+        if (context == null) return false;
+        if (compactGrant == null || compactGrant.isEmpty()) { PlusDiagnostics.record(context, "native", "grant_empty"); return false; }
         synchronized (LOCK) {
             try {
                 Context app = context.getApplicationContext();
                 String digest = hex(MessageDigest.getInstance("SHA-256")
                         .digest(compactGrant.getBytes(StandardCharsets.UTF_8)));
                 byte[] handle = beginSession(app, digest);
-                if (handle == null || handle.length != 16) return false;
+                if (handle == null || handle.length != 16) { PlusDiagnostics.record(app, "native", "begin_session_rejected"); return false; }
                 for (int i = 0; i < 3; i++) {
                     int route = nextRoute(handle);
-                    if (route < 0 || route > 2 || !verifyRoute(app, handle, route)) return false;
+                    if (route < 0 || route > 2) { PlusDiagnostics.record(app, "native", "invalid_route_" + i); return false; }
+                    if (!verifyRoute(app, handle, route)) { PlusDiagnostics.record(app, "native", "route_rejected_" + route); return false; }
                 }
-                return finishSession(app, handle, digest);
-            } catch (Throwable ignored) {
+                boolean finished = finishSession(app, handle, digest);
+                if (!finished) PlusDiagnostics.record(app, "native", "finish_session_rejected");
+                return finished;
+            } catch (Throwable failure) {
+                PlusDiagnostics.record(context, "native", "exception_" + failure.getClass().getSimpleName());
                 return false;
             }
         }
