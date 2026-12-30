@@ -11,11 +11,15 @@
 #include <unistd.h>
 
 namespace {
+int native_failure = 0;
+
 bool clear_exception(JNIEnv* env) {
     if (!env->ExceptionCheck()) return false;
     env->ExceptionClear();
     return true;
 }
+
+void fail(int code) { native_failure = code; }
 
 bool read_random(uint8_t* out, size_t size) {
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -35,79 +39,81 @@ bool read_random(uint8_t* out, size_t size) {
 }
 
 bool has_expected_signer(JNIEnv* env, jobject context) {
+    native_failure = 0;
     jclass context_cls = env->GetObjectClass(context);
+    if (clear_exception(env) || !context_cls) { fail(1); return false; }
     jmethodID get_pm = env->GetMethodID(context_cls, "getPackageManager",
             "()Landroid/content/pm/PackageManager;");
     jmethodID get_name = env->GetMethodID(context_cls, "getPackageName", "()Ljava/lang/String;");
-    if (!get_pm || !get_name || clear_exception(env)) return false;
+    if (clear_exception(env) || !get_pm || !get_name) { fail(2); return false; }
     jobject pm = env->CallObjectMethod(context, get_pm);
-    if (clear_exception(env) || !pm) return false;
+    if (clear_exception(env) || !pm) { fail(3); return false; }
     jstring name = static_cast<jstring>(env->CallObjectMethod(context, get_name));
-    if (clear_exception(env) || !name) return false;
+    if (clear_exception(env) || !name) { fail(4); return false; }
     jclass version_cls = env->FindClass("android/os/Build$VERSION");
-    if (clear_exception(env) || !version_cls) return false;
+    if (clear_exception(env) || !version_cls) { fail(5); return false; }
     jfieldID sdk_field = env->GetStaticFieldID(version_cls, "SDK_INT", "I");
-    if (clear_exception(env) || !sdk_field) return false;
+    if (clear_exception(env) || !sdk_field) { fail(6); return false; }
     jint sdk = env->GetStaticIntField(version_cls, sdk_field);
-    if (clear_exception(env)) return false;
+    if (clear_exception(env)) { fail(7); return false; }
     jclass pm_cls = env->GetObjectClass(pm);
-    if (clear_exception(env) || !pm_cls) return false;
+    if (clear_exception(env) || !pm_cls) { fail(8); return false; }
     jmethodID get_info = env->GetMethodID(pm_cls, "getPackageInfo",
             "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
-    if (clear_exception(env) || !get_info) return false;
+    if (clear_exception(env) || !get_info) { fail(9); return false; }
     jobject info = env->CallObjectMethod(pm, get_info, name,
             sdk >= 28 ? 0x08000000 : 0x00000040);
-    if (clear_exception(env) || !info) return false;
+    if (clear_exception(env) || !info) { fail(10); return false; }
     jclass info_cls = env->GetObjectClass(info);
     jobjectArray signatures = nullptr;
     if (sdk >= 28) {
         jfieldID field = env->GetFieldID(info_cls, "signingInfo",
                 "Landroid/content/pm/SigningInfo;");
-        if (clear_exception(env) || !field) return false;
+        if (clear_exception(env) || !field) { fail(11); return false; }
         jobject signing = env->GetObjectField(info, field);
-        if (clear_exception(env) || !signing) return false;
+        if (clear_exception(env) || !signing) { fail(12); return false; }
         jclass signing_cls = env->GetObjectClass(signing);
-        if (clear_exception(env) || !signing_cls) return false;
+        if (clear_exception(env) || !signing_cls) { fail(13); return false; }
         jmethodID multiple = env->GetMethodID(signing_cls, "hasMultipleSigners", "()Z");
-        if (clear_exception(env) || !multiple) return false;
+        if (clear_exception(env) || !multiple) { fail(14); return false; }
         jmethodID current = env->GetMethodID(signing_cls, "getApkContentsSigners",
                 "()[Landroid/content/pm/Signature;");
-        if (clear_exception(env) || !current) return false;
+        if (clear_exception(env) || !current) { fail(15); return false; }
         jboolean has_multiple = env->CallBooleanMethod(signing, multiple);
-        if (clear_exception(env) || has_multiple) return false;
+        if (clear_exception(env) || has_multiple) { fail(16); return false; }
         signatures = static_cast<jobjectArray>(env->CallObjectMethod(signing, current));
-        if (clear_exception(env)) return false;
+        if (clear_exception(env)) { fail(17); return false; }
     } else {
         jfieldID field = env->GetFieldID(info_cls, "signatures",
                 "[Landroid/content/pm/Signature;");
         if (clear_exception(env) || !field) return false;
         signatures = static_cast<jobjectArray>(env->GetObjectField(info, field));
-        if (clear_exception(env)) return false;
+        if (clear_exception(env)) { fail(31); return false; }
     }
-    if (!signatures || clear_exception(env)) return false;
-    if (env->GetArrayLength(signatures) != 1 || clear_exception(env)) return false;
+    if (clear_exception(env) || !signatures) { fail(18); return false; }
+    if (clear_exception(env) || env->GetArrayLength(signatures) != 1) { fail(19); return false; }
     jobject signature = env->GetObjectArrayElement(signatures, 0);
-    if (clear_exception(env) || !signature) return false;
+    if (clear_exception(env) || !signature) { fail(20); return false; }
     jclass sig_cls = env->FindClass("android/content/pm/Signature");
-    if (clear_exception(env) || !sig_cls) return false;
+    if (clear_exception(env) || !sig_cls) { fail(21); return false; }
     jmethodID to_bytes = env->GetMethodID(sig_cls, "toByteArray", "()[B");
-    if (clear_exception(env) || !to_bytes) return false;
+    if (clear_exception(env) || !to_bytes) { fail(22); return false; }
     auto bytes = static_cast<jbyteArray>(env->CallObjectMethod(signature, to_bytes));
-    if (clear_exception(env) || !bytes) return false;
+    if (clear_exception(env) || !bytes) { fail(23); return false; }
     jclass md_cls = env->FindClass("java/security/MessageDigest");
-    if (clear_exception(env) || !md_cls) return false;
+    if (clear_exception(env) || !md_cls) { fail(24); return false; }
     jmethodID get_instance = env->GetStaticMethodID(md_cls, "getInstance",
             "(Ljava/lang/String;)Ljava/security/MessageDigest;");
-    if (clear_exception(env) || !get_instance) return false;
+    if (clear_exception(env) || !get_instance) { fail(25); return false; }
     jstring algorithm = env->NewStringUTF("SHA-256");
-    if (clear_exception(env) || !algorithm) return false;
+    if (clear_exception(env) || !algorithm) { fail(26); return false; }
     jobject md = env->CallStaticObjectMethod(md_cls, get_instance, algorithm);
-    if (clear_exception(env) || !md) return false;
+    if (clear_exception(env) || !md) { fail(27); return false; }
     jmethodID digest = env->GetMethodID(md_cls, "digest", "([B)[B");
-    if (clear_exception(env) || !digest) return false;
+    if (clear_exception(env) || !digest) { fail(28); return false; }
     auto hash = static_cast<jbyteArray>(env->CallObjectMethod(md, digest, bytes));
-    if (clear_exception(env) || !hash) return false;
-    if (env->GetArrayLength(hash) != 32 || clear_exception(env)) return false;
+    if (clear_exception(env) || !hash) { fail(29); return false; }
+    if (clear_exception(env) || env->GetArrayLength(hash) != 32) { fail(30); return false; }
     jbyte raw[32];
     env->GetByteArrayRegion(hash, 0, 32, raw);
     if (clear_exception(env)) return false;
@@ -120,7 +126,9 @@ bool has_expected_signer(JNIEnv* env, jobject context) {
         actual[i * 2 + 1] = hex[v & 15];
     }
     actual[64] = 0;
-    return std::memcmp(actual, expected, 64) == 0;
+    bool matches = std::memcmp(actual, expected, 64) == 0;
+    if (!matches) fail(32);
+    return matches;
 }
 
 
