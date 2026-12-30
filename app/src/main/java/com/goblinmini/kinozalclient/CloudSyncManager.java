@@ -68,17 +68,15 @@ public final class CloudSyncManager {
     }
 
     public static JSONArray devices(Context context) throws Exception {
-        SharedPreferences p = prefs(context);
         String base = endpoint(context);
-        String token = SecureCredentialStore.get(context, "cloud_sync_token");
+        String token = storedDeviceToken(context);
         if (base.isEmpty() || token.isEmpty()) throw new IllegalStateException("Устройство не активировано");
         return request(base + "/v1/devices", "GET", token, null).optJSONArray("devices");
     }
 
     public static void removeDevice(Context context, String deviceId) throws Exception {
-        SharedPreferences p = prefs(context);
         String base = endpoint(context);
-        String token = p.getString("cloud_sync_token", "");
+        String token = storedDeviceToken(context);
         if (base.isEmpty() || token.isEmpty()) throw new IllegalStateException("Устройство не активировано");
         request(base + "/v1/devices/" + deviceId, "DELETE", token, null);
     }
@@ -95,9 +93,21 @@ public final class CloudSyncManager {
         CloudSyncScheduler.cancelScheduled(context);
     }
 
+    private static String storedDeviceToken(Context context) {
+        String token = SecureCredentialStore.get(context, "cloud_sync_token");
+        if (token != null && !token.isEmpty()) return token;
+        SharedPreferences p = prefs(context);
+        token = p.getString("cloud_sync_token", "");
+        if (token != null && !token.isEmpty()) {
+            SecureCredentialStore.put(context, "cloud_sync_token", token);
+            p.edit().remove("cloud_sync_token").apply();
+            return token;
+        }
+        return "";
+    }
+
     public static boolean isActivated(Context context) {
-        return !SecureCredentialStore.get(context, "cloud_sync_token").isEmpty()
-                || !prefs(context).getString("cloud_sync_token", "").isEmpty();
+        return !storedDeviceToken(context).isEmpty();
     }
 
     public static String status(Context context) {
@@ -135,7 +145,7 @@ public final class CloudSyncManager {
     public static void sync(Context context) throws Exception {
         SharedPreferences p = prefs(context);
         String base = endpoint(context);
-        String token = p.getString("cloud_sync_token", "");
+        String token = storedDeviceToken(context);
         if (base.isEmpty() || token.isEmpty()) throw new IllegalStateException("Синхронизация не активирована");
         JSONObject local = readLocalSnapshot(p);
         JSONArray outgoing = buildOutgoing(p, local);
