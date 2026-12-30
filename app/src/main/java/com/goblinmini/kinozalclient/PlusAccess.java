@@ -81,6 +81,10 @@ final class PlusAccess {
                 PlusDiagnostics.record(app, "server", "requesting_license");
                 JSONObject info = CloudSyncManager.licenseInfo(app);
                 String compactGrant = info.optString("grant", "");
+                PlusDiagnostics.recordRefresh(app, "http_ok_grant_" + (compactGrant.isEmpty() ? "missing" : "present")
+                        + "_status_" + info.optString("status", "missing")
+                        + "_plan_" + info.optString("plan", "missing")
+                        + "_claims_" + diagnosticGrantTimes(compactGrant));
                 if (compactGrant.isEmpty()) {
                     String status = info.optString("status", "missing");
                     String plan = info.optString("plan", "missing");
@@ -90,6 +94,8 @@ final class PlusAccess {
                 }
                 JSONObject verifiedGrant = PlusGrantVerifier.verify(app, compactGrant);
                 JSONArray verifiedFeatures = verifiedGrant.optJSONArray("verified_features");
+                PlusDiagnostics.recordRefresh(app, "verified_exp_" + verifiedGrant.optLong("exp", 0L)
+                        + "_features_" + (verifiedFeatures == null ? 0 : verifiedFeatures.length()));
                 long expiresAt = verifiedGrant.optLong("exp", 0L) * 1000L;
                 if (verifiedFeatures == null || verifiedFeatures.length() == 0
                         || expiresAt <= System.currentTimeMillis()) {
@@ -98,6 +104,7 @@ final class PlusAccess {
 
                 // Store the original signed token, not locally editable entitlement claims.
                 SecureCredentialStore.put(app, KEY_SIGNED_GRANT, compactGrant);
+                PlusDiagnostics.recordRefresh(app, "saved_exp_" + verifiedGrant.optLong("exp", 0L));
                 PlusDiagnostics.record(app, "complete", "grant_verified_and_saved");
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                         .remove(KEY_SIGNED_GRANT)
@@ -108,6 +115,8 @@ final class PlusAccess {
                         .apply();
             } catch (SecurityException invalidGrant) {
                 String reason = invalidGrant.getMessage();
+                PlusDiagnostics.recordRefresh(app, "verification_failed_" +
+                        (reason == null ? "unknown" : reason));
                 PlusDiagnostics.record(app, "grant", reason);
                 // A local native/runtime verification failure is diagnostic, not
                 // proof that the server-issued signed grant is invalid. Preserve
@@ -116,7 +125,10 @@ final class PlusAccess {
                     clearEntitlement(app);
                 }
             } catch (Exception error) {
-                PlusDiagnostics.record(app, "server", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+                String errorText = error.getMessage() == null
+                        ? error.getClass().getSimpleName() : error.getMessage();
+                PlusDiagnostics.recordRefresh(app, "request_failed_" + errorText);
+                PlusDiagnostics.record(app, "server", errorText);
                 // Preserve a previously verified, unexpired signed grant during
                 // temporary transport/server failures. Its signed exp remains authoritative.
                 String message = error.getMessage();
@@ -130,6 +142,20 @@ final class PlusAccess {
                 postCompletion(onComplete);
             }
         });
+    }
+
+    private static String diagnosticGrantTimes(String compactGrant) {
+        try {
+            String[] parts = compactGrant.split("\\\\.", -1);
+            if (parts.length != 3) return "malformed";
+            byte[] payload = android.util.Base64.decode(parts[1],
+                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING
+                            | android.util.Base64.NO_WRAP);
+            JSONObject claims = new JSONObject(new String(payload, java.nio.charset.StandardCharsets.UTF_8));
+            return "iat_" + claims.optLong("iat", 0L) + "_exp_" + claims.optLong("exp", 0L);
+        } catch (Exception ignored) {
+            return "unreadable";
+        }
     }
 
     private static void clearEntitlement(Context context) {
