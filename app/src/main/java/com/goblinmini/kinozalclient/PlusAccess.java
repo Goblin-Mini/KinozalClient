@@ -47,7 +47,13 @@ final class PlusAccess {
                 if (feature.equals(features.optString(i))) { PlusDiagnostics.record(context, "complete", "ok"); return true; }
             }
         } catch (Exception invalidOrUnavailableGrant) {
-            PlusDiagnostics.record(context, "verification", invalidOrUnavailableGrant.getMessage() == null ? invalidOrUnavailableGrant.getClass().getSimpleName() : invalidOrUnavailableGrant.getMessage());
+            String reason = invalidOrUnavailableGrant.getMessage();
+            // NativePlusGuard records the precise internal failure stage. Do not
+            // overwrite it here with the generic wrapper exception.
+            if (reason == null || !reason.contains("native_plus_runtime_check_failed")) {
+                PlusDiagnostics.record(context, "verification",
+                        reason == null ? invalidOrUnavailableGrant.getClass().getSimpleName() : reason);
+            }
             // Fail closed: an unreadable, altered, expired or incorrectly bound
             // grant must never enable a Plus feature.
         }
@@ -88,8 +94,14 @@ final class PlusAccess {
                         .remove("plus_entitlement_expires_at")
                         .apply();
             } catch (SecurityException invalidGrant) {
-                PlusDiagnostics.record(app, "grant", invalidGrant.getMessage());
-                clearEntitlement(app);
+                String reason = invalidGrant.getMessage();
+                PlusDiagnostics.record(app, "grant", reason);
+                // A local native/runtime verification failure is diagnostic, not
+                // proof that the server-issued signed grant is invalid. Preserve
+                // it so a transient native check issue cannot erase activation.
+                if (reason == null || !reason.contains("native_plus_runtime_check_failed")) {
+                    clearEntitlement(app);
+                }
             } catch (Exception error) {
                 PlusDiagnostics.record(app, "server", error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
                 // Preserve a previously verified, unexpired signed grant during
