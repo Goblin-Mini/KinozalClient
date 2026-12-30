@@ -4175,6 +4175,9 @@ public class MainActivity extends Activity {
                             }).show();
         });
         registerPlusFeatureControl(backupAction, "backup");
+        // Backup is a Plus feature; explicitly re-evaluate its visual state when
+        // the settings page is built, rather than inheriting a stale dimmed alpha.
+        backupAction.setAlpha(PlusAccess.hasFeature(this, "backup") ? 1.0f : 0.42f);
         addSettingsAction(right, "Обновления", () -> showUpdateSettings());
         addSettingsAction(right, "Диагностика", () -> showUnifiedDiagnostics());
 
@@ -11522,10 +11525,30 @@ public class MainActivity extends Activity {
                         if (activeDialog[0] != null) activeDialog[0].dismiss();
                         startSeedpipePreload(magnet, data, hash, fileIndex, labels.get(which));
                     });
-                    AlertDialog dialog = new AlertDialog.Builder(this)
+                    LinearLayout selection = new LinearLayout(MainActivity.this);
+                    selection.setOrientation(LinearLayout.VERTICAL);
+                    selection.setPadding(dp(10), dp(8), dp(10), dp(8));
+                    Button playAll = new Button(MainActivity.this);
+                    playAll.setText("▶ СМОТРЕТЬ ВСЁ");
+                    styleEpisodeActionButton(playAll);
+                    LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(-1, dp(48));
+                    allParams.bottomMargin = dp(8);
+                    selection.addView(playAll, allParams);
+                    selection.addView(episodeRows, new LinearLayout.LayoutParams(-1, dp(500)));
+                    AlertDialog dialog = new AlertDialog.Builder(MainActivity.this)
                             .setTitle("Выберите серию или файл · Seedpipe")
-                            .setView(episodeRows)
+                            .setView(selection)
                             .create();
+                    playAll.setOnClickListener(v -> {
+                        if (media.isEmpty()) return;
+                        int firstFile = media.get(0).optInt("index", -1);
+                        if (firstFile < 0) {
+                            showMessage("Seedpipe вернул некорректный индекс первого файла.");
+                            return;
+                        }
+                        dialog.dismiss();
+                        startSeedpipePreload(magnet, data, hash, firstFile, "Смотреть все серии");
+                    });
                     activeDialog[0] = dialog;
                     dialog.show();
                     if (dialog.getWindow() != null) {
@@ -11542,6 +11565,20 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    private void styleEpisodeActionButton(Button button) {
+        button.setAllCaps(false);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(fontSize(14));
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setMinHeight(dp(46));
+        button.setPadding(dp(14), dp(8), dp(14), dp(8));
+        button.setBackground(shape(PANEL, GOLD));
+        button.setFocusable(true);
+        button.setFocusableInTouchMode(false);
+        button.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(shape(focused ? 0xFF35464E : PANEL, focused ? Color.WHITE : GOLD)));
+    }
 
     /** TV-friendly episode list: subtle separators and alternating row surfaces. */
     private android.widget.ListView createEpisodeListView(List<String> labels,
@@ -11801,10 +11838,8 @@ public class MainActivity extends Activity {
                         dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(920)),
                                 Math.min(getResources().getDisplayMetrics().heightPixels - dp(120), dp(680)));
                     }
-                    playAll.setTextColor(Color.WHITE);
-                    continuePlay.setTextColor(Color.WHITE);
-                    playAll.setBackground(shape(PANEL, GOLD));
-                    continuePlay.setBackground(shape(PANEL, GOLD));
+                    styleEpisodeActionButton(playAll);
+                    styleEpisodeActionButton(continuePlay);
                     episodeRows.post(() -> { playAll.requestFocus(); episodeRows.setSelection(0); });
                 });
             } catch (Exception e) {
