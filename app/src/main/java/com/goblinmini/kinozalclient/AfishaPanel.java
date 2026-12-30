@@ -7,6 +7,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.ViewParent;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -81,6 +83,32 @@ final class AfishaPanel extends LinearLayout {
         selectedMonth = now.get(Calendar.MONTH) + 1;
         build();
         load(false);
+    }
+
+    /**
+     * TV remote shortcut: MENU opens the Afisha filters from anywhere in
+     * the long calendar. The parent browse ScrollView is moved to this panel
+     * and focus is returned to the month selector.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && (event.getKeyCode() == KeyEvent.KEYCODE_MENU
+                    || event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS)) {
+            ViewParent parent = getParent();
+            while (parent != null && !(parent instanceof ScrollView)) {
+                parent = parent.getParent();
+            }
+            if (parent instanceof ScrollView) {
+                ScrollView scroll = (ScrollView) parent;
+                scroll.smoothScrollTo(0, Math.max(0, getTop()));
+            }
+            if (monthSpinner != null) {
+                monthSpinner.post(() -> monthSpinner.requestFocus());
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     private int dp(float v) {
