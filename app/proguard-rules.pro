@@ -23,3 +23,6 @@
 
 # Keep source/line metadata in the mapping file for crash retracing.
 -keepattributes SourceFile,LineNumberTable
+
+# Preserve JNI entrypoints for the additional libmrv Plus guard.
+-keep class com.goblinmini.kinozalclient.NativePlusGuard { *; }
