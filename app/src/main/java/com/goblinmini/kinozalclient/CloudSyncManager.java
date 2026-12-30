@@ -53,18 +53,10 @@ public final class CloudSyncManager {
     }
 
     public static JSONObject licenseInfo(Context context) throws Exception {
-        SharedPreferences p = prefs(context);
         String base = endpoint(context);
-        String token = SecureCredentialStore.get(context, "cloud_sync_token");
-        boolean legacy = token.isEmpty();
-        if (legacy) token = p.getString("cloud_sync_token", "");
+        String token = storedDeviceToken(context);
         if (base.isEmpty() || token.isEmpty()) throw new IllegalStateException("Устройство не активировано");
-        JSONObject result = request(base + "/v1/license", "GET", token, null);
-        if (legacy) {
-            SecureCredentialStore.put(context, "cloud_sync_token", token);
-            p.edit().remove("cloud_sync_token").apply();
-        }
-        return result;
+        return request(base + "/v1/license", "GET", token, null);
     }
 
     public static JSONArray devices(Context context) throws Exception {
