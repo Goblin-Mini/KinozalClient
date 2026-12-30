@@ -79,43 +79,45 @@ final class AfishaExternalSources {
     static Result loadMonth(Context context, int year, int month, int kind, boolean forceRefresh) {
         Result result = new Result();
         final int sourceKind = kind < 0 || kind > 2 ? 0 : kind;
-        final String host = sourceKind == 2 ? KOGDASERII_HOST : KINONEWS_HOST;
-        final String path = sourceKind == 0 ? MOVIES_PATH
-                : sourceKind == 1 ? SERIES_PATH : EPISODES_PATH;
-        final String sourceName = sourceKind == 2 ? "Когда серии" : "KinoNews";
-        final String parsedKey = "parsed:v3:" + sourceKind + ":" + year + ":" + month;
+        final String host = "www.kinoafisha.info";
+        final String path;
+        if (sourceKind == 2) path = "/series/calendar/";
+        else if (sourceKind == 1) path = "/series/calendar/premiere/";
+        else {
+            int currentYear = Calendar.getInstance().get(Calendar.YEAR);
+            path = year < currentYear ? "/releases/archive/" + year + "/" :
+                    "/releases/world/" + year + "/";
+        }
+        final String sourceName = "Киноафиша";
+        final String parsedKey = "parsed:kinoafisha:v1:" + sourceKind + ":" + year + ":" + month;
 
         if (!forceRefresh) {
             Result cached = readParsedCache(context, parsedKey);
-            if (cached != null) {
-                cached.usedCache = true;
-                return cached;
-            }
+            if (cached != null) { cached.usedCache = true; return cached; }
         }
-
         try {
             String html = cachedText(context, host, path, forceRefresh,
                     () -> AfishaDnsResolver.get(host, path, "Accept",
                             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"));
-            List<Item> parsed = sourceKind == 2
-                    ? parseKogdaseriiEpisodes(html)
-                    : parseKinoNews(html, path, sourceKind == 1);
+            List<Item> parsed = sourceKind == 0 ? parseKinoafishaMovies(html, path)
+                    : parseKinoafishaSeries(html, path, sourceKind == 2);
             Map<String, Item> unique = new LinkedHashMap<>();
             for (Item item : parsed) {
                 if (!inMonth(item.date, year, month)) continue;
+                // The former source policy excluded Japanese and Chinese releases.
+                String country = item.country == null ? "" : item.country.toLowerCase(Locale.ROOT);
+                if (country.contains("япони") || country.contains("кита")) continue;
                 String key = item.date + "|" + (item.series ? "series|" : "movie|")
                         + normalize(item.title) + "|" + item.season + "|" + item.episode;
                 if (!unique.containsKey(key)) unique.put(key, item);
             }
             result.items.addAll(unique.values());
             result.items.sort((a, b) -> a.date.compareTo(b.date));
-            if (result.items.isEmpty() && parsed.isEmpty()) {
-                throw new java.io.IOException("структура календаря не распознана");
-            }
+            if (result.items.isEmpty() && parsed.isEmpty())
+                throw new java.io.IOException("структура Киноафиши не распознана");
             writeParsedCache(context, parsedKey, result);
         } catch (Exception e) {
             result.errors.add(sourceName + " " + path + ": " + shortError(e));
-            // If the request failed, use the last successfully parsed month if available.
             Result stale = readParsedCache(context, parsedKey);
             if (stale != null) {
                 stale.usedCache = true;
@@ -124,6 +126,84 @@ final class AfishaExternalSources {
             }
         }
         return result;
+    }
+
+    private static List<Item> parseKinoafishaSeries(String html, String path, boolean episodes) {
+        List<Item> out = new ArrayList<>();
+        Document doc = Jsoup.parse(html, "https://www.kinoafisha.info" + path);
+        for (Element card : doc.select(".seriesList_item")) {
+            Element titleNode = card.selectFirst(".seriesList_name");
+            Element dateNode = card.selectFirst(".seriesList_date");
+            if (titleNode == null || dateNode == null) continue;
+            String date = parseRussianDate(dateNode.text());
+            String title = clean(titleNode.text());
+            if (date.isEmpty() || title.isEmpty()) continue;
+            Item item = new Item();
+            item.title = title;
+            item.date = date;
+            item.series = true;
+            item.url = titleNode.absUrl("href");
+            item.source = "Киноафиша";
+            item.sourceUrl = "https://www.kinoafisha.info" + path;
+            item.uid = item.url + "|" + date;
+            Element img = card.selectFirst(".seriesList_poster img");
+            if (img != null) item.poster = bestImage(img);
+            Element ep = card.selectFirst(".seriesList_episodes");
+            if (ep != null) {
+                item.episodeInfo = clean(ep.text());
+                Matcher season = SEASON_NUMBER.matcher(item.episodeInfo);
+                if (season.find()) item.season = parseInt(season.group(1));
+                Matcher episode = EPISODE_NUMBER.matcher(item.episodeInfo);
+                if (episode.find()) item.episode = parseInt(episode.group(1));
+            }
+            Element badge = card.selectFirst(".seriesList_actions");
+            if (badge != null) item.description = clean(badge.text());
+            out.add(item);
+        }
+        return out;
+    }
+
+    private static List<Item> parseKinoafishaMovies(String html, String path) {
+        List<Item> out = new ArrayList<>();
+        Document doc = Jsoup.parse(html, "https://www.kinoafisha.info" + path);
+        for (Element card : doc.select(".movieItem")) {
+            Element titleNode = card.selectFirst(".movieItem_title");
+            if (titleNode == null) continue;
+            Element list = card.parent();
+            String date = "";
+            if (list != null) {
+                for (Element sibling = card.previousElementSibling(); sibling != null;
+                     sibling = sibling.previousElementSibling()) {
+                    if (sibling.hasClass("movieList_title")) {
+                        date = parseRussianDate(sibling.text());
+                        break;
+                    }
+                }
+            }
+            if (date.isEmpty()) continue;
+            Item item = new Item();
+            item.title = clean(titleNode.text());
+            item.date = date;
+            item.url = titleNode.absUrl("href");
+            item.series = false;
+            item.source = "Киноафиша";
+            item.sourceUrl = "https://www.kinoafisha.info" + path;
+            item.uid = item.url;
+            Element image = card.selectFirst(".movieItem_poster img");
+            if (image != null) item.poster = bestImage(image);
+            Element subtitle = card.selectFirst(".movieItem_subtitle");
+            Element genres = card.selectFirst(".movieItem_genres");
+            Element yearCountry = card.selectFirst(".movieItem_year");
+            if (subtitle != null) item.description = clean(subtitle.text());
+            if (genres != null) item.description = append(item.description, clean(genres.text()));
+            if (yearCountry != null) {
+                String value = clean(yearCountry.text());
+                item.description = append(item.description, value);
+                item.country = value.replaceFirst("^\\d{4},?\\s*", "");
+            }
+            if (!item.title.isEmpty()) out.add(item);
+        }
+        return out;
     }
 
     private static Result readParsedCache(Context context, String key) {
