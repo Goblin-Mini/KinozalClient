@@ -2654,34 +2654,32 @@ public class MainActivity extends Activity {
      * remaining feed concurrently from that same origin/session. The shared
      * WebView is navigated only once; no five-minute per-feed queue.
      */
+    /**
+     * Manual bulk refresh is delegated to independent WorkManager workers.
+     * It must never navigate the Activity WebView or hold the interactive
+     * catalogue lane: search, categories, cards and playback stay responsive.
+     */
     private void refreshAllFeedsInBrowser(String group) {
-        String[] paths = feedPaths(group);
-        String[] titles = feedTitles(group);
         if (bulkFeedRefreshInProgress) {
             status.setText("Обновление всех лент уже выполняется.");
             return;
         }
-        if (activityBrowserSession.getWebView() == null || browserFeedLoading || pendingBrowserCallback != null) {
-            status.setText("Сейчас занят браузер Kinozal. Повтори обновление чуть позже.");
-            return;
-        }
+        String[] paths = feedPaths(group);
         bulkFeedRefreshInProgress = true;
-        browserFeedLoading = true;
         showFeedRefreshQueued(group, "Все ленты", paths.length, true);
         TextView label = feedRefreshStatusViews.get(group);
         ProgressBar bar = feedRefreshProgressViews.get(group);
-        if (label != null) label.setText("Обновляем ленты: 0 из " + paths.length);
+        if (label != null) label.setText("Обновление в фоне: 0 из " + paths.length);
         if (bar != null) {
             bar.setIndeterminate(false);
             bar.setMax(paths.length);
             bar.setProgress(0);
         }
         appendFeedDiagnostic("BULK_REFRESH_START",
-                "group=" + group + ", feeds=" + paths.length + ", mode=standard-sequential-loader");
-        // Use the same proven loader as the initial screen load. It navigates
-        // through the authenticated WebView, persists each completed collection,
-        // and falls back safely instead of depending on cross-request JS fetch().
-        loadHomeSectionsInBrowser(paths, titles, 0, new ArrayList<>(), 0);
+                "group=" + group + ", feeds=" + paths.length
+                + ", mode=independent-workmanager-workers, activityWebView=untouched");
+        HomeFeedScheduler.refreshAll(getApplicationContext(), group);
+        status.setText("Обновление запущено в фоне. Каталог доступен.");
     }
 
     private void finishBulkFeedRefresh(String group, String[] paths, String[] titles,
