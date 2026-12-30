@@ -24,7 +24,9 @@ final class PlusAccess {
         if (context == null || feature == null || feature.isEmpty()) return false;
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            String compactGrant = prefs.getString(KEY_SIGNED_GRANT, "");
+            String compactGrant = SecureCredentialStore.get(context, KEY_SIGNED_GRANT);
+            boolean legacyGrant = compactGrant.isEmpty();
+            if (legacyGrant) compactGrant = prefs.getString(KEY_SIGNED_GRANT, "");
             if (compactGrant == null || compactGrant.isEmpty()) return false;
 
             // Never trust editable booleans or feature arrays from preferences.
@@ -34,6 +36,10 @@ final class PlusAccess {
             long expiresAt = verifiedGrant.optLong("exp", 0L);
             long now = System.currentTimeMillis() / 1000L;
             if (expiresAt <= now) return false;
+            if (legacyGrant) {
+                SecureCredentialStore.put(context, KEY_SIGNED_GRANT, compactGrant);
+                prefs.edit().remove(KEY_SIGNED_GRANT).apply();
+            }
 
             JSONArray features = verifiedGrant.optJSONArray("verified_features");
             if (features == null) return false;
@@ -68,8 +74,9 @@ final class PlusAccess {
                 }
 
                 // Store the original signed token, not locally editable entitlement claims.
+                SecureCredentialStore.put(app, KEY_SIGNED_GRANT, compactGrant);
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                        .putString(KEY_SIGNED_GRANT, compactGrant)
+                        .remove(KEY_SIGNED_GRANT)
                         .remove("plus_entitlement_active")
                         .remove("plus_entitlement_features")
                         .remove("plus_entitlement_checked_at")
@@ -94,6 +101,7 @@ final class PlusAccess {
     }
 
     private static void clearEntitlement(Context context) {
+        SecureCredentialStore.remove(context, KEY_SIGNED_GRANT);
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .remove(KEY_SIGNED_GRANT)
                 .putBoolean("plus_entitlement_active", false)
