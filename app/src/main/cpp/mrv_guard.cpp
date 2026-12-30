@@ -1,5 +1,7 @@
 #include <jni.h>
 #include <array>
+#include <algorithm>
+#include <mutex>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
