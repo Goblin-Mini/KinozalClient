@@ -41,6 +41,7 @@ final class DynamicPlusClassLoader {
             repairDexHeader(dex);
 
             File dir = new File(app.getCodeCacheDir(), "plus_runtime");
+            clearPreviousRuntimeFiles(dir);
             if (!dir.exists() && !dir.mkdirs()) return false;
             generated = new File(dir, "gate-" + suffix + ".dex");
             try (FileOutputStream out = new FileOutputStream(generated, false)) {
@@ -54,7 +55,9 @@ final class DynamicPlusClassLoader {
                     generated.getAbsolutePath(), optimized.getAbsolutePath(), null,
                     app.getClassLoader());
             Class<?> type = loader.loadClass("com.goblinmini.kinozalclient." + PREFIX + suffix);
-            Object instance = type.getDeclaredConstructor().newInstance();
+            java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            Object instance = constructor.newInstance();
             if (!(instance instanceof PlusRuntimeGate)) return false;
             return ((PlusRuntimeGate) instance).verify(app, compactGrant);
         } catch (Throwable ignored) {
@@ -64,6 +67,18 @@ final class DynamicPlusClassLoader {
                 // Keep the loaded DEX file until process exit on Android versions
                 // that lazily map it; code_cache is OS-managed and disposable.
             }
+        }
+    }
+
+    private static void clearPreviousRuntimeFiles(File dir) {
+        File[] old = dir.listFiles();
+        if (old == null) return;
+        for (File item : old) {
+            if (item.isDirectory()) {
+                File[] nested = item.listFiles();
+                if (nested != null) for (File child : nested) child.delete();
+            }
+            item.delete();
         }
     }
 
