@@ -96,18 +96,16 @@ final class PlusGrantVerifier {
             String feature = supplied.optString(i, "");
             if (supported.contains(feature) && granted.add(feature)) verifiedFeatures.put(feature);
         }
-        // Afisha was introduced after some lifetime Plus grants had already been issued.
-        // It is a Plus-wide feature, so grant it to every cryptographically verified,
-        // active Plus plan even when an older signed feature list does not contain it.
-        if (!granted.contains("afisha")) {
-            verifiedFeatures.put("afisha");
-            granted.add("afisha");
-        }
-        // Seedpipe is a Plus-wide entitlement introduced after some active
-        // lifetime grants were issued. Preserve access for existing Plus users.
-        if (!granted.contains("seedpipe_streaming")) {
-            verifiedFeatures.put("seedpipe_streaming");
-            granted.add("seedpipe_streaming");
+        // A valid signed plus_lifetime/owner grant represents the complete Plus
+        // subscription. Older grants may have been issued before newer Plus
+        // features (Afisha, Seedpipe, Android TV channels, etc.) were added to
+        // the feature array. Do not strand an already activated lifetime user
+        // behind a stale feature list: derive the complete entitlement set from
+        // the verified plan and the locally supported feature catalogue.
+        if ("plus_lifetime".equalsIgnoreCase(plan) || "owner".equalsIgnoreCase(plan)) {
+            for (String feature : supportedFeatures) {
+                if (granted.add(feature)) verifiedFeatures.put(feature);
+            }
         }
         if (verifiedFeatures.length() == 0) throw new SecurityException("empty_plus_features");
         claims.put("verified_features", verifiedFeatures);
