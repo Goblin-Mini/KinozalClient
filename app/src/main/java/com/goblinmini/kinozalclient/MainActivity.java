@@ -77,6 +77,19 @@ public class MainActivity extends Activity {
     };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // Catalogue HTTP is isolated from playback, images and legacy WebView work.
+    // Foreground and background lanes are separate so feed refresh cannot starve
+    // category navigation, search or torrent details.
+    private final ExecutorService catalogueForegroundIo = Executors.newFixedThreadPool(2, r -> {
+        Thread thread = new Thread(r, "KinozalCatalogueForeground");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final ExecutorService catalogueBackgroundIo = Executors.newFixedThreadPool(2, r -> {
+        Thread thread = new Thread(r, "KinozalCatalogueBackground");
+        thread.setDaemon(true);
+        return thread;
+    });
     // External integrations must never queue behind catalog/cache work. TorrServer
     // polling can take up to a minute; Jackett searches must remain responsive.
     private final ExecutorService externalServicesIo = Executors.newFixedThreadPool(4, r -> {
@@ -6909,6 +6922,83 @@ public class MainActivity extends Activity {
                 || lower.contains("attention required");
     }
 
+    /**
+     * Ordinary catalogue traffic must not navigate the shared WebView. The
+     * browser is reserved for login and interactive Cloudflare clearance.
+     */
+    private boolean isNativeCatalogueRequest(String path) {
+        if (path == null) return false;
+        String value = path.trim().toLowerCase(java.util.Locale.ROOT);
+        if (value.isEmpty() || value.startsWith("javascript:") || value.startsWith("about:")) return false;
+        String pathOnly = value;
+        try {
+            Uri uri = Uri.parse(value.startsWith("http") ? value : client.getMirror() + "/" + value.replaceFirst("^/+", ""));
+            pathOnly = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
+            String query = uri.getEncodedQuery();
+            if (query != null && (query.contains("__cf_chl") || query.contains("challenge-platform"))) return false;
+        } catch (Exception ignored) { return false; }
+        return !pathOnly.endsWith("/my.php")
+                && !pathOnly.endsWith("/login.php")
+                && !pathOnly.endsWith("/takelogin.php")
+                && !pathOnly.endsWith("/logout.php")
+                && !pathOnly.endsWith("/register.php");
+    }
+
+    /** Native HTTP request with bounded concurrency and Cloudflare-aware retry. */
+    private void fetchCatalogueOverHttp(String path, String postBody,
+            java.util.function.Consumer<String> callback, boolean userPriority) {
+        final long started = android.os.SystemClock.elapsedRealtime();
+        ExecutorService lane = userPriority ? catalogueForegroundIo : catalogueBackgroundIo;
+        executeSafely(lane, () -> {
+            String html = null;
+            String error = null;
+            try {
+                CloudflareChallengeController gate = client.getCloudflareChallengeController();
+                if (!gate.awaitIfActive(180000L)) {
+                    throw new java.io.IOException("Проверка Cloudflare не завершена за 3 минуты.");
+                }
+                try {
+                    html = postBody == null ? client.fetch(path) : client.fetchPost(path, postBody);
+                } catch (CloudflareChallengeException challenge) {
+                    // The listener opens the existing interactive challenge window.
+                    // Wait for its clearance, then retry this exact URL once.
+                    if (!gate.awaitClearance(180000L)) throw challenge;
+                    html = postBody == null ? client.fetch(path) : client.fetchPost(path, postBody);
+                }
+                if (html == null || html.trim().isEmpty()) {
+                    throw new java.io.IOException("Kinozal вернул пустую страницу.");
+                }
+            } catch (Exception e) {
+                error = safe(e.getMessage());
+                if (error == null || error.trim().isEmpty()) error = e.getClass().getSimpleName();
+                AuthDiagnostics.log(MainActivity.this, "NATIVE_CATALOGUE_REQUEST_FAILED",
+                        "path=" + path + ", priority=" + userPriority + ", error="
+                                + error.replaceAll("[\\r\\n]+", " "));
+            }
+            final String result = html;
+            final String failure = error;
+            browserHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (failure == null) {
+                    lastKinozalConnectionStatus = "установлено";
+                    updateSidebarConnectionInfo();
+                } else {
+                    lastBrowserError = failure;
+                }
+                RuntimeDiagnostics.event("NATIVE_CATALOGUE_REQUEST_END",
+                        "path=" + path + ", durationMs="
+                                + (android.os.SystemClock.elapsedRealtime() - started)
+                                + ", htmlChars=" + (result == null ? 0 : result.length())
+                                + ", error=" + (failure == null ? "none" : "failed"));
+                try {
+                    callback.accept(result);
+                } catch (RuntimeException e) {
+                    Log.e("KinozalHttp", "Native catalogue callback failed for " + path, e);
+                }
+            });
+        });
+    }
+
     private void fetchBrowserPage(String path, String postBody,
             java.util.function.Consumer<String> callback) {
         fetchBrowserPage(path, postBody, callback, false);
@@ -6918,6 +7008,12 @@ public class MainActivity extends Activity {
     // The active WebView request is never interrupted.
     private void fetchBrowserPage(String path, String postBody,
             java.util.function.Consumer<String> callback, boolean userPriority) {
+        if (isNativeCatalogueRequest(path)) {
+            RuntimeDiagnostics.event("NATIVE_CATALOGUE_REQUEST_START",
+                    "path=" + path + ", priority=" + userPriority);
+            fetchCatalogueOverHttp(path, postBody, callback, userPriority);
+            return;
+        }
         final long webRequestStartedAt = RuntimeDiagnostics.now();
         RuntimeDiagnostics.event("WEB_REQUEST_START", "path=" + path + ", queue=" + browserRequestQueue.size() + ", inFlight=" + browserRequestInFlight);
         // Cloudflare owns the single WebView/network lane until the protected
