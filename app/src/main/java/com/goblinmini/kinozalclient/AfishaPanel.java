@@ -401,10 +401,18 @@ final class AfishaPanel extends LinearLayout {
                     ScrollView scroller = (ScrollView) parent;
                     android.graphics.Rect rect = new android.graphics.Rect(
                             0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
-                    // Convert from the Afisha content's coordinates into the
-                    // outer browse ScrollView's coordinates before scrolling.
                     scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
-                    scroller.smoothScrollTo(0, Math.max(0, rect.top - dp(8)));
+                    // Land on the current day (or the first upcoming event day),
+                    // not at the beginning of the month. Use an immediate scroll
+                    // on first render so the menu transition cannot override it.
+                    scroller.scrollTo(0, Math.max(0, rect.top - dp(8)));
+                }
+                if (rowToReveal instanceof LinearLayout) {
+                    LinearLayout strip = (LinearLayout) ((LinearLayout) rowToReveal).getChildAt(1);
+                    if (strip != null && strip.getChildCount() > 0) {
+                        View firstCard = strip.getChildAt(0);
+                        if (firstCard != null) firstCard.requestFocus();
+                    }
                 }
             });
         }
