@@ -31,7 +31,10 @@ final class NativePlusGuard {
                 String digest = hex(MessageDigest.getInstance("SHA-256")
                         .digest(compactGrant.getBytes(StandardCharsets.UTF_8)));
                 byte[] handle = beginSession(app, digest);
-                if (handle == null || handle.length != 16) { PlusDiagnostics.record(app, "native", "begin_session_rejected"); return false; }
+                if (handle == null || handle.length != 16) {
+                    PlusDiagnostics.record(app, "native", "signer_check_failed_code_" + lastFailureCode());
+                    return false;
+                }
                 for (int i = 0; i < 3; i++) {
                     int route = nextRoute(handle);
                     if (route < 0 || route > 2) { PlusDiagnostics.record(app, "native", "invalid_route_" + i); return false; }
@@ -52,6 +55,7 @@ final class NativePlusGuard {
         for (byte b : bytes) out.append(String.format(java.util.Locale.US, "%02x", b & 255));
         return out.toString();
     }
+    private static native int lastFailureCode();
     private static native byte[] beginSession(Context context, String grantDigest);
     private static native int nextRoute(byte[] handle);
     private static native boolean verifyRoute(Context context, byte[] handle, int route);
