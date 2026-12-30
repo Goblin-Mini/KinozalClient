@@ -50,7 +50,7 @@ function base64Url(bytes) {
 }
 
 async function signPlusGrant(device, env) {
-  const pem = env.PLUS_SIGNING_PRIVATE_KEY || "";
+  const pem = env.PLUS_PRIVATE_KEY || env.PLUS_SIGNING_PRIVATE_KEY || "";
   if (!pem.includes("BEGIN PRIVATE KEY")) throw new Error("plus_signing_key_not_configured");
   const encoded = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
   const binary = atob(encoded);
@@ -240,7 +240,7 @@ async function getLicense(request, env) {
   await env.DB.prepare("UPDATE devices SET last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
     .bind(row.device_id).run();
 
-  if (!env.PLUS_SIGNING_PRIVATE_KEY) {
+  if (!env.PLUS_PRIVATE_KEY && !env.PLUS_SIGNING_PRIVATE_KEY) {
     return response(request, env, { error: "plus_signing_not_configured" }, 503);
   }
   const grant = await signPlusGrant(row, env);
