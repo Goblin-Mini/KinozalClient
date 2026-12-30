@@ -407,11 +407,13 @@ final class AfishaPanel extends LinearLayout {
                     // on first render so the menu transition cannot override it.
                     scroller.scrollTo(0, Math.max(0, rect.top - dp(8)));
                 }
-                if (rowToReveal instanceof LinearLayout) {
-                    LinearLayout strip = (LinearLayout) ((LinearLayout) rowToReveal).getChildAt(1);
-                    if (strip != null && strip.getChildCount() > 0) {
-                        View firstCard = strip.getChildAt(0);
-                        if (firstCard != null) firstCard.requestFocus();
+                if (rowToReveal.getChildCount() > 1
+                        && rowToReveal.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
+                    android.widget.HorizontalScrollView cardsScroll =
+                            (android.widget.HorizontalScrollView) rowToReveal.getChildAt(1);
+                    if (cardsScroll.getChildAt(0) instanceof LinearLayout) {
+                        LinearLayout strip = (LinearLayout) cardsScroll.getChildAt(0);
+                        if (strip.getChildCount() > 0) strip.getChildAt(0).requestFocus();
                     }
                 }
             });
