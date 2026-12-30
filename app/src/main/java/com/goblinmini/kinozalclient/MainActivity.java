@@ -6982,6 +6982,14 @@ public class MainActivity extends Activity {
                 if (failure == null) {
                     lastKinozalConnectionStatus = "установлено";
                     updateSidebarConnectionInfo();
+                    // Catalogue pages now use native HTTP and bypass the old
+                    // WebView page-finished auth-state detection. Keep the
+                    // sidebar status in sync using only explicit session markers.
+                    if (containsAuthenticatedLogoutLink(result)) {
+                        updateSidebarLoginStatus(true);
+                    } else if (containsLoginPasswordInput(result)) {
+                        updateSidebarLoginStatus(false);
+                    }
                 } else {
                     lastBrowserError = failure;
                 }
