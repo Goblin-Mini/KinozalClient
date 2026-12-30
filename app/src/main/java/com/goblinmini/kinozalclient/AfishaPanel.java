@@ -474,6 +474,7 @@ final class AfishaPanel extends LinearLayout {
         return m[Math.max(0, Math.min(11, month))];
     }
 
+    // Keep focus navigation inside the calendar's day lanes.
     private boolean focusAdjacentDayCard(View currentCard, int direction) {
         ViewParent parent = currentCard.getParent();
         while (parent != null && !(parent instanceof LinearLayout)) parent = parent.getParent();
