@@ -57,10 +57,13 @@ final class DynamicPlusClassLoader {
             java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor();
             constructor.setAccessible(true);
             Object instance = constructor.newInstance();
-            if (!(instance instanceof PlusRuntimeGate)) return false;
-            boolean verified = ((PlusRuntimeGate) instance).verify(app, compactGrant);
-            if (!verified) PlusDiagnostics.record(app, "native_route", "native_session_rejected");
-            return verified;
+            if (!(instance instanceof PlusRuntimeGate)) {
+                PlusDiagnostics.record(app, "dynamic_dex", "runtime_interface_mismatch");
+                return false;
+            }
+            // The runtime gate records the precise native failure stage itself.
+            // Do not overwrite it with a generic wrapper error here.
+            return ((PlusRuntimeGate) instance).verify(app, compactGrant);
         } catch (Throwable failure) {
             PlusDiagnostics.record(context, "dynamic_dex", failure.getClass().getSimpleName());
             return false;
