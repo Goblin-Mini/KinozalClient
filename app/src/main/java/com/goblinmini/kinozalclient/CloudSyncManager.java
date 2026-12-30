@@ -86,6 +86,7 @@ public final class CloudSyncManager {
     /** Revokes this installation and immediately drops its local cloud/Plus credentials. */
     public static void deactivateCurrentDevice(Context context, String deviceId) throws Exception {
         removeDevice(context, deviceId);
+        SecureCredentialStore.remove(context, "cloud_sync_token");
         prefs(context).edit()
                 .remove("cloud_sync_token")
                 .putString("cloud_sync_status", "Устройство не активировано")
