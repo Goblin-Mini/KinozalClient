@@ -158,7 +158,13 @@ public class MainActivity extends Activity {
     private String activeFeedScreen = "home";
     private float swipeRefreshDownX = 0f;
     private float swipeRefreshDownY = 0f;
+    private float swipeRefreshPull = 0f;
     private boolean swipeRefreshTracking = false;
+    private FrameLayout swipeRefreshOverlay;
+    private LinearLayout swipeRefreshIndicator;
+    private ProgressBar swipeRefreshSpinner;
+    private TextView swipeRefreshLabel;
+    private boolean swipeRefreshInProgress = false;
     private boolean homeLoadedOnce = false;
     private List<HomeSection> homeDiskCacheSnapshot = new ArrayList<>();
     private boolean collectionsLoadedOnce = false;
@@ -438,33 +444,114 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
-        if (event != null) {
+        if (event != null && activeFeedScrollView != null && !swipeRefreshInProgress) {
             int action = event.getActionMasked();
             if (action == android.view.MotionEvent.ACTION_DOWN) {
-                swipeRefreshTracking = activeFeedScrollView != null
-                        && activeFeedScrollView.getScrollY() <= dp(2)
+                swipeRefreshTracking = activeFeedScrollView.getScrollY() <= dp(2)
                         && event.getY() <= dp(180);
                 swipeRefreshDownX = event.getX();
                 swipeRefreshDownY = event.getY();
+                swipeRefreshPull = 0f;
+            } else if (action == android.view.MotionEvent.ACTION_MOVE && swipeRefreshTracking) {
+                float dx = Math.abs(event.getX() - swipeRefreshDownX);
+                float dy = event.getY() - swipeRefreshDownY;
+                if (dy > 0 && dy > dx * 1.15f
+                        && activeFeedScrollView.getScrollY() <= dp(2)) {
+                    swipeRefreshPull = Math.min(1f, dy / dp(112));
+                    updateSwipeRefreshIndicator(swipeRefreshPull, false);
+                } else if (dy < -dp(6) || dx > Math.abs(dy)) {
+                    swipeRefreshTracking = false;
+                    hideSwipeRefreshIndicator();
+                }
             } else if (action == android.view.MotionEvent.ACTION_UP && swipeRefreshTracking) {
-                float dx = event.getX() - swipeRefreshDownX;
+                float dx = Math.abs(event.getX() - swipeRefreshDownX);
                 float dy = event.getY() - swipeRefreshDownY;
                 swipeRefreshTracking = false;
-                if (dy >= dp(90) && dy > Math.abs(dx) * 1.35f
-                        && activeFeedScrollView != null
-                        && activeFeedScrollView.getScrollY() <= dp(2)) {
+                boolean atTop = activeFeedScrollView.getScrollY() <= dp(2);
+                if (atTop && dy >= dp(90) && dy > dx * 1.25f) {
+                    updateSwipeRefreshIndicator(1f, true);
                     refreshActiveScreenFromSwipe();
                     return true;
                 }
+                hideSwipeRefreshIndicator();
             } else if (action == android.view.MotionEvent.ACTION_CANCEL) {
                 swipeRefreshTracking = false;
+                hideSwipeRefreshIndicator();
             }
         }
         return super.dispatchTouchEvent(event);
     }
 
+    private void ensureSwipeRefreshIndicator() {
+        if (swipeRefreshOverlay != null) return;
+        View decor = getWindow().getDecorView();
+        if (!(decor instanceof FrameLayout)) return;
+        swipeRefreshOverlay = (FrameLayout) decor;
+        swipeRefreshIndicator = new LinearLayout(this);
+        swipeRefreshIndicator.setOrientation(LinearLayout.HORIZONTAL);
+        swipeRefreshIndicator.setGravity(Gravity.CENTER);
+        swipeRefreshIndicator.setPadding(dp(18), dp(9), dp(18), dp(9));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(32, 39, 45));
+        bg.setCornerRadius(dp(24));
+        bg.setStroke(dp(1), GOLD);
+        swipeRefreshIndicator.setBackground(bg);
+        swipeRefreshSpinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        swipeRefreshSpinner.setIndeterminate(true);
+        swipeRefreshSpinner.setVisibility(View.GONE);
+        swipeRefreshIndicator.addView(swipeRefreshSpinner,
+                new LinearLayout.LayoutParams(dp(20), dp(20)));
+        swipeRefreshLabel = text("Потяните, чтобы обновить", 13, Color.WHITE, true);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-2, -2);
+        labelParams.leftMargin = dp(9);
+        swipeRefreshIndicator.addView(swipeRefreshLabel, labelParams);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = dp(10);
+        swipeRefreshOverlay.addView(swipeRefreshIndicator, lp);
+        swipeRefreshIndicator.setAlpha(0f);
+        swipeRefreshIndicator.setTranslationY(-dp(62));
+        swipeRefreshIndicator.setElevation(dp(30));
+        swipeRefreshIndicator.setClickable(false);
+        swipeRefreshIndicator.setFocusable(false);
+    }
+
+    private void updateSwipeRefreshIndicator(float progress, boolean loading) {
+        ensureSwipeRefreshIndicator();
+        if (swipeRefreshIndicator == null) return;
+        float value = Math.max(0f, Math.min(1f, progress));
+        swipeRefreshSpinner.setVisibility(loading ? View.VISIBLE : View.GONE);
+        swipeRefreshLabel.setText(loading ? "Обновление…" : value >= 1f
+                ? "Отпустите для обновления" : "Потяните, чтобы обновить");
+        swipeRefreshIndicator.setAlpha(Math.min(1f, .25f + value * .75f));
+        swipeRefreshIndicator.setTranslationY(-dp(62) + dp(72) * value);
+        swipeRefreshIndicator.setVisibility(View.VISIBLE);
+        if (loading) swipeRefreshInProgress = true;
+    }
+
+    private void hideSwipeRefreshIndicator() {
+        if (swipeRefreshIndicator == null || swipeRefreshInProgress) return;
+        swipeRefreshIndicator.animate().alpha(0f).translationY(-dp(62)).setDuration(160L)
+                .withEndAction(() -> {
+                    if (swipeRefreshIndicator != null && !swipeRefreshInProgress)
+                        swipeRefreshIndicator.setVisibility(View.GONE);
+                }).start();
+    }
+
+    private void finishSwipeRefreshIndicator(String message) {
+        if (swipeRefreshLabel != null && message != null) swipeRefreshLabel.setText(message);
+        if (swipeRefreshSpinner != null) swipeRefreshSpinner.setVisibility(View.GONE);
+        swipeRefreshInProgress = false;
+        if (swipeRefreshIndicator != null) {
+            swipeRefreshIndicator.animate().alpha(0f).translationY(-dp(62)).setDuration(260L)
+                    .withEndAction(() -> {
+                        if (swipeRefreshIndicator != null) swipeRefreshIndicator.setVisibility(View.GONE);
+                    }).start();
+        }
+    }
+
     private void refreshActiveScreenFromSwipe() {
-        if (isFinishing()) return;
+        if (isFinishing() || swipeRefreshInProgress) return;
+        updateSwipeRefreshIndicator(1f, true);
         switch (activeFeedScreen == null ? "" : activeFeedScreen) {
             case "home":
                 refreshAllFeedsInBrowser("home");
@@ -474,14 +561,18 @@ public class MainActivity extends Activity {
                 break;
             case "afisha":
                 if (activeAfishaPanel != null) activeAfishaPanel.refreshNow();
+                else finishSwipeRefreshIndicator("Экран недоступен");
                 break;
             case "browse":
                 if (currentPath != null && !currentPath.isEmpty()
                         && !"collections".equals(currentPath)) load(currentPath, currentTitle);
+                else finishSwipeRefreshIndicator("Нет данных для обновления");
                 break;
             default:
+                finishSwipeRefreshIndicator("Нет данных для обновления");
                 break;
         }
+        browserHandler.postDelayed(() -> finishSwipeRefreshIndicator("Обновлено"), 900L);
     }
 
     @Override protected void onNewIntent(android.content.Intent intent) {
