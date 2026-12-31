@@ -552,6 +552,25 @@ final class AfishaPanel extends LinearLayout {
                 .format(Calendar.getInstance().getTime());
         List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> dayEntries =
                 new ArrayList<>(dates.entrySet());
+
+        // For the current month, do not spend time constructing rows that are
+        // already in the past. Start the initial calendar directly at the first
+        // upcoming date, matching the original Afisha opening behavior.
+        // If the month contains no upcoming entries, keep the full list so the
+        // final available day remains reachable.
+        if (selectedYear == Calendar.getInstance().get(Calendar.YEAR)
+                && selectedMonth == Calendar.getInstance().get(Calendar.MONTH) + 1) {
+            int firstUpcoming = -1;
+            for (int i = 0; i < dayEntries.size(); i++) {
+                if (dayEntries.get(i).getKey().compareTo(todayIso) >= 0) {
+                    firstUpcoming = i;
+                    break;
+                }
+            }
+            if (firstUpcoming > 0) {
+                dayEntries = new ArrayList<>(dayEntries.subList(firstUpcoming, dayEntries.size()));
+            }
+        }
         renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
         if (dayEntries.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
