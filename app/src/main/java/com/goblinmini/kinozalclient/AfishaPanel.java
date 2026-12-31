@@ -105,10 +105,6 @@ final class AfishaPanel extends LinearLayout {
         selectedYear = now.get(Calendar.YEAR);
         selectedMonth = now.get(Calendar.MONTH) + 1;
         build();
-        // Put the current date on screen immediately. The cached/network snapshot
-        // may take time to load, but navigation must never wait for it.
-        showInitialTodayAnchor();
-        pendingJumpToToday = true;
         load(false);
     }
 
@@ -399,35 +395,6 @@ final class AfishaPanel extends LinearLayout {
         }
     }
 
-    private void showInitialTodayAnchor() {
-        if (content == null) return;
-        content.removeAllViews();
-        Calendar now = Calendar.getInstance();
-        String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(now.getTime());
-        TextView title = text(monthName(selectedMonth) + " " + selectedYear, 18, Color.WHITE, true);
-        title.setPadding(dp(2), dp(5), 0, dp(9));
-        content.addView(title);
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(HORIZONTAL);
-        row.setGravity(Gravity.TOP);
-        row.setPadding(0, dp(8), 0, dp(12));
-        row.setTag(todayIso);
-        content.addView(row, new LayoutParams(-1, -2));
-        LinearLayout date = new LinearLayout(activity);
-        date.setOrientation(VERTICAL);
-        date.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        row.addView(date, new LayoutParams(dp(68), -2));
-        date.addView(text("СЕГОДНЯ", 10, accent, true));
-        TextView day = text(String.valueOf(now.get(Calendar.DAY_OF_MONTH)), 30, accent, true);
-        day.setPadding(0, dp(2), 0, 0);
-        date.addView(day);
-        date.addView(text(monthShort(now.get(Calendar.MONTH)), 10, accent, true));
-        TextView loading = text("Загружаем расписание…", 13, MUTED, false);
-        loading.setPadding(dp(12), dp(12), 0, 0);
-        row.addView(loading, new LayoutParams(-1, -2));
-        content.addView(new View(activity), new LayoutParams(-1, dp(2)));
-    }
-
     private void applyDate() {
         selectedMonth = monthSpinner.getSelectedItemPosition() + 1;
         selectedYear = Integer.parseInt(yearSpinner.getSelectedItem().toString());
@@ -527,23 +494,36 @@ final class AfishaPanel extends LinearLayout {
         else if (forceRefresh) status.setText("Обновление расписания…");
         try {
             worker.execute(() -> {
-                AfishaExternalSources.Result result =
-                        AfishaExternalSources.loadMonth(activity, year, month, kind, forceRefresh);
-                List<AfishaExternalSources.Item> loaded = new ArrayList<>(result.items);
-                loaded.sort(Comparator.comparing(i -> i.date == null ? "9999" : i.date));
+                AfishaExternalSources.Result result = null;
+                List<AfishaExternalSources.Item> loaded = new ArrayList<>();
+                String failure = null;
+                try {
+                    result = AfishaExternalSources.loadMonth(activity, year, month, kind, forceRefresh);
+                    loaded.addAll(result.items);
+                    loaded.sort(Comparator.comparing(i -> i.date == null ? "9999" : i.date));
+                } catch (Exception e) {
+                    failure = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                }
+                final AfishaExternalSources.Result completed = result;
+                final String error = failure;
                 activity.runOnUiThread(() -> {
-                    if (request != generation || activity.isFinishing() || activity.isDestroyed()) return;
+                    if (request != generation || activity.isFinishing() || activity.isDestroyed()) {
+                        if (callback != null) callback.onComplete(false, "Запрос отменён");
+                        return;
+                    }
+                    if (completed == null) {
+                        status.setText("Ошибка загрузки: " + (error == null ? "неизвестная ошибка" : error));
+                        if (callback != null) callback.onComplete(false, status.getText().toString());
+                        return;
+                    }
                     items.clear();
                     items.addAll(loaded);
                     status.setText("Загружено: " + items.size()
-                            + (result.usedCache ? " • из кэша" : "")
-                            + (result.errors.isEmpty() ? "" : " • ошибок источников: " + result.errors.size()));
-                    boolean success = !loaded.isEmpty();
-                    if (callback != null) callback.onComplete(success, status.getText().toString());
-                    // If there are no events exactly today, reveal the first upcoming
-                    // date; if the month is already over, reveal its last available day.
+                            + (completed.usedCache ? " • из кэша" : "")
+                            + (completed.errors.isEmpty() ? "" : " • ошибок источников: " + completed.errors.size()));
                     pendingJumpToToday = jumpToday;
                     render();
+                    if (callback != null) callback.onComplete(!loaded.isEmpty(), status.getText().toString());
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
@@ -570,20 +550,6 @@ final class AfishaPanel extends LinearLayout {
                 .format(Calendar.getInstance().getTime());
         List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> dayEntries =
                 new ArrayList<>(dates.entrySet());
-        // Start the calendar at today's first available date. Do not build the
-        // past timeline and then scroll across it: the first rendered day is the
-        // initial viewport anchor. Remaining dates are appended in small batches.
-        if (pendingJumpToToday && !dayEntries.isEmpty()) {
-            int firstVisibleDay = findFirstUpcomingDay(dayEntries, todayIso);
-            if (firstVisibleDay >= dayEntries.size()) firstVisibleDay = dayEntries.size() - 1;
-            if (firstVisibleDay > 0) {
-                List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> ordered =
-                        new ArrayList<>(dayEntries.size());
-                ordered.addAll(dayEntries.subList(firstVisibleDay, dayEntries.size()));
-                ordered.addAll(dayEntries.subList(0, firstVisibleDay));
-                dayEntries = ordered;
-            }
-        }
         renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
         if (dayEntries.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
@@ -594,17 +560,6 @@ final class AfishaPanel extends LinearLayout {
 
     // Build only a few day rows per frame. A month can contain hundreds of
     // poster cards; constructing them all in one UI task freezes low-memory TV boxes.
-    private int findFirstUpcomingDay(List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> entries,
-                                     String todayIso) {
-        int low = 0, high = entries.size();
-        while (low < high) {
-            int mid = (low + high) >>> 1;
-            if (entries.get(mid).getKey().compareTo(todayIso) < 0) low = mid + 1;
-            else high = mid;
-        }
-        return low;
-    }
-
     private void renderDayBatch(
             List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> entries,
             int startIndex, LinearLayout targetDayRow, String todayIso, int renderRequest) {
@@ -615,9 +570,8 @@ final class AfishaPanel extends LinearLayout {
             java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry = entries.get(i);
             LinearLayout row = addDay(entry.getKey(), entry.getValue());
             if (target == null && row != null && entry.getKey().compareTo(todayIso) >= 0) {
-                // Jump as soon as the target day exists. Remaining day rows are
-                // appended in later frames and must not delay the initial navigation.
                 target = row;
+                revealDayRow(target);
                 pendingJumpToToday = false;
             }
         }
@@ -633,9 +587,13 @@ final class AfishaPanel extends LinearLayout {
             if (last instanceof LinearLayout) target = (LinearLayout) last;
         }
         calendarRendering = false;
-        // If Today was requested while rows were still being built, complete
-        // the navigation now instead of scrolling to an arbitrary partial row.
-        if (pendingJumpToToday && target != null) pendingJumpToToday = false;
+        if (pendingJumpToToday && target != null) {
+            pendingJumpToToday = false;
+            revealDayRow(target);
+        } else if (target == null && !entries.isEmpty()) {
+            View last = content.getChildAt(content.getChildCount() - 2);
+            if (last instanceof LinearLayout) revealDayRow((LinearLayout) last);
+        }
     }
 
     private String monthName(int month) {
