@@ -57,6 +57,10 @@ final class AfishaDnsResolver {
         throw new java.io.IOException("Quad9 не вернул адрес для " + host);
     }
 
+    static List<InetAddress> resolveForDiagnostics(String host, int provider) throws Exception {
+        return resolve(host, false, provider);
+    }
+
     private static List<InetAddress> resolve(String host, boolean forceQuad9, int dnsIndex) throws Exception {
         // Explicit provider selection must not silently defer to Android Private DNS:
         // the device resolver may be the source of the failure we are trying to bypass.
