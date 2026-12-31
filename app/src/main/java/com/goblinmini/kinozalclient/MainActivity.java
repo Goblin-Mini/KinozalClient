@@ -156,6 +156,9 @@ public class MainActivity extends Activity {
     private ViewGroup feedScreenParent;
     private ScrollView activeFeedScrollView;
     private String activeFeedScreen = "home";
+    private float swipeRefreshDownX = 0f;
+    private float swipeRefreshDownY = 0f;
+    private boolean swipeRefreshTracking = false;
     private boolean homeLoadedOnce = false;
     private List<HomeSection> homeDiskCacheSnapshot = new ArrayList<>();
     private boolean collectionsLoadedOnce = false;
@@ -432,6 +435,53 @@ public class MainActivity extends Activity {
     private Proxy blockedProxy() {
         // Fail closed if an enabled proxy cannot start; never silently fall back to direct traffic.
         return new Proxy(Proxy.Type.HTTP, new java.net.InetSocketAddress("127.0.0.1", 1));
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (event != null) {
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                swipeRefreshTracking = activeFeedScrollView != null
+                        && activeFeedScrollView.getScrollY() <= dp(2)
+                        && event.getY() <= dp(180);
+                swipeRefreshDownX = event.getX();
+                swipeRefreshDownY = event.getY();
+            } else if (action == android.view.MotionEvent.ACTION_UP && swipeRefreshTracking) {
+                float dx = event.getX() - swipeRefreshDownX;
+                float dy = event.getY() - swipeRefreshDownY;
+                swipeRefreshTracking = false;
+                if (dy >= dp(90) && dy > Math.abs(dx) * 1.35f
+                        && activeFeedScrollView != null
+                        && activeFeedScrollView.getScrollY() <= dp(2)) {
+                    refreshActiveScreenFromSwipe();
+                    return true;
+                }
+            } else if (action == android.view.MotionEvent.ACTION_CANCEL) {
+                swipeRefreshTracking = false;
+            }
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void refreshActiveScreenFromSwipe() {
+        if (isFinishing()) return;
+        switch (activeFeedScreen == null ? "" : activeFeedScreen) {
+            case "home":
+                refreshAllFeedsInBrowser("home");
+                break;
+            case "collections":
+                refreshAllFeedsInBrowser("collections");
+                break;
+            case "afisha":
+                if (activeAfishaPanel != null) activeAfishaPanel.refreshNow();
+                break;
+            case "browse":
+                if (currentPath != null && !currentPath.isEmpty()
+                        && !"collections".equals(currentPath)) load(currentPath, currentTitle);
+                break;
+            default:
+                break;
+        }
     }
 
     @Override protected void onNewIntent(android.content.Intent intent) {
