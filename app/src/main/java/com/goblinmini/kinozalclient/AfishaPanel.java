@@ -66,6 +66,14 @@ final class AfishaPanel extends LinearLayout {
     private int generation;
     private TextView[] filterButtons = new TextView[3];
     private final Handler remoteHandler = new Handler(Looper.getMainLooper());
+    private final Handler calendarClockHandler = new Handler(Looper.getMainLooper());
+    private final Runnable calendarClockCheck = new Runnable() {
+        @Override public void run() {
+            if (!isAttachedToWindow()) return;
+            syncCalendarMonth();
+            calendarClockHandler.postDelayed(this, 60_000L);
+        }
+    };
     private Runnable pendingLongPress;
     private int pressedDirection = -1;
     private boolean longPressHandled;
@@ -98,15 +106,43 @@ final class AfishaPanel extends LinearLayout {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         post(this::installRemoteHint);
+        // Also catch a date/month change that happened while this screen was detached.
+        syncCalendarMonth();
+        calendarClockHandler.removeCallbacks(calendarClockCheck);
+        calendarClockHandler.postDelayed(calendarClockCheck, 60_000L);
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        calendarClockHandler.removeCallbacks(calendarClockCheck);
         if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
         if (decorOverlay != null && remoteHint != null) decorOverlay.removeView(remoteHint);
         remoteHint = null;
         decorOverlay = null;
         super.onDetachedFromWindow();
+    }
+
+    private void syncCalendarMonth() {
+        Calendar now = Calendar.getInstance();
+        int actualYear = now.get(Calendar.YEAR);
+        int actualMonth = now.get(Calendar.MONTH) + 1;
+        if (selectedYear == actualYear && selectedMonth == actualMonth) return;
+
+        selectedYear = actualYear;
+        selectedMonth = actualMonth;
+        if (monthSpinner != null) monthSpinner.setSelection(actualMonth - 1);
+        if (yearSpinner != null) {
+            ArrayList<String> years = new ArrayList<>();
+            for (int year = actualYear - 4; year <= actualYear + 5; year++) {
+                years.add(String.valueOf(year));
+            }
+            yearSpinner.setAdapter(new ArrayAdapter<>(activity,
+                    android.R.layout.simple_spinner_dropdown_item, years));
+            yearSpinner.setSelection(years.indexOf(String.valueOf(actualYear)));
+        }
+        // New month has its own year/month cache key. Load it in the background;
+        // the existing calendar remains visible until the new snapshot is ready.
+        load(false);
     }
 
     /**
