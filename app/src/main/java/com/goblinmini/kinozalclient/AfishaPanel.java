@@ -559,6 +559,7 @@ final class AfishaPanel extends LinearLayout {
                 // appended in later frames and must not delay the initial navigation.
                 target = row;
                 revealDayRow(target);
+                pendingJumpToToday = false;
             }
         }
         if (endIndex < entries.size()) {
