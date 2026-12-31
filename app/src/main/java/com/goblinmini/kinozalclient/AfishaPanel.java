@@ -454,7 +454,9 @@ final class AfishaPanel extends LinearLayout {
                 android.graphics.Rect rect = new android.graphics.Rect(
                         0, 0, destination.getWidth(), destination.getHeight());
                 scroller.offsetDescendantRectToMyCoords(destination, rect);
-                scroller.smoothScrollTo(0, Math.max(0, rect.top - dp(8)));
+                // This is navigation within an already-rendered month. Move the
+                // viewport directly; do not animate or rebuild the calendar.
+                scroller.scrollTo(0, Math.max(0, rect.top - dp(8)));
             }
             if (destination.getChildCount() > 1
                     && destination.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
