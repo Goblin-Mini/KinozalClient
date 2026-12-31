@@ -27,6 +27,12 @@ final class AfishaDnsResolver {
     private static final AtomicInteger IDS = new AtomicInteger(0x4a31);
     private AfishaDnsResolver() { }
 
+    static String get(String host, String pathAndQuery, String headerName, String headerValue,
+                       int provider) throws Exception {
+        return new String(requestRaw("GET", host, pathAndQuery, null, headerName, headerValue,
+                provider == 0, provider == 0 ? 4 : provider), StandardCharsets.UTF_8);
+    }
+
     static String get(String host, String pathAndQuery, String headerName, String headerValue) throws Exception {
         return new String(requestRaw("GET", host, pathAndQuery, null, headerName, headerValue, true, 4), StandardCharsets.UTF_8);
     }
