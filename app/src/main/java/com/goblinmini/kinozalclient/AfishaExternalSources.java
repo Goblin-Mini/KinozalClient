@@ -218,7 +218,8 @@ final class AfishaExternalSources {
             SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             String json = prefs.getString(key, null);
             if (json == null || json.isEmpty()) return null;
-            if (!cachePeriod().equals(prefs.getString(key + ":period", ""))) return null;
+            // Parsed snapshots are keyed by source/year/month and remain reusable
+            // across New Year. Refresh is explicit via the Update button.
             JSONArray array = new JSONArray(json);
             Result result = new Result();
             for (int i = 0; i < array.length(); i++) {
@@ -282,8 +283,7 @@ final class AfishaExternalSources {
         String key = "html:" + host + ":" + path;
         String cached = prefs.getString(key, null);
         String savedPeriod = prefs.getString(key + ":period", "");
-        if (!forceRefresh && cached != null && !cached.isEmpty()
-                && cachePeriod().equals(savedPeriod)) return cached;
+        if (!forceRefresh && cached != null && !cached.isEmpty()) return cached;
 
         String fresh = loader.load();
         if (fresh == null || fresh.trim().isEmpty()) {
