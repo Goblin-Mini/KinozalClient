@@ -543,7 +543,12 @@ final class AfishaPanel extends LinearLayout {
         for (int i = startIndex; i < endIndex; i++) {
             java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry = entries.get(i);
             LinearLayout row = addDay(entry.getKey(), entry.getValue());
-            if (target == null && entry.getKey().compareTo(todayIso) >= 0) target = row;
+            if (target == null && row != null && entry.getKey().compareTo(todayIso) >= 0) {
+                // Jump as soon as the target day exists. Remaining day rows are
+                // appended in later frames and must not delay the initial navigation.
+                target = row;
+                revealDayRow(target);
+            }
         }
         if (endIndex < entries.size()) {
             final LinearLayout nextTarget = target;
@@ -556,7 +561,12 @@ final class AfishaPanel extends LinearLayout {
             View last = content.getChildAt(content.getChildCount() - 2);
             if (last instanceof LinearLayout) target = (LinearLayout) last;
         }
-        if (target != null) revealDayRow(target);
+        // The upcoming day was already revealed as soon as it was created.
+        // Only use the final row as a fallback when the month has no future dates.
+        if (target == null && !entries.isEmpty()) {
+            View last = content.getChildAt(content.getChildCount() - 2);
+            if (last instanceof LinearLayout) revealDayRow((LinearLayout) last);
+        }
     }
 
     private String monthName(int month) {
@@ -569,7 +579,7 @@ final class AfishaPanel extends LinearLayout {
         // requestRectangleOnScreen delegates scrolling to the actual containing
         // ScrollView and accounts for the toolbar/other ancestors. Direct
         // scrollTo coordinates were unreliable with the nested browse layout.
-        rowToReveal.postDelayed(() -> {
+        rowToReveal.post(() -> {
             if (!isAttachedToWindow() || !rowToReveal.isAttachedToWindow()) return;
             android.graphics.Rect visible = new android.graphics.Rect(
                     0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
@@ -588,7 +598,7 @@ final class AfishaPanel extends LinearLayout {
                     }
                 }
             }
-        }, 180L);
+        });
     }
 
     private LinearLayout addDay(String iso, List<AfishaExternalSources.Item> dayItems) {
