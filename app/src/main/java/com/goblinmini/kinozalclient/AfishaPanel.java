@@ -70,6 +70,8 @@ final class AfishaPanel extends LinearLayout {
     private Spinner monthSpinner, yearSpinner;
     private int selectedYear, selectedMonth, filter = 2;
     private int generation;
+    private boolean calendarRendering;
+    private boolean pendingJumpToToday;
     private TextView[] filterButtons = new TextView[3];
     private final Handler remoteHandler = new Handler(Looper.getMainLooper());
     private boolean calendarReceiverRegistered;
@@ -441,7 +443,11 @@ final class AfishaPanel extends LinearLayout {
         // If today's month is already on screen, this is purely a navigation
         // action. Do not enqueue another network/cache load or rebuild hundreds
         // of poster cards just to move the viewport.
-        if (alreadyShowingCurrentMonth && scrollToCurrentDate()) return;
+        if (alreadyShowingCurrentMonth) {
+            if (!scrollToCurrentDate()) pendingJumpToToday = true;
+            return;
+        }
+        pendingJumpToToday = true;
         load(false);
     }
 
@@ -458,7 +464,7 @@ final class AfishaPanel extends LinearLayout {
             last = (LinearLayout) child;
             if (target == null && date.compareTo(todayIso) >= 0) target = (LinearLayout) child;
         }
-        if (target == null) target = last;
+        if (target == null && !calendarRendering) target = last;
         if (target == null) return false;
         final LinearLayout destination = target;
         destination.post(() -> {
@@ -514,6 +520,7 @@ final class AfishaPanel extends LinearLayout {
     private void render() {
         final int renderRequest = generation;
         content.removeAllViews();
+        calendarRendering = true;
         LinkedHashMap<String, List<AfishaExternalSources.Item>> dates = new LinkedHashMap<>();
         for (AfishaExternalSources.Item item : items) {
             if (item.date == null || !item.date.matches("\\d{4}-\\d{2}-\\d{2}")) continue;
@@ -565,9 +572,13 @@ final class AfishaPanel extends LinearLayout {
             View last = content.getChildAt(content.getChildCount() - 2);
             if (last instanceof LinearLayout) target = (LinearLayout) last;
         }
-        // The upcoming day was already revealed as soon as it was created.
-        // Only use the final row as a fallback when the month has no future dates.
-        if (target == null && !entries.isEmpty()) {
+        calendarRendering = false;
+        // If Today was requested while rows were still being built, complete
+        // the navigation now instead of scrolling to an arbitrary partial row.
+        if (pendingJumpToToday && target != null) {
+            pendingJumpToToday = false;
+            revealDayRow(target);
+        } else if (target == null && !entries.isEmpty()) {
             View last = content.getChildAt(content.getChildCount() - 2);
             if (last instanceof LinearLayout) revealDayRow((LinearLayout) last);
         }
