@@ -574,8 +574,11 @@ public class MainActivity extends Activity {
                 break;
             case "browse":
                 if (currentPath != null && !currentPath.isEmpty()
-                        && !"collections".equals(currentPath)) load(currentPath, currentTitle);
-                else finishSwipeRefreshIndicator("Нет данных для обновления");
+                        && !"collections".equals(currentPath)) {
+                    load(currentPath, currentTitle, () ->
+                            finishSwipeRefreshIndicator(progress != null && progress.getVisibility() != View.VISIBLE
+                                    ? "Обновлено" : "Ошибка обновления"));
+                } else finishSwipeRefreshIndicator("Нет данных для обновления");
                 break;
             default:
                 finishSwipeRefreshIndicator("Нет данных для обновления");
@@ -6393,6 +6396,14 @@ public class MainActivity extends Activity {
     }
 
     private void load(String path, String title, String postBody) {
+        load(path, title, postBody, null);
+    }
+
+    private void load(String path, String title, Runnable onComplete) {
+        load(path, title, null, onComplete);
+    }
+
+    private void load(String path, String title, String postBody, Runnable onComplete) {
         boolean searchRequest = path != null && path.contains("browse.php?s=");
         if (searchRequest) AuthDiagnostics.log(this, "SEARCH_LOAD_ENTER",
                 "browserBusy=" + browserRequestInFlight + ", queue=" + browserRequestQueue.size()
@@ -6429,6 +6440,7 @@ public class MainActivity extends Activity {
                     lastKinozalConnectionStatus = "установлено";
                     updateSidebarConnectionInfo();
                     showLoadedPage(html, path);
+                    if (onComplete != null) onComplete.run();
                 } else if (lastBrowserError != null
                         && lastBrowserError.contains("перенаправил на авторизацию")) {
                     restoreExpiredSessionAndRetry(path, postBody, restoredHtml -> {
@@ -6436,6 +6448,7 @@ public class MainActivity extends Activity {
                             lastKinozalConnectionStatus = "установлено";
                             updateSidebarConnectionInfo();
                             showLoadedPage(restoredHtml, path);
+                            if (onComplete != null) onComplete.run();
                         } else {
                             lastKinozalConnectionStatus = "нет соединения";
                             if (sidebarConnectionInfo != null)
@@ -6444,6 +6457,7 @@ public class MainActivity extends Activity {
                             status.setText(lastBrowserError);
                             addEmpty("Не удалось восстановить авторизацию автоматически. "
                                     + "Откройте Настройки → Авторизация.");
+                            if (onComplete != null) onComplete.run();
                         }
                     });
                 } else {
@@ -6452,6 +6466,7 @@ public class MainActivity extends Activity {
                     progress.setVisibility(View.GONE);
                     status.setText("Нет соединения");
                     addEmpty("Не удалось загрузить каталог через браузерную сессию.");
+                    if (onComplete != null) onComplete.run();
                 }
             }, true);
         } else {
@@ -6462,13 +6477,15 @@ public class MainActivity extends Activity {
                         lastKinozalConnectionStatus = "установлено";
                         updateSidebarConnectionInfo();
                         showLoadedPage(html, path);
+                        if (onComplete != null) onComplete.run();
                     });
                 } catch (Exception e) {
                     runOnUiThread(() -> {
                         lastKinozalConnectionStatus = "нет соединения";
                         if (sidebarConnectionInfo != null) sidebarConnectionInfo.setText("Подключение к Kinozal: нет соединения");
                         progress.setVisibility(View.GONE); status.setText("Нет соединения");
-                        addEmpty("Не удалось загрузить каталог. " + safe(e.getMessage())); });
+                        addEmpty("Не удалось загрузить каталог. " + safe(e.getMessage()));
+                        if (onComplete != null) onComplete.run(); });
                 }
             });
         }
