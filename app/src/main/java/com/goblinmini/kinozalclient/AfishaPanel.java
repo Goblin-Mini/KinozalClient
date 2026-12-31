@@ -105,7 +105,9 @@ final class AfishaPanel extends LinearLayout {
         selectedYear = now.get(Calendar.YEAR);
         selectedMonth = now.get(Calendar.MONTH) + 1;
         build();
-        // Start the first render explicitly anchored at the current local date.
+        // Put the current date on screen immediately. The cached/network snapshot
+        // may take time to load, but navigation must never wait for it.
+        showInitialTodayAnchor();
         pendingJumpToToday = true;
         load(false);
     }
@@ -395,6 +397,35 @@ final class AfishaPanel extends LinearLayout {
             b.setTextColor(selected ? BG : accent);
             b.setBackground(shape(selected ? accent : PANEL, selected ? accent : 0));
         }
+    }
+
+    private void showInitialTodayAnchor() {
+        if (content == null) return;
+        content.removeAllViews();
+        Calendar now = Calendar.getInstance();
+        String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(now.getTime());
+        TextView title = text(monthName(selectedMonth) + " " + selectedYear, 18, Color.WHITE, true);
+        title.setPadding(dp(2), dp(5), 0, dp(9));
+        content.addView(title);
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+        row.setPadding(0, dp(8), 0, dp(12));
+        row.setTag(todayIso);
+        content.addView(row, new LayoutParams(-1, -2));
+        LinearLayout date = new LinearLayout(activity);
+        date.setOrientation(VERTICAL);
+        date.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        row.addView(date, new LayoutParams(dp(68), -2));
+        date.addView(text("СЕГОДНЯ", 10, accent, true));
+        TextView day = text(String.valueOf(now.get(Calendar.DAY_OF_MONTH)), 30, accent, true);
+        day.setPadding(0, dp(2), 0, 0);
+        date.addView(day);
+        date.addView(text(monthShort(now.get(Calendar.MONTH)), 10, accent, true));
+        TextView loading = text("Загружаем расписание…", 13, MUTED, false);
+        loading.setPadding(dp(12), dp(12), 0, 0);
+        row.addView(loading, new LayoutParams(-1, -2));
+        content.addView(new View(activity), new LayoutParams(-1, dp(2)));
     }
 
     private void applyDate() {
