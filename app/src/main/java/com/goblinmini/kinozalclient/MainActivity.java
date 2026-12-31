@@ -2995,16 +2995,6 @@ public class MainActivity extends Activity {
         String title = intent.getStringExtra("feed_title");
         String state = intent.getStringExtra("refresh_state");
         if (group == null || path == null || state == null) return;
-        if (swipeRefreshInProgress && group.equals(activeFeedScreen)
-                && ("success".equals(state) || "failure".equals(state))) {
-            boolean allDone = !bulk;
-            if (bulk) {
-                java.util.Set<String> done = bulkRefreshFinishedPaths.get(group);
-                allDone = done != null && done.size() >= total;
-            }
-            if (allDone) finishSwipeRefreshIndicator("success".equals(state)
-                    ? "Обновлено" : "Ошибка обновления");
-        }
         String key = feedButtonKey(group, path);
         boolean visibleGroup = group.equals(activeFeedScreen);
         int index = intent.getIntExtra("feed_index", 0);
@@ -3032,6 +3022,16 @@ public class MainActivity extends Activity {
                 label.setText("Обновление в фоне: " + finished.size()
                         + " из " + total + " лент");
             }
+        }
+        if (swipeRefreshInProgress && group.equals(activeFeedScreen)
+                && ("success".equals(state) || "failure".equals(state))) {
+            boolean allDone = !bulk;
+            if (bulk) {
+                java.util.Set<String> done = bulkRefreshFinishedPaths.get(group);
+                allDone = done != null && done.size() >= total;
+            }
+            if (allDone) finishSwipeRefreshIndicator("failure".equals(state)
+                    ? "Ошибка обновления" : "Обновлено");
         }
         if ("running".equals(state)) {
             if (visibleGroup && panel != null && label != null && bar != null) {
