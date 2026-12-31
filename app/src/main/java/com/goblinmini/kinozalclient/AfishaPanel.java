@@ -471,11 +471,21 @@ final class AfishaPanel extends LinearLayout {
         return true;
     }
 
+    interface RefreshCallback { void onComplete(boolean success, String message); }
+
     public void refreshNow() {
-        load(true);
+        refreshNow(null);
+    }
+
+    public void refreshNow(RefreshCallback callback) {
+        load(true, callback);
     }
 
     private void load(boolean forceRefresh) {
+        load(forceRefresh, null);
+    }
+
+    private void load(boolean forceRefresh, RefreshCallback callback) {
         if (worker.isShutdown()) return;
         final int request = ++generation;
         final int year = selectedYear, month = selectedMonth, kind = filter;
@@ -497,6 +507,8 @@ final class AfishaPanel extends LinearLayout {
                     status.setText("Загружено: " + items.size()
                             + (result.usedCache ? " • из кэша" : "")
                             + (result.errors.isEmpty() ? "" : " • ошибок источников: " + result.errors.size()));
+                    boolean success = !loaded.isEmpty();
+                    if (callback != null) callback.onComplete(success, status.getText().toString());
                     // If there are no events exactly today, reveal the first upcoming
                     // date; if the month is already over, reveal its last available day.
                     pendingJumpToToday = jumpToday;
@@ -505,6 +517,7 @@ final class AfishaPanel extends LinearLayout {
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             status.setText("Обновление недоступно");
+            if (callback != null) callback.onComplete(false, "Обновление недоступно");
         }
     }
 
