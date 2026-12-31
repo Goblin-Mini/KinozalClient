@@ -469,7 +469,6 @@ public class MainActivity extends Activity {
                 swipeRefreshTracking = false;
                 boolean atTop = activeFeedScrollView.getScrollY() <= dp(2);
                 if (atTop && dy >= dp(90) && dy > dx * 1.25f) {
-                    updateSwipeRefreshIndicator(1f, true);
                     refreshActiveScreenFromSwipe();
                     return true;
                 }
