@@ -58,63 +58,60 @@ final class AfishaDnsResolver {
     }
 
     private static List<InetAddress> resolve(String host, boolean forceQuad9, int dnsIndex) throws Exception {
-        // Android's resolver follows the device's active network and Private DNS
-        // configuration. Prefer it first: many TV networks block raw UDP/53 even
-        // when normal HTTPS traffic and Android's own DNS service work correctly.
-        try {
+        // Explicit provider selection must not silently defer to Android Private DNS:
+        // the device resolver may be the source of the failure we are trying to bypass.
+        if (!forceQuad9 && dnsIndex == 0) {
             List<InetAddress> system = new ArrayList<>();
             java.util.Collections.addAll(system, InetAddress.getAllByName(host));
-            if (!system.isEmpty()) return system;
-        } catch (Exception systemDnsError) {
-            // Continue with the explicitly selected public resolver below.
+            if (system.isEmpty()) throw new java.io.IOException("Системный DNS не вернул адрес для " + host);
+            return system;
         }
+        int provider = forceQuad9 ? 4 : dnsIndex;
         String[] servers;
-        if (forceQuad9 || dnsIndex == 4) servers = new String[]{"9.9.9.9", "149.112.112.112"};
-        else if (dnsIndex == 1) servers = new String[]{"8.8.8.8", "8.8.4.4"};
-        else if (dnsIndex == 2) servers = new String[]{"1.1.1.1", "1.0.0.1"};
-        else if (dnsIndex == 3) servers = new String[]{"77.88.8.8", "77.88.8.1"};
+        if (provider == 1) servers = new String[]{"8.8.8.8", "8.8.4.4"};
+        else if (provider == 2) servers = new String[]{"1.1.1.1", "1.0.0.1"};
+        else if (provider == 3) servers = new String[]{"77.88.8.8", "77.88.8.1"};
         else servers = new String[]{"9.9.9.9", "149.112.112.112"};
-        return resolveWithServers(host, servers);
+        return resolveWithServers(host, servers, provider);
     }
 
-    private static List<InetAddress> resolveWithServers(String host, String[] servers) throws Exception {
+    private static List<InetAddress> resolveWithServers(String host, String[] servers, int provider) throws Exception {
         byte[] query = makeQuery(host);
-        byte[] answer = null;
+        // DNS-over-HTTPS first: encrypted TCP/443 works on networks where UDP/53
+        // is filtered and does not use the device's configured Private DNS resolver.
+        Exception dohFailure = null;
+        try {
+            return parseAddresses(resolveOverHttps(query, provider));
+        } catch (Exception e) {
+            dohFailure = e;
+        }
+        // UDP fallback is retained for networks that block the selected DoH host.
         Exception last = null;
         for (String server : servers) {
             try (DatagramSocket socket = new DatagramSocket()) {
-                socket.setSoTimeout(3500);
-                byte[] packet = new byte[query.length];
-                System.arraycopy(query, 0, packet, 0, query.length);
-                DatagramPacket request = new DatagramPacket(packet, packet.length,
+                socket.setSoTimeout(2500);
+                DatagramPacket request = new DatagramPacket(query, query.length,
                         InetAddress.getByName(server), 53);
                 socket.send(request);
                 byte[] response = new byte[4096];
                 DatagramPacket received = new DatagramPacket(response, response.length);
                 socket.receive(received);
-                answer = new byte[received.getLength()];
+                byte[] answer = new byte[received.getLength()];
                 System.arraycopy(response, 0, answer, 0, received.getLength());
-                break;
+                return parseAddresses(answer);
             } catch (Exception e) { last = e; }
         }
-        // Some Android networks and TV boxes block outbound UDP/53. Retry through
-        // Quad9 DNS-over-HTTPS on TCP/443 using its well-known bootstrap address.
-        // TLS is still verified against dns.quad9.net; only the bootstrap IP is fixed.
-        if (answer == null) {
-            try {
-                answer = resolveOverHttps(query);
-            } catch (Exception dohError) {
-                if (last != null) dohError.addSuppressed(last);
-                throw new java.io.IOException("Quad9 DNS недоступен по UDP и HTTPS: "
-                        + dohError.getMessage(), dohError);
-            }
-        }
-        return parseAddresses(answer);
+        if (last != null) dohFailure.addSuppressed(last);
+        throw new java.io.IOException("Выбранный DNS недоступен: " + dohFailure.getMessage(), dohFailure);
     }
 
-    private static byte[] resolveOverHttps(byte[] query) throws Exception {
-        final String dohHost = "dns.quad9.net";
-        final String bootstrapIp = "9.9.9.9";
+    private static byte[] resolveOverHttps(byte[] query, int provider) throws Exception {
+        final String dohHost;
+        final String bootstrapIp;
+        if (provider == 1) { dohHost = "dns.google"; bootstrapIp = "8.8.8.8"; }
+        else if (provider == 2) { dohHost = "cloudflare-dns.com"; bootstrapIp = "1.1.1.1"; }
+        else if (provider == 3) { dohHost = "common.dot.dns.yandex.net"; bootstrapIp = "77.88.8.8"; }
+        else { dohHost = "dns.quad9.net"; bootstrapIp = "9.9.9.9"; }
         Socket raw = new Socket();
         raw.connect(new InetSocketAddress(InetAddress.getByName(bootstrapIp), 443), 8000);
         raw.setSoTimeout(10000);
