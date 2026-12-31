@@ -428,6 +428,7 @@ final class AfishaPanel extends LinearLayout {
     }
 
     private void render() {
+        final int renderRequest = generation;
         content.removeAllViews();
         LinkedHashMap<String, List<AfishaExternalSources.Item>> dates = new LinkedHashMap<>();
         for (AfishaExternalSources.Item item : items) {
@@ -441,49 +442,41 @@ final class AfishaPanel extends LinearLayout {
         content.addView(monthTitle);
         String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
                 .format(Calendar.getInstance().getTime());
-        LinearLayout targetDayRow = null;
-        String targetDate = null;
-        // Prefer the first event date on/after today. If the selected month has
-        // no upcoming events, reveal its latest available date instead.
-        for (java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry : dates.entrySet()) {
-            LinearLayout dayRow = addDay(entry.getKey(), entry.getValue());
-            if (entry.getKey().compareTo(todayIso) >= 0 && targetDayRow == null) {
-                targetDayRow = dayRow;
-                targetDate = entry.getKey();
-            }
-        }
-        if (targetDayRow == null && !dates.isEmpty()) {
-            String lastDate = null;
-            for (String date : dates.keySet()) lastDate = date;
-            if (lastDate != null) {
-                // Rows are already rendered; locate the last available date row.
-                for (int i = 0; i < content.getChildCount(); i++) {
-                    Object tag = content.getChildAt(i).getTag();
-                    if (lastDate.equals(tag)) { targetDayRow = (LinearLayout) content.getChildAt(i); break; }
-                }
-            }
-        }
-        if (targetDayRow != null) {
-            final LinearLayout rowToReveal = targetDayRow;
-            rowToReveal.post(() -> {
-                android.view.ViewParent parent = getParent();
-                while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
-                if (parent instanceof ScrollView) {
-                    ScrollView scroller = (ScrollView) parent;
-                    android.graphics.Rect rect = new android.graphics.Rect(
-                            0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
-                    // Convert from the Afisha content's coordinates into the
-                    // outer browse ScrollView's coordinates before scrolling.
-                    scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
-                    scroller.smoothScrollTo(0, Math.max(0, rect.top - dp(8)));
-                }
-            });
-        }
-        if (dates.isEmpty()) {
+        List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> dayEntries =
+                new ArrayList<>(dates.entrySet());
+        renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
+        if (dayEntries.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
             content.addView(empty);
         }
+    }
+
+    // Build only a few day rows per frame. A month can contain hundreds of
+    // poster cards; constructing them all in one UI task freezes low-memory TV boxes.
+    private void renderDayBatch(
+            List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> entries,
+            int startIndex, LinearLayout targetDayRow, String todayIso, int renderRequest) {
+        if (renderRequest != generation || !isAttachedToWindow()) return;
+        LinearLayout target = targetDayRow;
+        int endIndex = Math.min(entries.size(), startIndex + 3);
+        for (int i = startIndex; i < endIndex; i++) {
+            java.util.Map.Entry<String, List<AfishaExternalSources.Item>> entry = entries.get(i);
+            LinearLayout row = addDay(entry.getKey(), entry.getValue());
+            if (target == null && entry.getKey().compareTo(todayIso) >= 0) target = row;
+        }
+        if (endIndex < entries.size()) {
+            final LinearLayout nextTarget = target;
+            content.postOnAnimation(() ->
+                    renderDayBatch(entries, endIndex, nextTarget, todayIso, renderRequest));
+            return;
+        }
+        if (target == null && !entries.isEmpty()) {
+            // If the month has no upcoming events, reveal its latest available day.
+            View last = content.getChildAt(content.getChildCount() - 2);
+            if (last instanceof LinearLayout) target = (LinearLayout) last;
+        }
+        if (target != null) revealDayRow(target);
     }
 
     private String monthName(int month) {
