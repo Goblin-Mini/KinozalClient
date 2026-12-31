@@ -605,26 +605,28 @@ final class AfishaPanel extends LinearLayout {
 
     private void revealDayRow(LinearLayout rowToReveal) {
         if (rowToReveal == null || !isAttachedToWindow()) return;
-        // requestRectangleOnScreen delegates scrolling to the actual containing
-        // ScrollView and accounts for the toolbar/other ancestors. Direct
-        // scrollTo coordinates were unreliable with the nested browse layout.
         rowToReveal.post(() -> {
             if (!isAttachedToWindow() || !rowToReveal.isAttachedToWindow()) return;
-            android.graphics.Rect visible = new android.graphics.Rect(
-                    0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
-            rowToReveal.requestRectangleOnScreen(visible, true);
+            // Initial calendar positioning must jump directly to the first
+            // upcoming day, just as the original calendar did. Do not use
+            // requestRectangleOnScreen(): it can leave the viewport at day 1
+            // while the remaining day batches are appended.
+            ViewParent parent = getParent();
+            while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+            if (parent instanceof ScrollView) {
+                ScrollView scroller = (ScrollView) parent;
+                android.graphics.Rect rect = new android.graphics.Rect(
+                        0, 0, rowToReveal.getWidth(), rowToReveal.getHeight());
+                scroller.offsetDescendantRectToMyCoords(rowToReveal, rect);
+                scroller.scrollTo(0, Math.max(0, rect.top - dp(8)));
+            }
             if (rowToReveal.getChildCount() > 1
                     && rowToReveal.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
                 android.widget.HorizontalScrollView cardsScroll =
                         (android.widget.HorizontalScrollView) rowToReveal.getChildAt(1);
                 if (cardsScroll.getChildAt(0) instanceof LinearLayout) {
                     LinearLayout strip = (LinearLayout) cardsScroll.getChildAt(0);
-                    if (strip.getChildCount() > 0) {
-                        View firstCard = strip.getChildAt(0);
-                        firstCard.requestFocus();
-                        firstCard.requestRectangleOnScreen(new android.graphics.Rect(
-                                0, 0, firstCard.getWidth(), firstCard.getHeight()), true);
-                    }
+                    if (strip.getChildCount() > 0) strip.getChildAt(0).requestFocus();
                 }
             }
         });
