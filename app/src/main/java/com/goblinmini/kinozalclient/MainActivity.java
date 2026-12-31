@@ -572,7 +572,6 @@ public class MainActivity extends Activity {
                 finishSwipeRefreshIndicator("Нет данных для обновления");
                 break;
         }
-        browserHandler.postDelayed(() -> finishSwipeRefreshIndicator("Обновлено"), 900L);
     }
 
     @Override protected void onNewIntent(android.content.Intent intent) {
@@ -2986,6 +2985,16 @@ public class MainActivity extends Activity {
         String title = intent.getStringExtra("feed_title");
         String state = intent.getStringExtra("refresh_state");
         if (group == null || path == null || state == null) return;
+        if (swipeRefreshInProgress && group.equals(activeFeedScreen)
+                && ("success".equals(state) || "failure".equals(state))) {
+            boolean allDone = !bulk;
+            if (bulk) {
+                java.util.Set<String> done = bulkRefreshFinishedPaths.get(group);
+                allDone = done != null && done.size() >= total;
+            }
+            if (allDone) finishSwipeRefreshIndicator("success".equals(state)
+                    ? "Обновлено" : "Ошибка обновления");
+        }
         String key = feedButtonKey(group, path);
         boolean visibleGroup = group.equals(activeFeedScreen);
         int index = intent.getIntExtra("feed_index", 0);
@@ -12753,6 +12762,8 @@ public class MainActivity extends Activity {
                     String path = intent.getStringExtra("feed_path");
                     String refreshError = intent.getStringExtra("refresh_error");
                     if (refreshError != null) {
+                        if (swipeRefreshInProgress && group != null && group.equals(activeFeedScreen))
+                            finishSwipeRefreshIndicator("Ошибка обновления");
                         if (("home".equals(group) && "home".equals(activeFeedScreen))
                                 || ("collections".equals(group) && "collections".equals(activeFeedScreen))) {
                             status.setText("Обновление не удалось: " + refreshError);
