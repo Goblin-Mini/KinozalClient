@@ -526,7 +526,23 @@ final class AfishaPanel extends LinearLayout {
                 .format(Calendar.getInstance().getTime());
         List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> dayEntries =
                 new ArrayList<>(dates.entrySet());
-        renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
+        // Build from the current date forward first so the first visible frame
+        // contains today's/upcoming events instead of spending frames on past days.
+        int firstVisibleDay = pendingJumpToToday ? findFirstUpcomingDay(dayEntries, todayIso) : 0;
+        if (firstVisibleDay >= dayEntries.size() && !dayEntries.isEmpty())
+            firstVisibleDay = dayEntries.size() - 1;
+        if (firstVisibleDay > 0) {
+            // Older dates are still available by scrolling upward, but are deferred
+            // until after today's segment has been attached and revealed.
+            renderDayBatch(dayEntries, firstVisibleDay, null, todayIso, renderRequest);
+            final int deferredPrefixEnd = firstVisibleDay;
+            content.postOnAnimation(() -> {
+                if (renderRequest == generation && isAttachedToWindow())
+                    renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
+            });
+        } else {
+            renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
+        }
         if (dayEntries.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
@@ -536,6 +552,17 @@ final class AfishaPanel extends LinearLayout {
 
     // Build only a few day rows per frame. A month can contain hundreds of
     // poster cards; constructing them all in one UI task freezes low-memory TV boxes.
+    private int findFirstUpcomingDay(List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> entries,
+                                     String todayIso) {
+        int low = 0, high = entries.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (entries.get(mid).getKey().compareTo(todayIso) < 0) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
     private void renderDayBatch(
             List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> entries,
             int startIndex, LinearLayout targetDayRow, String todayIso, int renderRequest) {
