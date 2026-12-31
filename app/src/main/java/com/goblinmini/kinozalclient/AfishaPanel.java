@@ -13,6 +13,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.FrameLayout;
@@ -79,6 +80,9 @@ final class AfishaPanel extends LinearLayout {
     };
     private Runnable pendingLongPress;
     private int pressedDirection = -1;
+    private float swipeStartX, swipeStartY;
+    private boolean swipeStartedAtTop;
+    private boolean swipeRefreshTriggered;
     private boolean longPressHandled;
     private TextView remoteHint;
     private FrameLayout decorOverlay;
@@ -169,6 +173,30 @@ final class AfishaPanel extends LinearLayout {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (handleLongPress(event)) return true;
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            swipeStartX = event.getX();
+            swipeStartY = event.getY();
+            swipeRefreshTriggered = false;
+            ViewParent parent = getParent();
+            while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+            swipeStartedAtTop = !(parent instanceof ScrollView)
+                    || ((ScrollView) parent).getScrollY() <= 0;
+        } else if (event.getActionMasked() == MotionEvent.ACTION_UP
+                && swipeStartedAtTop && !swipeRefreshTriggered) {
+            float dy = event.getY() - swipeStartY;
+            float dx = Math.abs(event.getX() - swipeStartX);
+            if (dy > dp(90) && dy > dx * 1.25f) {
+                swipeRefreshTriggered = true;
+                load(true);
+            }
+        } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            swipeStartedAtTop = false;
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     private void installLongPressHandlers(View view) {
