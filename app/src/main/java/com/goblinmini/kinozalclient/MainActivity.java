@@ -548,6 +548,15 @@ public class MainActivity extends Activity {
                     }).start();
         }
     }
+    
+    private void completeAfishaSwipeRefresh(boolean success, String message) {
+        runOnUiThread(() -> {
+            if (swipeRefreshInProgress && "afisha".equals(activeFeedScreen))
+                finishSwipeRefreshIndicator(success ? "Обновлено" : "Ошибка обновления");
+            if (status != null && message != null && !message.isEmpty()) status.setText(message);
+        });
+    }
+
 
     private void refreshActiveScreenFromSwipe() {
         if (isFinishing() || swipeRefreshInProgress) return;
@@ -560,7 +569,8 @@ public class MainActivity extends Activity {
                 refreshAllFeedsInBrowser("collections");
                 break;
             case "afisha":
-                if (activeAfishaPanel != null) activeAfishaPanel.refreshNow();
+                if (activeAfishaPanel != null) activeAfishaPanel.refreshNow((success, message) ->
+                        completeAfishaSwipeRefresh(success, message));
                 else finishSwipeRefreshIndicator("Экран недоступен");
                 break;
             case "browse":
