@@ -570,23 +570,21 @@ final class AfishaPanel extends LinearLayout {
                 .format(Calendar.getInstance().getTime());
         List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> dayEntries =
                 new ArrayList<>(dates.entrySet());
-        // Build from the current date forward first so the first visible frame
-        // contains today's/upcoming events instead of spending frames on past days.
-        int firstVisibleDay = pendingJumpToToday ? findFirstUpcomingDay(dayEntries, todayIso) : 0;
-        if (firstVisibleDay >= dayEntries.size() && !dayEntries.isEmpty())
-            firstVisibleDay = dayEntries.size() - 1;
-        if (firstVisibleDay > 0) {
-            // Older dates are still available by scrolling upward, but are deferred
-            // until after today's segment has been attached and revealed.
-            renderDayBatch(dayEntries, firstVisibleDay, null, todayIso, renderRequest);
-            final int deferredPrefixEnd = firstVisibleDay;
-            content.postOnAnimation(() -> {
-                if (renderRequest == generation && isAttachedToWindow())
-                    renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
-            });
-        } else {
-            renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
+        // Start the calendar at today's first available date. Do not build the
+        // past timeline and then scroll across it: the first rendered day is the
+        // initial viewport anchor. Remaining dates are appended in small batches.
+        if (pendingJumpToToday && !dayEntries.isEmpty()) {
+            int firstVisibleDay = findFirstUpcomingDay(dayEntries, todayIso);
+            if (firstVisibleDay >= dayEntries.size()) firstVisibleDay = dayEntries.size() - 1;
+            if (firstVisibleDay > 0) {
+                List<java.util.Map.Entry<String, List<AfishaExternalSources.Item>>> ordered =
+                        new ArrayList<>(dayEntries.size());
+                ordered.addAll(dayEntries.subList(firstVisibleDay, dayEntries.size()));
+                ordered.addAll(dayEntries.subList(0, firstVisibleDay));
+                dayEntries = ordered;
+            }
         }
+        renderDayBatch(dayEntries, 0, null, todayIso, renderRequest);
         if (dayEntries.isEmpty()) {
             TextView empty = text("Для выбранного месяца на этом источнике событий нет.", 14, MUTED, false);
             empty.setPadding(dp(8), dp(18), 0, dp(18));
@@ -620,7 +618,6 @@ final class AfishaPanel extends LinearLayout {
                 // Jump as soon as the target day exists. Remaining day rows are
                 // appended in later frames and must not delay the initial navigation.
                 target = row;
-                revealDayRow(target);
                 pendingJumpToToday = false;
             }
         }
@@ -638,13 +635,7 @@ final class AfishaPanel extends LinearLayout {
         calendarRendering = false;
         // If Today was requested while rows were still being built, complete
         // the navigation now instead of scrolling to an arbitrary partial row.
-        if (pendingJumpToToday && target != null) {
-            pendingJumpToToday = false;
-            revealDayRow(target);
-        } else if (target == null && !entries.isEmpty()) {
-            View last = content.getChildAt(content.getChildCount() - 2);
-            if (last instanceof LinearLayout) revealDayRow((LinearLayout) last);
-        }
+        if (pendingJumpToToday && target != null) pendingJumpToToday = false;
     }
 
     private String monthName(int month) {
