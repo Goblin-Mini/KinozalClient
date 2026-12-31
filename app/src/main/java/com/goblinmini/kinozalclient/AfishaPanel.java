@@ -55,7 +55,7 @@ final class AfishaPanel extends LinearLayout {
     private final Activity activity;
     interface SearchListener { void search(String query); }
     private final SearchListener searchListener;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final ExecutorService images = Executors.newFixedThreadPool(5);
     private final List<AfishaExternalSources.Item> items = new ArrayList<>();
     private final int accent;
@@ -343,8 +343,13 @@ final class AfishaPanel extends LinearLayout {
 
     private void jumpToToday() {
         Calendar now = Calendar.getInstance();
-        selectedYear = now.get(Calendar.YEAR);
-        selectedMonth = now.get(Calendar.MONTH) + 1;
+        int todayYear = now.get(Calendar.YEAR);
+        int todayMonth = now.get(Calendar.MONTH) + 1;
+        boolean alreadyShowingCurrentMonth =
+                selectedYear == todayYear && selectedMonth == todayMonth && !items.isEmpty();
+
+        selectedYear = todayYear;
+        selectedMonth = todayMonth;
         monthSpinner.setSelection(selectedMonth - 1);
         for (int i = 0; i < yearSpinner.getCount(); i++) {
             if (String.valueOf(selectedYear).equals(yearSpinner.getItemAtPosition(i).toString())) {
@@ -352,7 +357,52 @@ final class AfishaPanel extends LinearLayout {
                 break;
             }
         }
+
+        // If today's month is already on screen, this is purely a navigation
+        // action. Do not enqueue another network/cache load or rebuild hundreds
+        // of poster cards just to move the viewport.
+        if (alreadyShowingCurrentMonth && scrollToCurrentDate()) return;
         load(false);
+    }
+
+    private boolean scrollToCurrentDate() {
+        if (content == null) return false;
+        String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+                .format(Calendar.getInstance().getTime());
+        LinearLayout target = null;
+        LinearLayout last = null;
+        for (int i = 0; i < content.getChildCount(); i++) {
+            View child = content.getChildAt(i);
+            if (!(child instanceof LinearLayout) || !(child.getTag() instanceof String)) continue;
+            String date = (String) child.getTag();
+            last = (LinearLayout) child;
+            if (target == null && date.compareTo(todayIso) >= 0) target = (LinearLayout) child;
+        }
+        if (target == null) target = last;
+        if (target == null) return false;
+        final LinearLayout destination = target;
+        destination.post(() -> {
+            if (!isAttachedToWindow() || !destination.isAttachedToWindow()) return;
+            ViewParent parent = getParent();
+            while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
+            if (parent instanceof ScrollView) {
+                ScrollView scroller = (ScrollView) parent;
+                android.graphics.Rect rect = new android.graphics.Rect(
+                        0, 0, destination.getWidth(), destination.getHeight());
+                scroller.offsetDescendantRectToMyCoords(destination, rect);
+                scroller.smoothScrollTo(0, Math.max(0, rect.top - dp(8)));
+            }
+            if (destination.getChildCount() > 1
+                    && destination.getChildAt(1) instanceof android.widget.HorizontalScrollView) {
+                android.widget.HorizontalScrollView strip =
+                        (android.widget.HorizontalScrollView) destination.getChildAt(1);
+                if (strip.getChildAt(0) instanceof LinearLayout) {
+                    LinearLayout cards = (LinearLayout) strip.getChildAt(0);
+                    if (cards.getChildCount() > 0) cards.getChildAt(0).requestFocus();
+                }
+            }
+        });
+        return true;
     }
 
     private void load(boolean forceRefresh) {
