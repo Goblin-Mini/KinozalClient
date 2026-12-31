@@ -2828,6 +2828,8 @@ public class MainActivity extends Activity {
     private void refreshAllFeedsInBrowser(String group) {
         if (bulkFeedRefreshInProgress) {
             status.setText("Обновление всех лент уже выполняется.");
+            if (swipeRefreshInProgress && group.equals(activeFeedScreen))
+                finishSwipeRefreshIndicator("Обновление уже выполняется");
             return;
         }
         String[] paths = feedPaths(group);
@@ -2845,8 +2847,16 @@ public class MainActivity extends Activity {
         appendFeedDiagnostic("BULK_REFRESH_START",
                 "group=" + group + ", feeds=" + paths.length
                 + ", mode=independent-workmanager-workers, activityWebView=untouched");
-        HomeFeedScheduler.refreshAll(getApplicationContext(), group);
-        status.setText("Обновление запущено в фоне. Каталог доступен.");
+        try {
+            HomeFeedScheduler.refreshAll(getApplicationContext(), group);
+            status.setText("Обновление запущено в фоне. Каталог доступен.");
+        } catch (Exception e) {
+            bulkFeedRefreshInProgress = false;
+            bulkRefreshFinishedPaths.remove(group);
+            status.setText("Не удалось запустить обновление: " + safe(e.getMessage()));
+            if (swipeRefreshInProgress && group.equals(activeFeedScreen))
+                finishSwipeRefreshIndicator("Ошибка запуска обновления");
+        }
     }
 
     private void finishBulkFeedRefresh(String group, String[] paths, String[] titles,
