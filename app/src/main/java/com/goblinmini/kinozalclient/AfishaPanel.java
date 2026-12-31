@@ -485,6 +485,10 @@ final class AfishaPanel extends LinearLayout {
         return true;
     }
 
+    public void refreshNow() {
+        load(true);
+    }
+
     private void load(boolean forceRefresh) {
         final int request = ++generation;
         final int year = selectedYear, month = selectedMonth, kind = filter;
