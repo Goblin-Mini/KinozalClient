@@ -6135,7 +6135,7 @@ public class MainActivity extends Activity {
         status.setText(message);
     }
 
-    private void load(String path, String title) { load(path, title, null); }
+    private void load(String path, String title) { load(path, title, (String) null); }
 
     /**
      * Restore an expired Kinozal session inside the existing WebView.
