@@ -4291,6 +4291,55 @@ public class MainActivity extends Activity {
         activeFeedScreen = "afisha";
     }
 
+    private void showDnsSettings() {
+        final String[] names = {"Автоматически (системный → DoH)", "Системный DNS",
+                "Google DNS", "Cloudflare DNS", "Яндекс DNS", "Quad9 DNS"};
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int selected = prefs.getInt("dns_provider", 0);
+        if (selected < 0 || selected >= names.length) selected = 0;
+        final int initial = selected;
+        new AlertDialog.Builder(this)
+                .setTitle("DNS для внешних запросов")
+                .setSingleChoiceItems(names, initial, (dialog, which) -> {
+                    prefs.edit().putInt("dns_provider", which).apply();
+                    dialog.dismiss();
+                    showMessage("DNS: " + names[which] + ". Настройка сохранена.");
+                })
+                .setNeutralButton("Проверить", (dialog, which) -> testDnsProvider(
+                        prefs.getInt("dns_provider", 0), names))
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void testDnsProvider(int provider, String[] names) {
+        showMessage("Проверяем DNS…");
+        executeSafely(io, () -> {
+            try {
+                String host = "kinozal.me";
+                java.util.List<java.net.InetAddress> addresses;
+                if (provider == 1) {
+                    addresses = java.util.Arrays.asList(java.net.InetAddress.getAllByName(host));
+                } else {
+                    int selected = provider == 0 ? 4 : provider == 2 ? 1
+                            : provider == 3 ? 2 : provider == 4 ? 3 : 4;
+                    addresses = AfishaDnsResolver.resolveForDiagnostics(host, selected);
+                }
+                if (addresses.isEmpty()) throw new java.io.IOException("DNS не вернул адреса");
+                StringBuilder result = new StringBuilder();
+                for (java.net.InetAddress address : addresses) {
+                    if (result.length() > 0) result.append(", ");
+                    result.append(address.getHostAddress());
+                }
+                String message = names[Math.max(0, Math.min(provider, names.length - 1))]
+                        + " работает: " + result;
+                runOnUiThread(() -> showMessage(message));
+            } catch (Exception e) {
+                String error = safe(e.getMessage());
+                runOnUiThread(() -> showMessage("Ошибка DNS: " + error));
+            }
+        });
+    }
+
     private void showSettings() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -4330,6 +4379,7 @@ public class MainActivity extends Activity {
         addSettingsAction(left, "Начальный раздел", () -> chooseStartupSource());
         addSettingsAction(left, "Размер шрифта", () -> showFontSizeSettings());
         addSettingsAction(left, "Поиск Jackett", () -> showJackettSettings());
+        addSettingsAction(left, "DNS", this::showDnsSettings);
         Button proxyAction = addSettingsAction(left, "Прокси", this::showSocks5Settings);
         registerPlusFeatureControl(proxyAction, "proxy");
         addSettingsAction(left, "Очистить кэш", () -> confirmClearCache());
