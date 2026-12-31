@@ -82,9 +82,6 @@ final class AfishaPanel extends LinearLayout {
     };
     private Runnable pendingLongPress;
     private int pressedDirection = -1;
-    private float swipeStartX, swipeStartY;
-    private boolean swipeStartedAtTop;
-    private boolean swipeRefreshTriggered;
     private boolean longPressHandled;
     private TextView remoteHint;
     private FrameLayout decorOverlay;
@@ -108,6 +105,8 @@ final class AfishaPanel extends LinearLayout {
         selectedYear = now.get(Calendar.YEAR);
         selectedMonth = now.get(Calendar.MONTH) + 1;
         build();
+        // Start the first render explicitly anchored at the current local date.
+        pendingJumpToToday = true;
         load(false);
     }
 
@@ -179,25 +178,6 @@ final class AfishaPanel extends LinearLayout {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            swipeStartX = event.getX();
-            swipeStartY = event.getY();
-            swipeRefreshTriggered = false;
-            ViewParent parent = getParent();
-            while (parent != null && !(parent instanceof ScrollView)) parent = parent.getParent();
-            swipeStartedAtTop = !(parent instanceof ScrollView)
-                    || ((ScrollView) parent).getScrollY() <= 0;
-        } else if (event.getActionMasked() == MotionEvent.ACTION_UP
-                && swipeStartedAtTop && !swipeRefreshTriggered) {
-            float dy = event.getY() - swipeStartY;
-            float dx = Math.abs(event.getX() - swipeStartX);
-            if (dy > dp(90) && dy > dx * 1.25f) {
-                swipeRefreshTriggered = true;
-                load(true);
-            }
-        } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-            swipeStartedAtTop = false;
-        }
         return super.dispatchTouchEvent(event);
     }
 
@@ -496,25 +476,36 @@ final class AfishaPanel extends LinearLayout {
     }
 
     private void load(boolean forceRefresh) {
+        if (worker.isShutdown()) return;
         final int request = ++generation;
         final int year = selectedYear, month = selectedMonth, kind = filter;
-        // Keep the already rendered calendar interactive while a first-time
-        // month snapshot is being prepared. Network and parsing stay off the UI thread.
+        final boolean jumpToday = pendingJumpToToday;
+        // Keep the current snapshot visible while a refresh runs. The parsed cache
+        // is read on the worker; no disk, network or HTML parsing runs on the UI thread.
         if (items.isEmpty()) status.setText("Загрузка расписания…");
-        worker.execute(() -> {
-            AfishaExternalSources.Result result =
-                    AfishaExternalSources.loadMonth(activity, year, month, kind, forceRefresh);
-            List<AfishaExternalSources.Item> loaded = new ArrayList<>(result.items);
-            loaded.sort(Comparator.comparing(i -> i.date == null ? "9999" : i.date));
-            activity.runOnUiThread(() -> {
-                if (request != generation || activity.isFinishing()) return;
-                items.clear();
-                items.addAll(loaded);
-                status.setText("Загружено: " + items.size()
-                        + (result.errors.isEmpty() ? "" : " • ошибок источников: " + result.errors.size()));
-                render();
+        else if (forceRefresh) status.setText("Обновление расписания…");
+        try {
+            worker.execute(() -> {
+                AfishaExternalSources.Result result =
+                        AfishaExternalSources.loadMonth(activity, year, month, kind, forceRefresh);
+                List<AfishaExternalSources.Item> loaded = new ArrayList<>(result.items);
+                loaded.sort(Comparator.comparing(i -> i.date == null ? "9999" : i.date));
+                activity.runOnUiThread(() -> {
+                    if (request != generation || activity.isFinishing() || activity.isDestroyed()) return;
+                    items.clear();
+                    items.addAll(loaded);
+                    status.setText("Загружено: " + items.size()
+                            + (result.usedCache ? " • из кэша" : "")
+                            + (result.errors.isEmpty() ? "" : " • ошибок источников: " + result.errors.size()));
+                    // If there are no events exactly today, reveal the first upcoming
+                    // date; if the month is already over, reveal its last available day.
+                    pendingJumpToToday = jumpToday;
+                    render();
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            status.setText("Обновление недоступно");
+        }
     }
 
     private void render() {
@@ -569,7 +560,7 @@ final class AfishaPanel extends LinearLayout {
             return;
         }
         if (target == null && !entries.isEmpty()) {
-            // If the month has no upcoming events, reveal its latest available day.
+            // No event remains on or after today: fall back to the final available day.
             View last = content.getChildAt(content.getChildCount() - 2);
             if (last instanceof LinearLayout) target = (LinearLayout) last;
         }
