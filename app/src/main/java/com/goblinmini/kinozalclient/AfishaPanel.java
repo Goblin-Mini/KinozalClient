@@ -1,6 +1,11 @@
 package com.goblinmini.kinozalclient;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -66,12 +71,10 @@ final class AfishaPanel extends LinearLayout {
     private int generation;
     private TextView[] filterButtons = new TextView[3];
     private final Handler remoteHandler = new Handler(Looper.getMainLooper());
-    private final Handler calendarClockHandler = new Handler(Looper.getMainLooper());
-    private final Runnable calendarClockCheck = new Runnable() {
-        @Override public void run() {
-            if (!isAttachedToWindow()) return;
+    private boolean calendarReceiverRegistered;
+    private final BroadcastReceiver calendarDateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
             syncCalendarMonth();
-            calendarClockHandler.postDelayed(this, 60_000L);
         }
     };
     private Runnable pendingLongPress;
@@ -106,15 +109,28 @@ final class AfishaPanel extends LinearLayout {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         post(this::installRemoteHint);
-        // Also catch a date/month change that happened while this screen was detached.
+        // System broadcasts only when date/time/time-zone changes; no polling.
         syncCalendarMonth();
-        calendarClockHandler.removeCallbacks(calendarClockCheck);
-        calendarClockHandler.postDelayed(calendarClockCheck, 60_000L);
+        if (!calendarReceiverRegistered) {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_DATE_CHANGED);
+            filter.addAction(Intent.ACTION_TIME_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                activity.registerReceiver(calendarDateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                activity.registerReceiver(calendarDateReceiver, filter);
+            }
+            calendarReceiverRegistered = true;
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
-        calendarClockHandler.removeCallbacks(calendarClockCheck);
+        if (calendarReceiverRegistered) {
+            try { activity.unregisterReceiver(calendarDateReceiver); } catch (IllegalArgumentException ignored) { }
+            calendarReceiverRegistered = false;
+        }
         if (pendingLongPress != null) remoteHandler.removeCallbacks(pendingLongPress);
         if (decorOverlay != null && remoteHint != null) decorOverlay.removeView(remoteHint);
         remoteHint = null;
