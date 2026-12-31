@@ -105,9 +105,12 @@ final class AfishaExternalSources {
             if (cached != null) { cached.usedCache = true; return cached; }
         }
         try {
+            int dnsProvider = context.getSharedPreferences("kinozal_settings", Context.MODE_PRIVATE)
+                    .getInt("dns_provider", 0);
             String html = cachedText(context, host, path, forceRefresh,
                     () -> AfishaDnsResolver.get(host, path, "Accept",
-                            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"));
+                            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                            dnsProvider));
             List<Item> parsed = sourceKind == 0 ? parseKinoafishaMovies(html, path)
                     : parseKinoafishaSeries(html, path, sourceKind == 2);
             Map<String, Item> unique = new LinkedHashMap<>();
